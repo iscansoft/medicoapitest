@@ -2774,6 +2774,12 @@ public class CasesheetPrescriptionItemDto
 
         public string? GSTNo { get; set; }
 
+        public string? druglicenseno { get; set; }
+
+        public string? DrugLicenseNo { get => druglicenseno; set => druglicenseno = value; }
+
+        public string? dl_no { get => druglicenseno; set => druglicenseno = value; }
+
         public byte[]? logo { get; set; }
 
         public bool isletterhead { get; set; }
@@ -2851,6 +2857,16 @@ public class CasesheetPrescriptionItemDto
         public string? warehousecode { get; set; }
 
         public string? warehousefield { get; set; }
+
+        public string? gst_no { get; set; }
+
+        public string? GSTNo { get => gst_no; set => gst_no = value; }
+
+        public string? druglicenseno { get; set; }
+
+        public string? DrugLicenseNo { get => druglicenseno; set => druglicenseno = value; }
+
+        public string? dl_no { get => druglicenseno; set => druglicenseno = value; }
 
         public string? patientid { get; set; }
 
