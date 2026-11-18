@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using medico_backend.Class;
@@ -11,6 +11,7 @@ namespace medico_backend.Controller
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Route("api/Billing")]
     public class HmsBillingController : ControllerBase
     {
         private readonly HmsBillingClass _billingService;
@@ -317,6 +318,7 @@ namespace medico_backend.Controller
         // GET /api/HmsBilling/reports/op-category-collection?fromdate=2026-10-18&todate=2026-10-18&bhcode=1&cntcode=2&dcode=5
         // Header: tenant_code: TEN123
         [HttpGet("reports/op-category-collection")]
+        [HttpGet("reports/category-collection")]
         [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(HmsOpCategoryCollectionResponse))]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> GetOpCategoryCollection(
@@ -326,7 +328,7 @@ namespace medico_backend.Controller
             [FromQuery] int? cntcode,
             [FromQuery] int? dcode)
         {
-            var tenant = GetTenantFromHeader();
+            var tenant = GetTenantFromHeader() ?? GetTenantCode();
             if (string.IsNullOrEmpty(tenant))
                 return BadRequest(new { message = "tenant_code header is required." });
 

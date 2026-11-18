@@ -15584,7 +15584,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         {
                             if (string.IsNullOrWhiteSpace(response.druglicenseno))
                             {
-                                response.druglicenseno = "5202/MDU/20";
+                                response.druglicenseno = "5202/MDU/20B/21B";
                             }
                             if (string.IsNullOrWhiteSpace(response.GSTNo))
                             {
