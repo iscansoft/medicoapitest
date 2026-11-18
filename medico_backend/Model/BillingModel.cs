@@ -830,6 +830,8 @@ namespace medico_backend.Model
         public string paymode { get; set; } = "";
         public decimal? pmcode { get; set; }
         public double amount { get; set; }
+        public int bill_count { get; set; }
+        public int count { get => bill_count; set => bill_count = value; }
     }
 
     public class HmsOpCategoryAmountRow
@@ -915,10 +917,17 @@ namespace medico_backend.Model
         public string receipt_guid { get; set; } = "";
         public string? receipt_no { get; set; }
         public DateTime? receipt_date { get; set; }
+        public string? receipt_date_str { get; set; }
         public DateTime? cleared_date { get; set; }
+        public DateTime? due_cleared_date { get; set; }
+        public string? cleared_date_str { get; set; }
+        public string? due_cleared_date_str { get; set; }
         public string requestguid { get; set; } = "";
         public string? bill_no { get; set; }
         public DateTime? bill_date { get; set; }
+        public DateTime? billed_date { get; set; }
+        public string? bill_date_str { get; set; }
+        public string? billed_date_str { get; set; }
         public decimal? custid { get; set; }
         public string? patient_name { get; set; }
         public string? mobileno { get; set; }
@@ -935,10 +944,70 @@ namespace medico_backend.Model
     public class HmsOldDueClearedDateSummary
     {
         public DateTime bill_date { get; set; }
+        public DateTime billed_date { get; set; }
         public string bill_date_str { get; set; } = "";
+        public string billed_date_str { get; set; } = "";
         public int bill_count { get; set; }
         public double total_cleared { get; set; }
         public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();
+    }
+
+    public class HmsAdvanceCollectedDetail
+    {
+        public string receipt_guid { get; set; } = "";
+        public string? receipt_no { get; set; }
+        public DateTime? receipt_date { get; set; }
+        public string? receipt_date_str { get; set; }
+        public decimal? custid { get; set; }
+        public string? patient_name { get; set; }
+        public string? mobileno { get; set; }
+        public double amount { get; set; }
+        public string paymode { get; set; } = "CASH";
+        public decimal? pmcode { get; set; }
+        public string? reference_no { get; set; }
+        public string? counter_name { get; set; }
+        public string? user_name { get; set; }
+        public string? op_or_ip_id { get; set; }
+    }
+
+    public class HmsAdvanceUsedDetail
+    {
+        public string requestguid { get; set; } = "";
+        public string? bill_no { get; set; }
+        public DateTime? bill_date { get; set; }
+        public DateTime? billed_date { get; set; }
+        public string? bill_date_str { get; set; }
+        public string? billed_date_str { get; set; }
+        public DateTime? used_date { get; set; }
+        public string? used_date_str { get; set; }
+        public decimal? custid { get; set; }
+        public string? patient_name { get; set; }
+        public string? mobileno { get; set; }
+        public double bill_total { get; set; }
+        public double advance_used { get; set; }
+        public string? doctor_name { get; set; }
+        public string? counter_name { get; set; }
+        public string? user_name { get; set; }
+        public string bill_category { get; set; } = "HMS";
+    }
+
+    public class HmsAdvanceRefundedDetail
+    {
+        public string receipt_guid { get; set; } = "";
+        public string? receipt_no { get; set; }
+        public DateTime? refund_date { get; set; }
+        public string? refund_date_str { get; set; }
+        public decimal? custid { get; set; }
+        public string? patient_name { get; set; }
+        public string? mobileno { get; set; }
+        public double amount { get; set; }
+        public string paymode { get; set; } = "CASH";
+        public decimal? pmcode { get; set; }
+        public string? reference_no { get; set; }
+        public string? reason { get; set; }
+        public string? counter_name { get; set; }
+        public string? user_name { get; set; }
+        public string? op_or_ip_id { get; set; }
     }
 
     public class HmsCancelledBillSummaryRow
@@ -976,6 +1045,9 @@ namespace medico_backend.Model
         // ── IP Summary ────────────────────────────────────────────────
         public double total_ip_amount { get; set; }
         public double total_bill_amount { get; set; }
+        public double ip_billed_amount { get; set; }
+        public int ip_bill_count { get; set; }
+        public int ip_billed_count { get => ip_bill_count; set => ip_bill_count = value; }
         public double ip_advance_used { get; set; }
         public double ip_total_collected { get; set; }
         public double ip_advance_collected { get; set; }
@@ -995,6 +1067,14 @@ namespace medico_backend.Model
         public double total_advance_refunded { get; set; }
         public double total_advance_adjusted { get; set; }
         public List<HmsOpPaymodeAmount> advance_collected_by_paymode { get; set; } = new();
+        public List<HmsOpPaymodeAmount> advance_used_by_paymode { get; set; } = new();
+        public List<HmsOpPaymodeAmount> advance_refunded_by_paymode { get; set; } = new();
+        public List<HmsAdvanceCollectedDetail> advance_collected_bills { get; set; } = new();
+        public List<HmsAdvanceUsedDetail> advance_used_bills { get; set; } = new();
+        public List<HmsAdvanceRefundedDetail> advance_refunded_bills { get; set; } = new();
+        public List<HmsAdvanceCollectedDetail> advance_collected_details => advance_collected_bills;
+        public List<HmsAdvanceUsedDetail> advance_used_details => advance_used_bills;
+        public List<HmsAdvanceRefundedDetail> advance_refunded_details => advance_refunded_bills;
 
         // ── Old due cleared today ─────────────────────────────────────
         public double total_due_cleared { get; set; }
