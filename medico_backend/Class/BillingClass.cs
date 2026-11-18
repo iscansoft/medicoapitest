@@ -2648,13 +2648,13 @@ namespace medico_backend.Class
                 ipAdvanceCollected = ipAdvanceUsed;
                 ipCashCollected = R(ipPaymodes.Where(x => x.paymode.Equals("CASH", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount));
                 ipUpiCollected = R(ipPaymodes.Where(x => x.paymode.Contains("UPI", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("GPAY", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("PHONEPE", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("PAYTM", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount));
-                ipOtherCollected = R(ipPaymodes.Where(x => 
-                    !x.paymode.Equals("ADVANCE", StringComparison.OrdinalIgnoreCase) && 
-                    !x.paymode.Equals("ADVANCE ADJUSTED", StringComparison.OrdinalIgnoreCase) && 
-                    !x.paymode.Equals("CASH", StringComparison.OrdinalIgnoreCase) && 
-                    !x.paymode.Contains("UPI", StringComparison.OrdinalIgnoreCase) && 
-                    !x.paymode.Contains("GPAY", StringComparison.OrdinalIgnoreCase) && 
-                    !x.paymode.Contains("PHONEPE", StringComparison.OrdinalIgnoreCase) && 
+                ipOtherCollected = R(ipPaymodes.Where(x =>
+                    !x.paymode.Equals("ADVANCE", StringComparison.OrdinalIgnoreCase) &&
+                    !x.paymode.Equals("ADVANCE ADJUSTED", StringComparison.OrdinalIgnoreCase) &&
+                    !x.paymode.Equals("CASH", StringComparison.OrdinalIgnoreCase) &&
+                    !x.paymode.Contains("UPI", StringComparison.OrdinalIgnoreCase) &&
+                    !x.paymode.Contains("GPAY", StringComparison.OrdinalIgnoreCase) &&
+                    !x.paymode.Contains("PHONEPE", StringComparison.OrdinalIgnoreCase) &&
                     !x.paymode.Contains("PAYTM", StringComparison.OrdinalIgnoreCase)
                 ).Sum(x => x.amount));
                 ipTotalCollected = R(ipRealPaid + ipAdvanceUsed);
@@ -2734,23 +2734,23 @@ namespace medico_backend.Class
                         {
                             if (invDbCreated) invDb.Open();
 
-                        var pharmParams = new DynamicParameters();
-                        pharmParams.Add("t", tenantCode);
-                        pharmParams.Add("fromdate", fromdate.Date);
-                        pharmParams.Add("todate", todate.Date.AddDays(1));
-                        pharmParams.Add("fromUtc", fromUtc);
-                        pharmParams.Add("toUtc", toUtc);
+                            var pharmParams = new DynamicParameters();
+                            pharmParams.Add("t", tenantCode);
+                            pharmParams.Add("fromdate", fromdate.Date);
+                            pharmParams.Add("todate", todate.Date.AddDays(1));
+                            pharmParams.Add("fromUtc", fromUtc);
+                            pharmParams.Add("toUtc", toUtc);
 
-                        string pharmExtra = "";
-                        if (bhcode.HasValue)
-                        {
-                            pharmExtra += " AND (sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
-                            pharmParams.Add("bh", bhcode.Value);
-                            pharmParams.Add("bhStr", bhcode.Value.ToString());
-                        }
+                            string pharmExtra = "";
+                            if (bhcode.HasValue)
+                            {
+                                pharmExtra += " AND (sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
+                                pharmParams.Add("bh", bhcode.Value);
+                                pharmParams.Add("bhStr", bhcode.Value.ToString());
+                            }
 
-                        // Use ABS on discountamount so discount is always strictly positive
-                        string sqlPharmacy = $@"
+                            // Use ABS on discountamount so discount is always strictly positive
+                            string sqlPharmacy = $@"
                             SELECT 
                                 COUNT(DISTINCT sm.salescode) AS bill_count,
                                 COUNT(DISTINCT COALESCE(NULLIF(sm.patientid, ''), NULLIF(sm.customercode::text, ''), sm.salescode::text)) AS visit_count,
@@ -2772,14 +2772,14 @@ namespace medico_backend.Class
                               )
                               {pharmExtra}";
 
-                        var pharmRes = await invDb.QueryFirstOrDefaultAsync<dynamic>(sqlPharmacy, pharmParams);
+                            var pharmRes = await invDb.QueryFirstOrDefaultAsync<dynamic>(sqlPharmacy, pharmParams);
 
-                        if (pharmRes != null && (pharmRes.bill_count > 0 || pharmRes.net > 0))
-                        {
-                            int pharmItemsCount = 0;
-                            try
+                            if (pharmRes != null && (pharmRes.bill_count > 0 || pharmRes.net > 0))
                             {
-                                string sqlPharmItems = $@"
+                                int pharmItemsCount = 0;
+                                try
+                                {
+                                    string sqlPharmItems = $@"
                                     SELECT COUNT(1)
                                     FROM public.sales_detail sd
                                     INNER JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode = sd.tenantcode
@@ -2794,14 +2794,14 @@ namespace medico_backend.Class
                                           OR (COALESCE(sm.billdate, sm.createddate) >= @fromUtc AND COALESCE(sm.billdate, sm.createddate) < @toUtc)
                                       )
                                       {pharmExtra}";
-                                pharmItemsCount = await invDb.ExecuteScalarAsync<int>(sqlPharmItems, pharmParams);
-                            }
-                            catch { }
+                                    pharmItemsCount = await invDb.ExecuteScalarAsync<int>(sqlPharmItems, pharmParams);
+                                }
+                                catch { }
 
-                            var pharmPaymodes = new List<HmsOpPaymodeAmount>();
-                            try
-                            {
-                                string sqlPharmPay = $@"
+                                var pharmPaymodes = new List<HmsOpPaymodeAmount>();
+                                try
+                                {
+                                    string sqlPharmPay = $@"
                                     SELECT 
                                         UPPER(COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH')) AS paymode,
                                         COALESCE(SUM(CASE WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) ELSE 0 END), 0)::float8 AS amount
@@ -2820,48 +2820,48 @@ namespace medico_backend.Class
                                     GROUP BY 1
                                     HAVING COALESCE(SUM(CASE WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) ELSE 0 END), 0) > 0.004";
 
-                                pharmPaymodes = (await invDb.QueryAsync<HmsOpPaymodeAmount>(sqlPharmPay, pharmParams)).ToList();
+                                    pharmPaymodes = (await invDb.QueryAsync<HmsOpPaymodeAmount>(sqlPharmPay, pharmParams)).ToList();
+                                }
+                                catch { }
+
+                                int bCount = (int)(pharmRes.bill_count ?? 0);
+                                int vCount = (int)(pharmRes.visit_count ?? 0);
+                                double gAmt = Math.Abs((double)(pharmRes.gross ?? 0));
+                                double dAmt = Math.Abs((double)(pharmRes.discount ?? 0));
+                                double nAmt = Math.Abs((double)(pharmRes.net ?? 0));
+                                double pAmt = (double)(pharmRes.paid ?? 0);
+                                double dueAmt = (double)(pharmRes.due ?? 0);
+
+                                if (dAmt == 0 && gAmt > nAmt) dAmt = gAmt - nAmt;
+                                if (gAmt < nAmt + dAmt) gAmt = nAmt + dAmt;
+                                dAmt = Math.Abs(dAmt);
+
+                                if (nAmt > 0 && pAmt == 0 && dueAmt == 0) pAmt = nAmt;
+                                dueAmt = Math.Max(nAmt - pAmt, 0);
+
+                                pharmCategoryRow.visit_count = vCount > 0 ? vCount : bCount;
+                                pharmCategoryRow.bill_count = bCount;
+                                pharmCategoryRow.item_count = pharmItemsCount > 0 ? pharmItemsCount : bCount;
+                                pharmCategoryRow.gross_amount = R(gAmt);
+                                pharmCategoryRow.gross = R(gAmt);
+                                pharmCategoryRow.discount_amount = R(dAmt);
+                                pharmCategoryRow.discount = R(dAmt);
+                                pharmCategoryRow.net_amount = R(nAmt);
+                                pharmCategoryRow.net = R(nAmt);
+                                pharmCategoryRow.collected_amount = R(pAmt);
+                                pharmCategoryRow.collected = R(pAmt);
+                                pharmCategoryRow.advance_adjusted = 0;
+                                pharmCategoryRow.due_amount = R(dueAmt);
+                                pharmCategoryRow.due = R(dueAmt);
+                                pharmCategoryRow.paymodes = pharmPaymodes;
+
+                                break;
                             }
-                            catch { }
-
-                            int bCount = (int)(pharmRes.bill_count ?? 0);
-                            int vCount = (int)(pharmRes.visit_count ?? 0);
-                            double gAmt = Math.Abs((double)(pharmRes.gross ?? 0));
-                            double dAmt = Math.Abs((double)(pharmRes.discount ?? 0));
-                            double nAmt = Math.Abs((double)(pharmRes.net ?? 0));
-                            double pAmt = (double)(pharmRes.paid ?? 0);
-                            double dueAmt = (double)(pharmRes.due ?? 0);
-
-                            if (dAmt == 0 && gAmt > nAmt) dAmt = gAmt - nAmt;
-                            if (gAmt < nAmt + dAmt) gAmt = nAmt + dAmt;
-                            dAmt = Math.Abs(dAmt);
-
-                            if (nAmt > 0 && pAmt == 0 && dueAmt == 0) pAmt = nAmt;
-                            dueAmt = Math.Max(nAmt - pAmt, 0);
-
-                            pharmCategoryRow.visit_count = vCount > 0 ? vCount : bCount;
-                            pharmCategoryRow.bill_count = bCount;
-                            pharmCategoryRow.item_count = pharmItemsCount > 0 ? pharmItemsCount : bCount;
-                            pharmCategoryRow.gross_amount = R(gAmt);
-                            pharmCategoryRow.gross = R(gAmt);
-                            pharmCategoryRow.discount_amount = R(dAmt);
-                            pharmCategoryRow.discount = R(dAmt);
-                            pharmCategoryRow.net_amount = R(nAmt);
-                            pharmCategoryRow.net = R(nAmt);
-                            pharmCategoryRow.collected_amount = R(pAmt);
-                            pharmCategoryRow.collected = R(pAmt);
-                            pharmCategoryRow.advance_adjusted = 0;
-                            pharmCategoryRow.due_amount = R(dueAmt);
-                            pharmCategoryRow.due = R(dueAmt);
-                            pharmCategoryRow.paymodes = pharmPaymodes;
-
-                            break;
                         }
-                    }
-                    finally
-                    {
-                        if (invDbCreated) invDb.Dispose();
-                    }
+                        finally
+                        {
+                            if (invDbCreated) invDb.Dispose();
+                        }
                     }
                     catch (Exception exConn)
                     {

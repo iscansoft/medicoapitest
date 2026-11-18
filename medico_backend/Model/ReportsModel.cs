@@ -2571,7 +2571,7 @@ namespace medico_backend.Model
 
 
 
-        public class DoctorPrescriptionReportApiRequest : CasesheetReportRequest
+    public class DoctorPrescriptionReportApiRequest : CasesheetReportRequest
     {
         public Guid? pr_id { get; set; }
         public string? pr_code { get; set; }
@@ -2586,7 +2586,7 @@ namespace medico_backend.Model
 
     public class DoctorPrescriptionRequest : CasesheetReportRequest { }
 
-public class CasesheetPrescriptionItemDto
+    public class CasesheetPrescriptionItemDto
 
     {
 
@@ -3217,4 +3217,3 @@ public class CasesheetPrescriptionItemDto
     }
 
 }
-

@@ -384,17 +384,17 @@ namespace medico_backend.Class
 
 
                 var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                    var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
+                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
 
-                    var rows = (await db.QueryAsync<StatementsModel>(
+                var rows = (await db.QueryAsync<StatementsModel>(
 
-                    sql,
+                sql,
 
-                    new { fromUtc, toUtc, tenant_code }))
+                new { fromUtc, toUtc, tenant_code }))
 
-                    .ToList();
+                .ToList();
 
-                    rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
+                rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
 
 
 
@@ -572,17 +572,17 @@ namespace medico_backend.Class
 
 
                 var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                    var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
+                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
 
-                    var rows = (await db.QueryAsync<StatementsModel>(
+                var rows = (await db.QueryAsync<StatementsModel>(
 
-                    sql,
+                sql,
 
-                    new { fromUtc, toUtc, tenant_code }))
+                new { fromUtc, toUtc, tenant_code }))
 
-                    .ToList();
+                .ToList();
 
-                    rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
+                rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
 
 
 
@@ -734,17 +734,17 @@ namespace medico_backend.Class
 
 
                 var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                    var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
+                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
 
-                    var rows = (await db.QueryAsync<ReferralStatementModel>(
+                var rows = (await db.QueryAsync<ReferralStatementModel>(
 
-                    sql,
+                sql,
 
-                    new { fromUtc, toUtc, tenant_code }))
+                new { fromUtc, toUtc, tenant_code }))
 
-                    .ToList();
+                .ToList();
 
-                    rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
+                rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
 
 
 
@@ -898,17 +898,17 @@ namespace medico_backend.Class
 
 
                 var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                    var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
+                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
 
-                    var rows = (await db.QueryAsync<GroupStatementModel>(
+                var rows = (await db.QueryAsync<GroupStatementModel>(
 
-                    sql,
+                sql,
 
-                    new { fromUtc, toUtc, tenant_code }))
+                new { fromUtc, toUtc, tenant_code }))
 
-                    .ToList();
+                .ToList();
 
-                    rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
+                rows.ForEach(r => r.date = AppTimeZoneHelper.ToLocalTimeSafe(r.date));
 
 
 
@@ -2791,8 +2791,8 @@ namespace medico_backend.Class
 
 
         public async Task<string?> PatientReceiptPDF(
-            Guid receiptguid, 
-            string tenant_code, 
+            Guid receiptguid,
+            string tenant_code,
             bool? isletterhead = false,
             Guid? requestguid = null,
             string? billno = null,
@@ -2942,8 +2942,9 @@ namespace medico_backend.Class
       AND (rm.deleted = false OR rm.deleted IS NULL);
 ";
                 var receiptData = await db.QueryFirstOrDefaultAsync<PatientReceiptPdfModel>(
-                    sql, new { 
-                        receiptguid = receiptguid.ToString(), 
+                    sql, new
+                    {
+                        receiptguid = receiptguid.ToString(),
                         tenant_code,
                         requestguid = requestguid?.ToString(),
                         billno,
@@ -3012,17 +3013,17 @@ namespace medico_backend.Class
 
 
 
-                public async Task<string?> GetAdvanceReceiptPDF(
+        public async Task<string?> GetAdvanceReceiptPDF(
 
-            string? receiptGuidOrNo, 
+    string? receiptGuidOrNo,
 
-            string tenant_code, 
+    string tenant_code,
 
-            bool? isletterhead = false, 
+    bool? isletterhead = false,
 
-            int? custid = null, 
+    int? custid = null,
 
-            string? admissionno = null, string? pageformat = "A4")
+    string? admissionno = null, string? pageformat = "A4")
 
         {
 
@@ -3212,7 +3213,7 @@ namespace medico_backend.Class
 
                         HospitalWebsite = (string)(company?.host_url ?? ""),
 
-                        
+
 
                         PatientId = (string)(patient?.custcode ?? patient?.custid?.ToString() ?? patientCustId.ToString()),
 
@@ -3342,13 +3343,13 @@ namespace medico_backend.Class
 
         public async Task<string?> GetRefundReceiptPDF(
 
-            string? receiptGuidOrNo, 
+            string? receiptGuidOrNo,
 
-            string tenant_code, 
+            string tenant_code,
 
-            bool? isletterhead = false, 
+            bool? isletterhead = false,
 
-            int? custid = null, 
+            int? custid = null,
 
             string? admissionno = null, string? pageformat = "A4")
 
@@ -3556,7 +3557,7 @@ namespace medico_backend.Class
 
                         HospitalWebsite = (string)(company?.host_url ?? ""),
 
-                        
+
 
                         PatientId = (string)(patient?.custcode ?? patient?.custid?.ToString() ?? patientCustId.ToString()),
 
@@ -3694,7 +3695,7 @@ namespace medico_backend.Class
 
 
 
-        public async Task<string>   BillPDF(Guid requestguid, string tenant_code, bool? isletterhead = false)
+        public async Task<string> BillPDF(Guid requestguid, string tenant_code, bool? isletterhead = false)
 
         {
 
@@ -4351,9 +4352,9 @@ namespace medico_backend.Class
 
 
 
-                                        bill.BillDate = AppTimeZoneHelper.ToLocalTimeSafe(bill.BillDate);
+                    bill.BillDate = AppTimeZoneHelper.ToLocalTimeSafe(bill.BillDate);
                     bill.CreatedTime = AppTimeZoneHelper.ToLocalTimeSafe(bill.CreatedTime);
-bill.LabName = companyInfo?.legal_name ?? string.Empty;
+                    bill.LabName = companyInfo?.legal_name ?? string.Empty;
 
                     bill.Address = companyInfo?.address_line1 ?? string.Empty;
 
@@ -5933,201 +5934,201 @@ bill.LabName = companyInfo?.legal_name ?? string.Empty;
 
 
 
-                                private static RoutineReportModel MapRow(
+        private static RoutineReportModel MapRow(
 
-            RawReportRow r, Dictionary<string, byte[]> cache) => new()
+RawReportRow r, Dictionary<string, byte[]> cache) => new()
 
-            {
+{
 
-                TenantId = r.TenantId ?? "",
+TenantId = r.TenantId ?? "",
 
-                RequestSno = r.RequestSno,
+RequestSno = r.RequestSno,
 
-                RequestBarCode = string.IsNullOrWhiteSpace(r.RequestBarCode)
+RequestBarCode = string.IsNullOrWhiteSpace(r.RequestBarCode)
 
-                    ? GenerateBlankPng()
+? GenerateBlankPng()
 
-                    : GenerateBarcodePng(r.RequestBarCode),
+: GenerateBarcodePng(r.RequestBarCode),
 
-                RequestDateTime = ToLocalReportTime(r.RequestDateTime, DateTime.MinValue) ?? r.RequestDateTime,
+RequestDateTime = ToLocalReportTime(r.RequestDateTime, DateTime.MinValue) ?? r.RequestDateTime,
 
-                RequestedDateTime = ToLocalReportTime(r.RequestedDateTime, DateTime.MinValue) ?? r.RequestedDateTime,
+RequestedDateTime = ToLocalReportTime(r.RequestedDateTime, DateTime.MinValue) ?? r.RequestedDateTime,
 
-                Name = r.Name ?? "",
+Name = r.Name ?? "",
 
-                Gender = r.Gender ?? "",
+Gender = r.Gender ?? "",
 
-                DateofBirth = r.DateofBirth ?? "",
+DateofBirth = r.DateofBirth ?? "",
 
-                AgeYears = r.AgeYears,
+AgeYears = r.AgeYears,
 
-                AgeMonths = r.AgeMonths,
+AgeMonths = r.AgeMonths,
 
-                AgeDays = r.AgeDays,
+AgeDays = r.AgeDays,
 
-                Address = r.Address ?? "",
+Address = r.Address ?? "",
 
-                MobileNo = r.MobileNo ?? "",
+MobileNo = r.MobileNo ?? "",
 
-                RequestAmount = r.RequestAmount,
+RequestAmount = r.RequestAmount,
 
-                Description = r.Description ?? "",
+Description = r.Description ?? "",
 
-                CustCode = r.CustCode ?? "",
+CustCode = r.CustCode ?? "",
 
-                Sample = r.Sample ?? "",
+Sample = r.Sample ?? "",
 
-                TestName = r.TestName ?? "",
+TestName = r.TestName ?? "",
 
-                GroupName = r.GroupName ?? "",
+GroupName = r.GroupName ?? "",
 
-                Doctor = r.Doctor ?? "",
+Doctor = r.Doctor ?? "",
 
-                Initial = r.Initial ?? "",
+Initial = r.Initial ?? "",
 
-                NameTitle = r.NameTitle ?? "",
+NameTitle = r.NameTitle ?? "",
 
-                Reference = r.Reference ?? "",
+Reference = r.Reference ?? "",
 
-                DoctorCode = r.DoctorCode ?? "",
+DoctorCode = r.DoctorCode ?? "",
 
-                EnteredResult = r.EnteredResult ?? "",
+EnteredResult = r.EnteredResult ?? "",
 
-                Reporting = r.Reporting ?? "",
+Reporting = r.Reporting ?? "",
 
-                CityName = r.CityName ?? "",
+CityName = r.CityName ?? "",
 
-                AreaPinCode = r.AreaPinCode ?? "",
+AreaPinCode = r.AreaPinCode ?? "",
 
-                AreaName = r.AreaName ?? "",
+AreaName = r.AreaName ?? "",
 
-                RequestGUID = r.RequestGUID ?? "",
+RequestGUID = r.RequestGUID ?? "",
 
-                TestSno = r.TestSno,
+TestSno = r.TestSno,
 
-                Col2 = r.Col2 ?? "",
+Col2 = r.Col2 ?? "",
 
-                Units = (!string.IsNullOrWhiteSpace(r.Units) ? r.Units : r.TRPUName) ?? "",
+Units = (!string.IsNullOrWhiteSpace(r.Units) ? r.Units : r.TRPUName) ?? "",
 
-                ResultSno = r.ResultSno,
+ResultSno = r.ResultSno,
 
-                CustomerImage = GetImage(r.CustomerImage, cache),
+CustomerImage = GetImage(r.CustomerImage, cache),
 
-                SignatureImage = GetImage(r.SignatureImage, cache),
+SignatureImage = GetImage(r.SignatureImage, cache),
 
-                ResultGUID = r.ResultGUID ?? "",
+ResultGUID = r.ResultGUID ?? "",
 
-                ValueType = r.ValueType ?? "",
+ValueType = r.ValueType ?? "",
 
-                TCode = r.TCode,
+TCode = r.TCode,
 
-                ResultDateTime = ToLocalReportTime(r.ResultDateTime, r.RequestDateTime),
+ResultDateTime = ToLocalReportTime(r.ResultDateTime, r.RequestDateTime),
 
-                ResultType = r.ResultType ?? "",
+ResultType = r.ResultType ?? "",
 
-                PrintInSeparatePage = r.PrintInSeparatePage,
+PrintInSeparatePage = r.PrintInSeparatePage,
 
-                TestOrderNo = r.TestOrderNo,
+TestOrderNo = r.TestOrderNo,
 
-                GroupOrderNo = r.GroupOrderNo,
+GroupOrderNo = r.GroupOrderNo,
 
-                RoomNo = r.RoomNo ?? "",
+RoomNo = r.RoomNo ?? "",
 
-                OPID = r.OPID ?? "",
+OPID = r.OPID ?? "",
 
-                IPID = r.IPID ?? "",
+IPID = r.IPID ?? "",
 
-                HospitalID = r.HospitalID ?? "",
+HospitalID = r.HospitalID ?? "",
 
-                Email = r.Email ?? "",
+Email = r.Email ?? "",
 
-                AlteredBHCode = r.AlteredBHCode ?? "",
+AlteredBHCode = r.AlteredBHCode ?? "",
 
-                CollectedDateTime = ToLocalReportTime(r.CollectedDateTime, r.RequestDateTime),
+CollectedDateTime = ToLocalReportTime(r.CollectedDateTime, r.RequestDateTime),
 
-                OnlineCode = r.OnlineCode ?? "",
+OnlineCode = r.OnlineCode ?? "",
 
-                ResultValueType = r.ResultValueType ?? "",
+ResultValueType = r.ResultValueType ?? "",
 
-                DefaultValue = r.DefaultValue ?? "",
+DefaultValue = r.DefaultValue ?? "",
 
-                SimpleNormalValues = r.SimpleNormalValues,
+SimpleNormalValues = r.SimpleNormalValues,
 
-                DetailedNormalValues = r.DetailedNormalValues,
+DetailedNormalValues = r.DetailedNormalValues,
 
-                RangeType = r.RangeType ?? "",
+RangeType = r.RangeType ?? "",
 
-                FromNormalValue = r.FromNormalValue,
+FromNormalValue = r.FromNormalValue,
 
-                ToNormalValue = r.ToNormalValue,
+ToNormalValue = r.ToNormalValue,
 
-                ConclusionForHigher = r.ConclusionForHigher ?? "",
+ConclusionForHigher = r.ConclusionForHigher ?? "",
 
-                ConclusionForLower = r.ConclusionForLower ?? "",
+ConclusionForLower = r.ConclusionForLower ?? "",
 
-                ConclusionForFixedText = r.ConclusionForFixedText ?? "",
+ConclusionForFixedText = r.ConclusionForFixedText ?? "",
 
-                PrintFixedTextConclusionInReport = r.PrintFixedTextConclusionInReport,
+PrintFixedTextConclusionInReport = r.PrintFixedTextConclusionInReport,
 
-                ShowAgedBased = r.ShowAgedBased,
+ShowAgedBased = r.ShowAgedBased,
 
-                ShowAlertOnHigherLower = r.ShowAlertOnHigherLower,
+ShowAlertOnHigherLower = r.ShowAlertOnHigherLower,
 
-                FooterMessage = r.FooterMessage ?? "",
+FooterMessage = r.FooterMessage ?? "",
 
-                TRPUName = r.TRPUName ?? "",
+TRPUName = r.TRPUName ?? "",
 
-                FixedValues = r.FixedValues ?? "",
+FixedValues = r.FixedValues ?? "",
 
-                DecimalPlaces = r.DecimalPlaces,
+DecimalPlaces = r.DecimalPlaces,
 
-                ReportingMethod = r.ReportingMethod ?? "",
+ReportingMethod = r.ReportingMethod ?? "",
 
-                TestResultID = r.TestResultID,
+TestResultID = r.TestResultID,
 
-                RequestSnoPrint = r.RequestSnoPrint ?? "",
+RequestSnoPrint = r.RequestSnoPrint ?? "",
 
-                PrintResultOnly = r.PrintResultOnly,
+PrintResultOnly = r.PrintResultOnly,
 
-                ResultNormal = r.ResultNormal,
+ResultNormal = r.ResultNormal,
 
-                ResultHigh = r.ResultHigh,
+ResultHigh = r.ResultHigh,
 
-                ResultLow = r.ResultLow,
+ResultLow = r.ResultLow,
 
-                IsInvestigationPartial = r.IsInvestigationPartial,
+IsInvestigationPartial = r.IsInvestigationPartial,
 
-                ResultSample = r.ResultSample ?? "",
+ResultSample = r.ResultSample ?? "",
 
-                DoctorFullName = r.DoctorFullName ?? "",
+DoctorFullName = r.DoctorFullName ?? "",
 
-                DCode = r.DCode,
+DCode = r.DCode,
 
-                FrontHospitalID = r.FrontHospitalID ?? "",
+FrontHospitalID = r.FrontHospitalID ?? "",
 
-                FrontHospitalPatientID = r.FrontHospitalPatientID ?? "",
+FrontHospitalPatientID = r.FrontHospitalPatientID ?? "",
 
-                IsAuthorized1 = r.IsAuthorized1,
+IsAuthorized1 = r.IsAuthorized1,
 
-                DoctorTitle = r.DoctorTitle ?? "",
+DoctorTitle = r.DoctorTitle ?? "",
 
-                SecondDoctorName = r.SecondDoctorName ?? "",
+SecondDoctorName = r.SecondDoctorName ?? "",
 
-                SecondDCode = r.SecondDCode,
+SecondDCode = r.SecondDCode,
 
-                DefaultAuthorizeImage = GetImage(r.DefaultAuthorizeImage, cache),
+DefaultAuthorizeImage = GetImage(r.DefaultAuthorizeImage, cache),
 
-                DefaultAuthorizeName = r.DefaultAuthorizeName ?? "",
+DefaultAuthorizeName = r.DefaultAuthorizeName ?? "",
 
-                DefaultAuthorizeDesignation = r.DefaultAuthorizeDesignation ?? "",
+DefaultAuthorizeDesignation = r.DefaultAuthorizeDesignation ?? "",
 
-                NormalValues = r.NormalValues ?? "",
+NormalValues = r.NormalValues ?? "",
 
-                RowNum = r.RowNum,
+RowNum = r.RowNum,
 
-                MCCode = r.MCCode,
+MCCode = r.MCCode,
 
-            };
+};
 
 
 
@@ -6782,9 +6783,9 @@ ORDER BY COALESCE(NULLIF(gm.orderno, 0), 9999),
 
          COALESCE(lrd.testsno, 0),
 
-         COALESCE(lrdd.testsno, 0);"; 
+         COALESCE(lrdd.testsno, 0);";
 
-                
+
 
                 var rawRows = (await db.QueryAsync<RawReportRow>(
 
@@ -10142,7 +10143,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
         }
 
-                public async Task<string> DoctorPrescriptionDirectPDF(CasesheetReportRequest req)
+        public async Task<string> DoctorPrescriptionDirectPDF(CasesheetReportRequest req)
         {
             var client = _httpClientFactory.CreateClient("ReportServer");
             var json = System.Text.Json.JsonSerializer.Serialize(req);
@@ -10157,13 +10158,13 @@ WHERE lrd.requestguid::text = @requestguid::text
         }
 
         public async Task<string> DoctorPrescriptionPDF(
-            Guid? pr_id, 
-            string? pr_code, 
-            Guid? sheet_id, 
-            Guid? op_id, 
-            Guid? ip_id, 
-            decimal? custid, 
-            string tenant_code, 
+            Guid? pr_id,
+            string? pr_code,
+            Guid? sheet_id,
+            Guid? op_id,
+            Guid? ip_id,
+            decimal? custid,
+            string tenant_code,
             bool? isletterhead = false)
         {
             try
@@ -10525,8 +10526,8 @@ WHERE lrd.requestguid::text = @requestguid::text
                     ORDER BY sno";
 
                 casesheet.PrescriptionList = (await db.QueryAsync<CasesheetPrescriptionItemDto>(
-                    presSql, new 
-                    { 
+                    presSql, new
+                    {
                         pr_id = targetPrId.Value.ToString()
                     })).ToList();
 
@@ -10692,7 +10693,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
         /// </summary>
 
-        
+
 
         private static string CleanReportAgeString(string? ageStr)
 
@@ -10721,8 +10722,8 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
         public async Task<ConsolidatedBillData?> GetConsolidatedBillDataAsync(
-            string requestGuid, 
-            bool includeMedicines, 
+            string requestGuid,
+            bool includeMedicines,
             string tenant_code,
             bool? isIpMode = null,
             string? opIdParam = null,
@@ -10965,7 +10966,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                             LIMIT 1";
 
                         header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
-                            ipBillHeaderSql, 
+                            ipBillHeaderSql,
                             new { activeBillGuid, ipIdStr, ipNoStr, tenant_code = tenant_code ?? "" },
                             commandTimeout: 120);
 
@@ -11020,7 +11021,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                                 LIMIT 1";
 
                             header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
-                                fallbackLrmSql, 
+                                fallbackLrmSql,
                                 new { activeBillGuid },
                                 commandTimeout: 120);
                         }
@@ -11079,7 +11080,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                             LIMIT 1";
 
                         header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
-                            ipHeaderSql, 
+                            ipHeaderSql,
                             new { ipIdStr, ipNoStr, tenant_code = tenant_code ?? "" },
                             commandTimeout: 120);
                     }
@@ -11138,7 +11139,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                             LIMIT 1";
 
                         header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
-                            opBillHeaderSql, 
+                            opBillHeaderSql,
                             new { activeBillGuid, opIdStr, opNoStr, tenant_code = tenant_code ?? "" },
                             commandTimeout: 120);
                     }
@@ -11195,7 +11196,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                             LIMIT 1";
 
                         header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
-                            opHeaderSql, 
+                            opHeaderSql,
                             new { opIdStr, opNoStr, tenant_code = tenant_code ?? "" },
                             commandTimeout: 120);
                     }
@@ -11250,7 +11251,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                         LIMIT 1";
 
                     header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
-                        cmHeaderSql, 
+                        cmHeaderSql,
                         new { isIp, requestGuid, ipIdStr, ipNoStr, opIdStr, opNoStr, tenant_code = tenant_code ?? "" },
                         commandTimeout: 120);
                 }
@@ -11360,7 +11361,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 int headerBhCode = header.BhCode != null ? Convert.ToInt32(header.BhCode) : 0;
                 var company = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    companySql, 
+                    companySql,
                     new { tenant_code, bhCode = headerBhCode },
                     commandTimeout: 120);
 
@@ -11489,8 +11490,8 @@ WHERE lrd.requestguid::text = @requestguid::text
                     ORDER BY lrd.testsno, COALESCE(lrm.requestdatetime, lrm.entereddate, NOW())";
 
                 var lrdList = (await db.QueryAsync<RawCandidateBillItem>(
-                    lrdSql, 
-                    new { isIp, activeBillGuid, rGuid, requestGuid, ipIdStr, ipNoStr, opIdStr, opNoStr, tenant_code }, 
+                    lrdSql,
+                    new { isIp, activeBillGuid, rGuid, requestGuid, ipIdStr, ipNoStr, opIdStr, opNoStr, tenant_code },
                     commandTimeout: 120)).ToList();
 
                 candidateItems.AddRange(lrdList);
@@ -11531,8 +11532,8 @@ WHERE lrd.requestguid::text = @requestguid::text
                             AND COALESCE(oid.is_billed, false) = false";
 
                         var oidList = (await db.QueryAsync<RawCandidateBillItem>(
-                            oidSql, 
-                            new { isIp, ipIdStr, ipNoStr, opIdStr, opNoStr, tenant_code }, 
+                            oidSql,
+                            new { isIp, ipIdStr, ipNoStr, opIdStr, opNoStr, tenant_code },
                             commandTimeout: 120)).ToList();
 
                         candidateItems.AddRange(oidList);
@@ -11575,8 +11576,8 @@ WHERE lrd.requestguid::text = @requestguid::text
                             AND COALESCE(uc.billedstatus, false) = false";
 
                         var ucList = (await db.QueryAsync<RawCandidateBillItem>(
-                            ucSql, 
-                            new { isIp, ipIdStr, ipNoStr, opIdStr, opNoStr, tenant_code }, 
+                            ucSql,
+                            new { isIp, ipIdStr, ipNoStr, opIdStr, opNoStr, tenant_code },
                             commandTimeout: 120)).ToList();
 
                         candidateItems.AddRange(ucList);
@@ -11611,7 +11612,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 var testGroupRates = (await db.QueryAsync<dynamic>(
 
-                    testGroupRatesSql, 
+                    testGroupRatesSql,
 
                     new { tenant_code },
 
@@ -11986,7 +11987,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                         ORDER BY opd.sno";
 
                     var medicineItems = (await db.QueryAsync<ConsolidatedBillItem>(
-                        medicinesSql, 
+                        medicinesSql,
                         new { isIp, opIdStr, opNoStr, ipIdStr, ipNoStr, tenant_code })).ToList();
 
 
@@ -12404,7 +12405,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                             advancesSql,
                             advParams);
 
-                        
+
 
                         if (advRows != null)
 
@@ -12590,9 +12591,9 @@ WHERE lrd.requestguid::text = @requestguid::text
         /// </summary>
 
         public async Task<string> ConsolidatedBillPDF(
-            Guid requestguid, 
-            bool includeMedicines, 
-            string tenant_code, 
+            Guid requestguid,
+            bool includeMedicines,
+            string tenant_code,
             bool? isletterhead = false,
             Guid? op_id = null,
             string? viewType = null,
@@ -12700,8 +12701,8 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 // Verify bill data exists
                 var billData = await GetConsolidatedBillDataAsync(
-                    resolvedTargetId, 
-                    includeMedicines, 
+                    resolvedTargetId,
+                    includeMedicines,
                     tenant_code,
                     explicitIsIp,
                     explicitOpId,
@@ -12750,17 +12751,17 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 {
 
-                    string? hKey = !string.IsNullOrWhiteSpace(lsConfig.hospital_header_path) 
+                    string? hKey = !string.IsNullOrWhiteSpace(lsConfig.hospital_header_path)
 
-                        ? lsConfig.hospital_header_path 
+                        ? lsConfig.hospital_header_path
 
                         : (!string.IsNullOrWhiteSpace(lsConfig.header_path) ? lsConfig.header_path : lsConfig.header_image_path);
 
-                    
 
-                    string? fKey = !string.IsNullOrWhiteSpace(lsConfig.hospital_footer_path) 
 
-                        ? lsConfig.hospital_footer_path 
+                    string? fKey = !string.IsNullOrWhiteSpace(lsConfig.hospital_footer_path)
+
+                        ? lsConfig.hospital_footer_path
 
                         : (!string.IsNullOrWhiteSpace(lsConfig.footer_path) ? lsConfig.footer_path : lsConfig.footer_image_path);
 
@@ -12774,35 +12775,35 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                     {
 
-                        try 
+                        try
 
-                        { 
+                        {
 
-                            var hRes = await _s3Service.DownloadAsync(hKey); 
+                            var hRes = await _s3Service.DownloadAsync(hKey);
 
-                            if (hRes.HasValue) headerImage = hRes.Value.Data; 
+                            if (hRes.HasValue) headerImage = hRes.Value.Data;
 
-                        } 
+                        }
 
                         catch { }
 
                     }
 
-                    
+
 
                     if (!string.IsNullOrWhiteSpace(fKey))
 
                     {
 
-                        try 
+                        try
 
-                        { 
+                        {
 
-                            var fRes = await _s3Service.DownloadAsync(fKey); 
+                            var fRes = await _s3Service.DownloadAsync(fKey);
 
-                            if (fRes.HasValue) footerImage = fRes.Value.Data; 
+                            if (fRes.HasValue) footerImage = fRes.Value.Data;
 
-                        } 
+                        }
 
                         catch { }
 
@@ -12814,15 +12815,15 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                     {
 
-                        try 
+                        try
 
-                        { 
+                        {
 
-                            var lRes = await _s3Service.DownloadAsync(lKey); 
+                            var lRes = await _s3Service.DownloadAsync(lKey);
 
-                            if (lRes.HasValue) logoImage = lRes.Value.Data; 
+                            if (lRes.HasValue) logoImage = lRes.Value.Data;
 
-                        } 
+                        }
 
                         catch { }
 
@@ -12915,12 +12916,12 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
         public async Task<string?> StockReportPDF(
-            string tenant_code, 
-            string? warehousecode = null, 
-            DateTime? date = null, 
-            DateTime? fromdate = null, 
-            DateTime? todate = null, 
-            long? itemcode = null, 
+            string tenant_code,
+            string? warehousecode = null,
+            DateTime? date = null,
+            DateTime? fromdate = null,
+            DateTime? todate = null,
+            long? itemcode = null,
             string? search = null)
         {
             try
@@ -13046,10 +13047,11 @@ WHERE lrd.requestguid::text = @requestguid::text
                         ORDER BY im.itemname, sb.batchno;";
 
                     string? searchPattern = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim().ToLower()}%";
-                    stockList = (await dbInv.QueryAsync<StockReportModel>(sqlStock, new { 
-                        tenant_code, 
-                        warehousecode, 
-                        fromdate = effectiveFrom, 
+                    stockList = (await dbInv.QueryAsync<StockReportModel>(sqlStock, new
+                    {
+                        tenant_code,
+                        warehousecode,
+                        fromdate = effectiveFrom,
                         todate = effectiveTo,
                         itemcode,
                         search = searchPattern
@@ -13590,11 +13592,11 @@ WHERE lrd.requestguid::text = @requestguid::text
 
         public async Task<List<OpAndIpPatientDto>> GetOpPatientsAsync(
 
-            string tenant_code, 
+            string tenant_code,
 
-            DateTime? fromDate = null, 
+            DateTime? fromDate = null,
 
-            DateTime? toDate = null, 
+            DateTime? toDate = null,
 
             string? search = null)
 
@@ -13666,9 +13668,9 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 var list = (await db.QueryAsync<OpAndIpPatientDto>(
 
-                    sql, 
+                    sql,
 
-                    new { tenant_code, fromDate, toDate, search }, 
+                    new { tenant_code, fromDate, toDate, search },
 
                     commandTimeout: 120)).ToList();
 
@@ -13694,11 +13696,11 @@ WHERE lrd.requestguid::text = @requestguid::text
 
         public async Task<List<OpAndIpPatientDto>> GetIpPatientsAsync(
 
-            string tenant_code, 
+            string tenant_code,
 
-            DateTime? fromDate = null, 
+            DateTime? fromDate = null,
 
-            DateTime? toDate = null, 
+            DateTime? toDate = null,
 
             string? search = null)
 
@@ -13772,9 +13774,9 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 var list = (await db.QueryAsync<OpAndIpPatientDto>(
 
-                    sql, 
+                    sql,
 
-                    new { tenant_code, fromDate, toDate, search }, 
+                    new { tenant_code, fromDate, toDate, search },
 
                     commandTimeout: 120)).ToList();
 
@@ -15184,7 +15186,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                 using IDbConnection db = new NpgsqlConnection(inventoryConn);
 
-                
+
 
                 var response = new PharmacyBillResponse();
 
@@ -15226,7 +15228,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                     }
 
-                    
+
 
                     var companyInfo = await mainDb.QueryFirstOrDefaultAsync<dynamic>(@"
 
@@ -15244,11 +15246,11 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                         FROM mastertenant.tenants
 
-                        WHERE tenant_code = @tenantCode", 
+                        WHERE tenant_code = @tenantCode",
 
                         new { tenantCode });
 
-                        
+
 
                     response.LabName = companyInfo?.legal_name ?? string.Empty;
 
@@ -15266,7 +15268,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                     response.isletterhead = response.ShowHeaderFooter;
 
-                    
+
 
                     response.billauthorizedby = response.LabName;
 
@@ -15302,7 +15304,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                 var master = await db.QueryFirstOrDefaultAsync<SalesMasterModel>(sqlMaster, new { billNo, tenantCode });
 
-                
+
 
                 if (master == null)
 
@@ -15350,7 +15352,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                     // 2. If not resolved yet (e.g. consultant is 'SELF', empty, or numeric lookup didn't match),
                     // resolve via patient registration (op_registration or ip_registration) using master.patientid / customercode
-                    if (string.IsNullOrWhiteSpace(resolvedDoctor) && 
+                    if (string.IsNullOrWhiteSpace(resolvedDoctor) &&
                         (string.IsNullOrWhiteSpace(master.consultant) || master.consultant.Trim().Equals("SELF", StringComparison.OrdinalIgnoreCase) || int.TryParse(master.consultant.Trim(), out _)))
                     {
                         var patId = master.patientid?.Trim();
@@ -15502,10 +15504,10 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                 {
                     if ((item.taxpercentage ?? 0) > 0)
                     {
-                        decimal lineTotal = (item.totalamount ?? 0) > 0 
-                            ? item.totalamount.GetValueOrDefault() 
-                            : ((item.amount ?? 0) > 0 
-                                ? item.amount.GetValueOrDefault() 
+                        decimal lineTotal = (item.totalamount ?? 0) > 0
+                            ? item.totalamount.GetValueOrDefault()
+                            : ((item.amount ?? 0) > 0
+                                ? item.amount.GetValueOrDefault()
                                 : ((item.rate ?? 0) * (item.quantity ?? 1) - (item.discountamount ?? 0)));
 
                         decimal taxable = Math.Round(lineTotal / (1m + (item.taxpercentage.GetValueOrDefault() / 100m)), 2);
@@ -15613,7 +15615,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                 var apiResponse = await client.PostAsync("/api/Statement/GetPharmacyBill", content);
 
-                
+
 
                 apiResponse.EnsureSuccessStatusCode();
 
@@ -16911,13 +16913,13 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
         public async Task<ConsolidatedListsReportData> GetConsolidatedListsDataAsync(
 
-            string tenant_code, 
+            string tenant_code,
 
-            DateTime fromDate, 
+            DateTime fromDate,
 
-            DateTime toDate, 
+            DateTime toDate,
 
-            string? type = "ALL", 
+            string? type = "ALL",
 
             string? search = null)
 
@@ -17502,15 +17504,15 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
         public async Task<string> ConsolidatedListsReportPDF(
 
-            DateTime fromDate, 
+            DateTime fromDate,
 
-            DateTime toDate, 
+            DateTime toDate,
 
-            string tenant_code, 
+            string tenant_code,
 
-            string? type = "ALL", 
+            string? type = "ALL",
 
-            string? search = null, 
+            string? search = null,
 
             bool? isletterhead = false)
 
@@ -17710,7 +17712,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
         }
 
-    
+
         // â”€â”€â”€ ITEM-WISE PATIENT SALES / MOVEMENT REPORT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         public async Task<List<ItemSalesReportSearchItemDto>> GetItemsForSalesReport(string tenantcode, string? search = null)
         {
@@ -17741,11 +17743,11 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
         }
 
         public async Task<ItemSalesReportResponse?> GetItemPatientSalesReport(
-            long itemcode, 
-            DateTime? fromdate, 
-            DateTime? todate, 
-            string? batchno, 
-            string? salestype, 
+            long itemcode,
+            DateTime? fromdate,
+            DateTime? todate,
+            string? batchno,
+            string? salestype,
             long? warehousecode,
             string tenantcode)
         {
@@ -18049,6 +18051,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
             {
                 Console.WriteLine($"GetItemPatientSalesReportPDF Exception: {ex.Message}");
                 throw;
+            }
+        }
     }
-}    }
 }
