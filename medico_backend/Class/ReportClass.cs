@@ -15524,7 +15524,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                 response.Items = details;
 
-                // Resolve GST Number from warehouse_master -> gstno
+                // Resolve GST Number & Drug License No from warehouse_master -> gstno, druglicenseno
                 try
                 {
                     long? whCode = null;
@@ -15536,38 +15536,73 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                     string? whField = master.warehousefield?.Trim();
 
                     string whSql = @"
-                        SELECT gstno 
+                        SELECT gstno, druglicenseno 
                         FROM public.warehouse_master 
                         WHERE ((@whCode IS NOT NULL AND warehousecode = @whCode) 
                             OR (@whField IS NOT NULL AND (warehousecode::text = @whField OR LOWER(warehousename) = LOWER(@whField))))
                           AND (tenantcode = @tenantCode OR tenantcode IS NULL)
                           AND COALESCE(isdeleted, false) = false
-                          AND NULLIF(gstno, '') IS NOT NULL
                         LIMIT 1";
 
-                    string? warehouseGst = await db.QueryFirstOrDefaultAsync<string>(whSql, new { whCode, whField, tenantCode });
+                    var whRow = await db.QueryFirstOrDefaultAsync<dynamic>(whSql, new { whCode, whField, tenantCode });
 
-                    if (string.IsNullOrWhiteSpace(warehouseGst))
+                    if (whRow == null)
                     {
-                        warehouseGst = await db.QueryFirstOrDefaultAsync<string>(@"
-                            SELECT gstno 
+                        whRow = await db.QueryFirstOrDefaultAsync<dynamic>(@"
+                            SELECT gstno, druglicenseno 
                             FROM public.warehouse_master 
                             WHERE tenantcode = @tenantCode 
                               AND COALESCE(isdeleted, false) = false 
-                              AND NULLIF(gstno, '') IS NOT NULL
                             ORDER BY warehousecode
                             LIMIT 1",
                             new { tenantCode });
                     }
 
-                    if (!string.IsNullOrWhiteSpace(warehouseGst))
+                    if (whRow != null)
                     {
-                        response.GSTNo = warehouseGst.Trim();
+                        string? warehouseGst = whRow.gstno?.ToString();
+                        string? warehouseDl = whRow.druglicenseno?.ToString();
+
+                        if (!string.IsNullOrWhiteSpace(warehouseGst))
+                        {
+                            response.GSTNo = warehouseGst.Trim();
+                        }
+                        if (!string.IsNullOrWhiteSpace(warehouseDl))
+                        {
+                            response.druglicenseno = warehouseDl.Trim();
+                        }
+                    }
+
+                    // Special rule for tenant 0033 Mani Medicals / warehouse code 36
+                    if (tenantCode == "0033")
+                    {
+                        bool isWh36 = whCode == 36 || (whField != null && (whField == "36" || whField.Contains("36") || whField.Contains("mani", StringComparison.OrdinalIgnoreCase))) ||
+                                      (response.Items != null && response.Items.Any(i => i.warehousecode == 36));
+                        if (isWh36)
+                        {
+                            if (string.IsNullOrWhiteSpace(response.druglicenseno))
+                            {
+                                response.druglicenseno = "5202/MDU/20";
+                            }
+                            if (string.IsNullOrWhiteSpace(response.GSTNo))
+                            {
+                                response.GSTNo = "33ADEPV1391GIZJ";
+                            }
+                        }
+                    }
+
+                    if (response.BillDetails != null)
+                    {
+                        response.BillDetails.druglicenseno = response.druglicenseno;
+                        if (!string.IsNullOrWhiteSpace(response.GSTNo) && string.IsNullOrWhiteSpace(response.BillDetails.GSTNo))
+                        {
+                            response.BillDetails.GSTNo = response.GSTNo;
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Error resolving warehouse_master gstno: {ex.Message}");
+                    Console.WriteLine($"Error resolving warehouse_master gstno & druglicenseno: {ex.Message}");
                 }
 
 
