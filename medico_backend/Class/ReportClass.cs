@@ -10827,42 +10827,46 @@ WHERE lrd.requestguid::text = @requestguid::text
                         }
                     }
 
-                    // Look for billed bill in unbilledcharges
+                    // Look for main IP hospital bill in lab_request_master first
                     if (string.IsNullOrEmpty(activeBillGuid) && !string.IsNullOrEmpty(ipIdStr))
                     {
                         activeBillGuid = await db.ExecuteScalarAsync<string>(
-                            @"SELECT uc.billid::text 
-                              FROM unbilledcharges uc 
-                              WHERE (uc.ip_id::text = @ipIdStr OR uc.ip_id::text = @ipNoStr)
-                                AND uc.billid IS NOT NULL 
-                                AND COALESCE(uc.billedstatus, false) = true
-                                AND (COALESCE(@tenant_code, '') = '' OR uc.tenant_code = @tenant_code)
-                              ORDER BY uc.billeddate DESC 
+                            @"SELECT lrm.requestguid::text
+                              FROM lab_request_master lrm
+                              WHERE (lrm.ip_id::text = @ipIdStr OR lrm.ip_id::text = @ipNoStr)
+                                AND COALESCE(lrm.deleted, false) = false
+                                AND (COALESCE(@tenant_code, '') = '' OR lrm.tenant_code = @tenant_code)
+                              ORDER BY 
+                                CASE 
+                                  WHEN EXISTS (
+                                    SELECT 1 FROM lab_request_details lrd 
+                                    WHERE lrd.requestguid = lrm.requestguid 
+                                      AND (lrd.chargetype IN ('ROOMRENT', 'REGISTRATION') 
+                                           OR lrd.item_name ILIKE '%ROOM%' 
+                                           OR lrd.item_name ILIKE '%NURSING%' 
+                                           OR lrd.item_name ILIKE '%DOCTOR%')
+                                  ) THEN 0 
+                                  ELSE 1 
+                                END,
+                                lrm.requestdatetime DESC
                               LIMIT 1",
                             new { ipIdStr, ipNoStr, tenant_code }) ?? "";
 
-                        // If not in unbilledcharges, look in lab_request_master for main IP hospital bill
+                        // If not in lab_request_master directly, look for billed bill in unbilledcharges
+                        // strictly ensuring the bill in lab_request_master belongs to this IP admission
                         if (string.IsNullOrEmpty(activeBillGuid))
                         {
                             activeBillGuid = await db.ExecuteScalarAsync<string>(
-                                @"SELECT lrm.requestguid::text
-                                  FROM lab_request_master lrm
-                                  WHERE (lrm.ip_id::text = @ipIdStr OR lrm.ip_id::text = @ipNoStr)
+                                @"SELECT uc.billid::text 
+                                  FROM unbilledcharges uc 
+                                  INNER JOIN lab_request_master lrm ON lrm.requestguid = uc.billid
+                                  WHERE (uc.ip_id::text = @ipIdStr OR uc.ip_id::text = @ipNoStr)
+                                    AND (lrm.ip_id::text = @ipIdStr OR lrm.ip_id::text = @ipNoStr)
+                                    AND uc.billid IS NOT NULL 
+                                    AND COALESCE(uc.billedstatus, false) = true
                                     AND COALESCE(lrm.deleted, false) = false
-                                    AND (COALESCE(@tenant_code, '') = '' OR lrm.tenant_code = @tenant_code)
-                                  ORDER BY 
-                                    CASE 
-                                      WHEN EXISTS (
-                                        SELECT 1 FROM lab_request_details lrd 
-                                        WHERE lrd.requestguid = lrm.requestguid 
-                                          AND (lrd.chargetype IN ('ROOMRENT', 'REGISTRATION') 
-                                               OR lrd.item_name ILIKE '%ROOM%' 
-                                               OR lrd.item_name ILIKE '%NURSING%' 
-                                               OR lrd.item_name ILIKE '%DOCTOR%')
-                                      ) THEN 0 
-                                      ELSE 1 
-                                    END,
-                                    lrm.requestdatetime DESC
+                                    AND (COALESCE(@tenant_code, '') = '' OR uc.tenant_code = @tenant_code)
+                                  ORDER BY uc.billeddate DESC 
                                   LIMIT 1",
                                 new { ipIdStr, ipNoStr, tenant_code }) ?? "";
                         }
@@ -10912,10 +10916,10 @@ WHERE lrd.requestguid::text = @requestguid::text
                         string ipBillHeaderSql = @"
                             SELECT 
                                 COALESCE(NULLIF(lrm.requestsnoprint, ''), NULLIF(lrm.requestsno::text, ''), NULLIF(ip.ip_no, ''), 'BILL-IP') AS BillNo,
-                                lrm.requestguid::text AS RequestGuid,
+                                COALESCE(lrm.requestguid::text, ip.ip_id::text) AS RequestGuid,
                                 COALESCE(lrm.requestdatetime, lrm.entereddate, ip.admitdate, NOW()) AS BillDate,
-                                COALESCE(NULLIF(lrm.name, ''), NULLIF(cm.name, ''), 'Patient') AS PatientName,
-                                COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(lrm.custid::text, ''), NULLIF(ip.custid::text, ''), '') AS PatientId,
+                                COALESCE(NULLIF(cm.name, ''), NULLIF(lrm.name, ''), 'Patient') AS PatientName,
+                                COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(ip.custid::text, ''), NULLIF(lrm.custid::text, ''), '') AS PatientId,
                                 CASE 
                                     WHEN COALESCE(cm.ageyears, 0) > 0 AND COALESCE(cm.agemonths, 0) > 0 
                                         THEN CONCAT(cm.ageyears, ' Y ', cm.agemonths, ' M')
@@ -10945,24 +10949,81 @@ WHERE lrd.requestguid::text = @requestguid::text
                                 COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0) AS BalanceAmount,
                                 COALESCE(um.name, '') AS CreatedBy,
                                 COALESCE(lrm.entereddate, lrm.requestdatetime, NOW()) AS CreatedTime,
-                                COALESCE(lrm.tenant_code, ip.tenant_code) AS TenantCode,
+                                COALESCE(ip.tenant_code, lrm.tenant_code) AS TenantCode,
                                 COALESCE(lrm.alteredbhcode::int, lrm.enteredbhcode, 0) AS BhCode,
-                                COALESCE(lrm.custid, ip.custid) AS CustId,
+                                COALESCE(ip.custid, lrm.custid) AS CustId,
                                 ip.ip_id::text AS IpId,
                                 '' AS OutpatientId
-                            FROM lab_request_master lrm
-                            LEFT JOIN ip_registration ip ON (ip.ip_id = lrm.ip_id OR ip.ip_id::text = @ipIdStr OR ip.ip_no = @ipNoStr)
-                            LEFT JOIN customerdb.customer_master cm ON (cm.custid = lrm.custid OR cm.custid = ip.custid)
-                            LEFT JOIN doctor_master dm ON (dm.dcode = lrm.dcode OR dm.dcode = ip.dcode)
+                            FROM ip_registration ip
+                            LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid
+                            LEFT JOIN lab_request_master lrm ON (lrm.requestguid::text = @activeBillGuid AND (lrm.ip_id = ip.ip_id OR lrm.ip_id::text = @ipIdStr OR lrm.ip_id::text = @ipNoStr))
+                            LEFT JOIN doctor_master dm ON (dm.dcode = ip.dcode OR dm.dcode = lrm.dcode)
                             LEFT JOIN mastertenant.user_master um ON um.user_code = lrm.usercode
                             LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = ip.tenant_code OR bm.tenant_code = lrm.tenant_code)
-                            WHERE lrm.requestguid::text = @activeBillGuid
+                            WHERE (ip.ip_id::text = @ipIdStr OR LOWER(ip.ip_id::text) = LOWER(@ipIdStr) OR ip.ip_no = @ipIdStr OR ip.ip_no = @ipNoStr)
+                              AND (COALESCE(@tenant_code, '') = '' OR ip.tenant_code IS NULL OR ip.tenant_code = '' OR ip.tenant_code = @tenant_code)
                             LIMIT 1";
 
                         header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
                             ipBillHeaderSql, 
                             new { activeBillGuid, ipIdStr, ipNoStr, tenant_code = tenant_code ?? "" },
                             commandTimeout: 120);
+
+                        if (header == null)
+                        {
+                            string fallbackLrmSql = @"
+                                SELECT 
+                                    COALESCE(NULLIF(lrm.requestsnoprint, ''), NULLIF(lrm.requestsno::text, ''), 'BILL-IP') AS BillNo,
+                                    lrm.requestguid::text AS RequestGuid,
+                                    COALESCE(lrm.requestdatetime, lrm.entereddate, NOW()) AS BillDate,
+                                    COALESCE(NULLIF(lrm.name, ''), NULLIF(cm.name, ''), 'Patient') AS PatientName,
+                                    COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(lrm.custid::text, ''), '') AS PatientId,
+                                    CASE 
+                                        WHEN COALESCE(cm.ageyears, 0) > 0 AND COALESCE(cm.agemonths, 0) > 0 
+                                            THEN CONCAT(cm.ageyears, ' Y ', cm.agemonths, ' M')
+                                        WHEN COALESCE(cm.ageyears, 0) > 0 
+                                            THEN CONCAT(cm.ageyears, ' Y')
+                                        WHEN COALESCE(cm.agemonths, 0) > 0 AND COALESCE(cm.agedays, 0) > 0 
+                                            THEN CONCAT(cm.agemonths, ' M ', cm.agedays, ' D')
+                                        WHEN COALESCE(cm.agemonths, 0) > 0 
+                                            THEN CONCAT(cm.agemonths, ' M')
+                                        WHEN COALESCE(cm.agedays, 0) > 0 
+                                            THEN CONCAT(cm.agedays, ' D')
+                                        ELSE ''
+                                    END AS Age,
+                                    COALESCE(NULLIF(cm.gender, ''), NULLIF(lrm.gender, ''), '') AS Gender,
+                                    CONCAT_WS(', ', NULLIF(cm.street, ''), NULLIF(cm.area, ''), NULLIF(cm.city, ''), NULLIF(cm.state, ''), NULLIF(cm.zipcode, '')) AS PatientAddress,
+                                    COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), NULLIF(lrm.mobileno, ''), '') AS CusMobileNo,
+                                    COALESCE(NULLIF(cm.careof, ''), '') AS CareOf,
+                                    COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), 'SELF') AS DoctorName,
+                                    COALESCE(lrm.ip_id::text, '') AS AdmissionNo,
+                                    NULL::timestamp AS AdmissionDate,
+                                    NULL::timestamp AS DischargeDate,
+                                    '-' AS BedNo,
+                                    COALESCE(lrm.requestamount, lrm.totalamount, 0) AS TotalAmount,
+                                    COALESCE(lrm.discountamount, 0) AS DiscountAmount,
+                                    COALESCE(lrm.totalamount, 0) AS NetAmount,
+                                    COALESCE(lrm.paidamount, 0) AS ReceivedAmount,
+                                    COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0) AS BalanceAmount,
+                                    COALESCE(um.name, '') AS CreatedBy,
+                                    COALESCE(lrm.entereddate, lrm.requestdatetime, NOW()) AS CreatedTime,
+                                    lrm.tenant_code AS TenantCode,
+                                    COALESCE(lrm.alteredbhcode::int, lrm.enteredbhcode, 0) AS BhCode,
+                                    lrm.custid AS CustId,
+                                    COALESCE(lrm.ip_id::text, '') AS IpId,
+                                    '' AS OutpatientId
+                                FROM lab_request_master lrm
+                                LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid
+                                LEFT JOIN doctor_master dm ON dm.dcode = lrm.dcode
+                                LEFT JOIN mastertenant.user_master um ON um.user_code = lrm.usercode
+                                WHERE lrm.requestguid::text = @activeBillGuid
+                                LIMIT 1";
+
+                            header = await db.QueryFirstOrDefaultAsync<RawReportHeader>(
+                                fallbackLrmSql, 
+                                new { activeBillGuid },
+                                commandTimeout: 120);
+                        }
                     }
 
                     if (header == null)
@@ -11406,7 +11467,8 @@ WHERE lrd.requestguid::text = @requestguid::text
                     INNER JOIN lab_request_master lrm ON lrm.requestguid::text = lrd.requestguid::text
                     LEFT JOIN test_master tm ON tm.tcode = lrd.tcode
                     WHERE (
-                        (COALESCE(@activeBillGuid, '') <> '' AND lrm.requestguid::text = @activeBillGuid)
+                        (COALESCE(@activeBillGuid, '') <> '' AND lrm.requestguid::text = @activeBillGuid
+                            AND (@isIp = false OR lrm.ip_id IS NULL OR lrm.ip_id::text = @ipIdStr OR lrm.ip_id::text = @ipNoStr))
                         OR (
                             COALESCE(@activeBillGuid, '') = '' AND (
                                 (@isIp = true AND lrm.ip_id IS NOT NULL AND (
