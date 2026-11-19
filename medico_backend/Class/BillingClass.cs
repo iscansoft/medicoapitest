@@ -117,6 +117,8 @@ namespace medico_backend.Class
                     specialdiscount = req.specialdiscount,
                     ourdispercentage = req.ourdispercentage,
                     ourdiscount = req.ourdiscount,
+                    referral_concession_reason = ((req.ourdiscount ?? 0) > 0 || (req.ourdispercentage ?? 0) > 0)
+                        ? req.referral_concession_reason?.Trim() : null,
                     totalamount = calculativeNetAmount,
                     paidamount = req.paidamount ?? 0,
                     paidviareceipt = 0,
@@ -294,11 +296,15 @@ namespace medico_backend.Class
                 existingMaster.policyno = req.policyno;
                 existingMaster.authorisationno = req.authorisationno;
                 existingMaster.concessionreason = req.concessionreason;
+                existingMaster.referral_concession_reason =
+                    ((req.ourdiscount ?? 0) > 0 || (req.ourdispercentage ?? 0) > 0)
+                        ? req.referral_concession_reason?.Trim() : null;
                 existingMaster.card_refno = req.card_refno;
                 existingMaster.bank_app = req.bank_app;
                 existingMaster.alteredbhcode = req.enteredbhcode;
 
-                await db.UpdateAsync(existingMaster, tx);
+                if (!await db.UpdateAsync(existingMaster, tx))
+                    throw new InvalidOperationException("Bill header update affected 0 rows.");
 
                 // Re-align detail lines
                 await db.ExecuteAsync("DELETE FROM lab_request_details WHERE requestguid = @requestGuid AND tenant_code = @tenantCode", new { requestGuid, tenantCode }, tx);
@@ -1083,6 +1089,7 @@ namespace medico_backend.Class
                 general_concession_amount = master.discountamount,
                 referral_concession_per = master.ourdispercentage,
                 referral_concession_amount = master.ourdiscount,
+                referral_concession_reason = master.referral_concession_reason,
                 tax_amount = master.taxamount,
                 net_amount = totalInvoiceLimit,
                 paid_amount = recognizedCollections,
@@ -1327,6 +1334,11 @@ namespace medico_backend.Class
                     return "Item descriptions require alternate literal content names when code master markers are unavailable.";
                 if ((element.amount ?? 0) < 0) return "Line calculation properties cannot process negative evaluation values.";
             }
+
+            if (((requestPayload.ourdiscount ?? 0) > 0 || (requestPayload.ourdispercentage ?? 0) > 0)
+                && string.IsNullOrWhiteSpace(requestPayload.referral_concession_reason))
+                return "Referral concession reason is required (who approved it and why).";
+
             return null;
         }
         // ════════════════════════════════════════════════════════════════════════
@@ -1638,6 +1650,10 @@ namespace medico_backend.Class
                     return ("Item amount cannot be negative.", null);
             }
 
+            if (((req.ourdiscount ?? 0) > 0 || (req.ourdispercentage ?? 0) > 0)
+                && string.IsNullOrWhiteSpace(req.referral_concession_reason))
+                return ("Referral concession reason is required (who approved it and why).", null);
+
             bool wantsAdvanceRevert = req.revert_all_advance == true || (req.revert_advance_amount ?? 0) > 0.01;
             HmsAdvanceRevertResult? revertResult = null;
 
@@ -1681,11 +1697,17 @@ namespace medico_backend.Class
                 existing.pmcode = req.pmcode ?? existing.pmcode;
                 existing.ctcode = req.ctcode ?? existing.ctcode;
                 existing.ricode = req.ricode ?? existing.ricode;
-                existing.discountper = req.discountper ?? existing.discountper;
-                existing.discountamount = req.discountamount ?? existing.discountamount;
-                existing.specialdiscount = req.specialdiscount ?? existing.specialdiscount;
-                existing.ourdispercentage = req.ourdispercentage ?? existing.ourdispercentage;
-                existing.ourdiscount = req.ourdiscount ?? existing.ourdiscount;
+
+                // ── Money / concession fields: the edit form is authoritative (null => 0) ──
+                bool hasReferral = (req.ourdiscount ?? 0) > 0 || (req.ourdispercentage ?? 0) > 0;
+
+                existing.discountper       = req.discountper ?? 0;
+                existing.discountamount    = req.discountamount ?? 0;
+                existing.specialdiscount   = req.specialdiscount ?? 0;
+                existing.ourdispercentage  = req.ourdispercentage ?? 0;
+                existing.ourdiscount       = req.ourdiscount ?? 0;
+                existing.referral_concession_reason = hasReferral ? req.referral_concession_reason?.Trim() : null;
+
                 existing.pmc1 = req.pmc1 ?? existing.pmc1;
                 existing.pmc2 = req.pmc2 ?? existing.pmc2;
                 existing.pmc3 = req.pmc3 ?? existing.pmc3;
@@ -1707,7 +1729,10 @@ namespace medico_backend.Class
                 existing.requestamount = lineGrossTotal;
                 existing.totalamount = netAmount;
 
-                await db.UpdateAsync(existing, tx);
+                bool headerUpdated = await db.UpdateAsync(existing, tx);
+                if (!headerUpdated)
+                    throw new InvalidOperationException(
+                        $"Bill header update affected 0 rows for requestguid={req.requestguid}.");
 
                 // ── Delete old detail lines and re-insert ─────────────────────
                 await db.ExecuteAsync(
@@ -1809,6 +1834,7 @@ namespace medico_backend.Class
                     general_concession_amount = updated?.general_concession_amount,
                     referral_concession_per = updated?.referral_concession_per,
                     referral_concession_amount = updated?.referral_concession_amount,
+                    referral_concession_reason = updated?.referral_concession_reason,
                     net_amount = updated?.net_amount,
                     paid_amount = updated?.paid_amount,
                     balance_amount = updated?.balance_amount,

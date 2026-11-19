@@ -87,6 +87,8 @@ builder.Services.AddScoped<PatientEMRController>();
 builder.Services.AddScoped<NewOPCaseSheetClass>();
 builder.Services.AddScoped<CaseSheetController>();
 builder.Services.AddScoped<HmsBillingClass>();
+builder.Services.AddHttpClient();
+builder.Services.AddScoped<HmsBillShareClass>();
 builder.Services.AddScoped<HmsBillingController>();
 builder.Services.AddScoped<HmsDueCollectionClass>();
 builder.Services.AddScoped<HmsDueCollectionController>();

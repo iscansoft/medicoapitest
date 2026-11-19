@@ -354,5 +354,59 @@ namespace medico_backend.Controllers
 
             return Ok(data);
         }
+        // POST api/CaseSheet/prescription/template/save
+        [HttpPost("prescription/template/save")]
+        public async Task<IActionResult> SavePrescriptionTemplate([FromBody] SavePrescriptionTemplateRequest req)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            var res = await cls.SavePrescriptionTemplate(req, tenant);
+            return res.StartsWith("Success") ? Ok(res) : BadRequest(res);
+        }
+
+        // GET api/CaseSheet/prescription/template/list?dcode=12&search=fever
+        [HttpGet("prescription/template/list")]
+        public async Task<IActionResult> GetPrescriptionTemplateList([FromQuery] int? dcode, [FromQuery] string? search)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            return Ok(await cls.GetPrescriptionTemplateList(tenant, dcode, search));
+        }
+
+        // GET api/CaseSheet/prescription/template/get?template_id=...
+        [HttpGet("prescription/template/get")]
+        public async Task<IActionResult> GetPrescriptionTemplate([FromQuery] string template_id)
+        {
+            if (string.IsNullOrWhiteSpace(template_id)) return BadRequest("template_id is required");
+            var tenant = Request.Headers["tenant_code"].ToString();
+            var data = await cls.GetPrescriptionTemplate(template_id, tenant);
+            return data == null ? NotFound("Template not found") : Ok(data);
+        }
+
+        // POST api/CaseSheet/prescription/template/delete?template_id=...
+        [HttpPost("prescription/template/delete")]
+        public async Task<IActionResult> DeletePrescriptionTemplate([FromQuery] string template_id)
+        {
+            if (string.IsNullOrWhiteSpace(template_id)) return BadRequest("template_id is required");
+            var tenant = Request.Headers["tenant_code"].ToString();
+            return Ok(await cls.DeletePrescriptionTemplate(template_id, tenant));
+        }
+
+        // GET api/CaseSheet/prescription/history?custid=1001&pageNo=1&pageSize=10
+        // Optional: &exclude_op_id=...  &exclude_ip_id=...  (skip the current visit)
+        [HttpGet("prescription/history")]
+        public async Task<IActionResult> GetPrescriptionVisitHistory(
+            [FromQuery] decimal custid,
+            [FromQuery] int pageNo = 1,
+            [FromQuery] int pageSize = 10,
+            [FromQuery] string? exclude_op_id = null,
+            [FromQuery] string? exclude_ip_id = null)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            if (custid <= 0) return BadRequest("custid is required");
+
+            return Ok(await cls.GetPrescriptionVisitHistory(custid, tenant, pageNo, pageSize, exclude_op_id, exclude_ip_id));
+        }
     }
 }

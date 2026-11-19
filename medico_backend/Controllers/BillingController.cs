@@ -15,10 +15,12 @@ namespace medico_backend.Controller
     public class HmsBillingController : ControllerBase
     {
         private readonly HmsBillingClass _billingService;
+        private readonly HmsBillShareClass _shareService;
 
-        public HmsBillingController(HmsBillingClass billingService)
+        public HmsBillingController(HmsBillingClass billingService, HmsBillShareClass shareService)
         {
             _billingService = billingService;
+            _shareService = shareService;
         }
 
         // Helper framework parsing tenant claims identifiers safely
@@ -340,6 +342,18 @@ namespace medico_backend.Controller
             var result = await _billingService.GetOpCategoryCollectionReport(
                 fromdate, todate, bhcode, cntcode, dcode, tenant);
             return Ok(result);
+        }
+
+        // POST /api/HmsBilling/send-bill
+        [HttpPost("send-bill")]
+        [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SendHmsBillResponse))]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> SendBill([FromBody] SendHmsBillRequest request)
+        {
+            var (status, data) = await _shareService.SendBill(request, GetTenantCode());
+            if (status != "SUCCESS")
+                return BadRequest(new { message = status });
+            return Ok(data);
         }
     }
 }

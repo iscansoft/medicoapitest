@@ -221,6 +221,7 @@ namespace medico_backend.InventoryModel
         public long grncode { get; set; }
         public string? chequeno { get; set; }     // NEW
         public string? accountno { get; set; }
+        public bool isdraft { get; set; }
     }
     public class purchase_detail
 {
@@ -896,6 +897,11 @@ public long? customercode { get; set; }
         public long? usercode { get; set; }
         public string? tenantcode { get; set; }
         public string? remarks { get; set; }   // header-level remark, optional
+        public int? bh_code { get; set; }          // branch of the cash counter
+        public decimal? cntcode { get; set; }      // cash counter
+        public string? paymentmode { get; set; }   // CASH / UPI / CARD ... (default CASH)
+        public string? referenceno { get; set; }
+        public decimal? refundamount { get; set; } // optional; default = total return amount
 
         public List<sales_return_item_request> items { get; set; } = new();
     }
@@ -928,6 +934,13 @@ public long? customercode { get; set; }
 
         public string? remarks { get; set; }
 
+        public int? bh_code { get; set; }
+        public decimal? cntcode { get; set; }
+        public string? cnttid { get; set; }
+        public string? paymentmode { get; set; }
+        public string? referenceno { get; set; }
+        public decimal refundamount { get; set; }
+
         public bool isactive { get; set; }
 
         public bool deleted { get; set; }
@@ -937,6 +950,14 @@ public long? customercode { get; set; }
         public long? usercode { get; set; }
 
         public string? tenantcode { get; set; }
+    }
+
+    public class sales_return_refund_summary
+    {
+        public string paymode { get; set; } = "";
+        public int return_count { get; set; }
+        public decimal total_return_amount { get; set; }
+        public decimal total_refunded { get; set; }
     }
      public class stock_adjustment_log
  {
@@ -1220,6 +1241,7 @@ public long? customercode { get; set; }
         public string? paymentstatus { get; set; }
         public string? chequeno { get; set; }     // NEW
         public string? accountno { get; set; }
+        public bool isdraft { get; set; }
         public DateTime createddate { get; set; }
     }
 
