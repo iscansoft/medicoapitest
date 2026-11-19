@@ -934,6 +934,10 @@ namespace medico_backend.Model
 
         public string? SignatureDoctorDesignation { get; set; }
 
+        public string? paper_size { get; set; } = "A4";
+
+        public string? orientation { get; set; } = "Portrait";
+
     }
 
 
@@ -1291,6 +1295,20 @@ namespace medico_backend.Model
         public bool? show_name_age_single_row { get; set; } = false;
 
         public bool? result_row_align_top { get; set; } = false;
+
+        public bool? show_bill_datetime_in_report { get; set; } = false;
+
+        public bool? test_continue_dont_break { get; set; } = false;
+
+        public bool? patient_details_boxing { get; set; } = false;
+
+        public string? paper_size { get; set; } = "A4";
+
+        public string? orientation { get; set; } = "Portrait";
+
+        public string? TenantId { get; set; }
+
+        public string? tenant_code { get; set; }
 
     }
 
@@ -2023,7 +2041,11 @@ namespace medico_backend.Model
 
         public string? bill_paper_size { get; set; } = "A4";
 
-        public string? ViewType { get; set; } = "detailedbreakup";
+        public string? ip_consolidated_bill_format { get; set; } = "BOTH";
+
+        public string? ViewType { get; set; } = "BOTH";
+
+        public string? billformat { get; set; }
 
         public ConsolidatedBillData? BillData { get; set; }
 
@@ -2776,8 +2798,10 @@ public class CasesheetPrescriptionItemDto
 
         public string? druglicenseno { get; set; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
         public string? DrugLicenseNo { get => druglicenseno; set => druglicenseno = value; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
         public string? dl_no { get => druglicenseno; set => druglicenseno = value; }
 
         public byte[]? logo { get; set; }
@@ -2860,12 +2884,15 @@ public class CasesheetPrescriptionItemDto
 
         public string? gst_no { get; set; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
         public string? GSTNo { get => gst_no; set => gst_no = value; }
 
         public string? druglicenseno { get; set; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
         public string? DrugLicenseNo { get => druglicenseno; set => druglicenseno = value; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
         public string? dl_no { get => druglicenseno; set => druglicenseno = value; }
 
         public string? patientid { get; set; }

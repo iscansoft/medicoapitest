@@ -5035,7 +5035,7 @@ bill.LabName = companyInfo?.legal_name ?? string.Empty;
 
 
 
-        public async Task<string?> GetCultureReportAsync(Guid requestguid, string tenant_code, bool? isletterhead)
+        public async Task<string?> GetCultureReportAsync(Guid requestguid, string tenant_code, bool? isletterhead, string? timezone = null, string? paper_size = null, string? orientation = null)
 
         {
 
@@ -5601,7 +5601,11 @@ bill.LabName = companyInfo?.legal_name ?? string.Empty;
 
                 SignatureDoctorName = (string?)GetDynVal(lastAuth, "signaturedoctorname"),
 
-                SignatureDoctorDesignation = (string?)GetDynVal(lastAuth, "signaturedoctordesignation")
+                SignatureDoctorDesignation = (string?)GetDynVal(lastAuth, "signaturedoctordesignation"),
+
+                paper_size = !string.IsNullOrWhiteSpace(paper_size) ? paper_size : "A4",
+
+                orientation = !string.IsNullOrWhiteSpace(orientation) ? orientation : "Portrait"
 
             };
 
@@ -6957,17 +6961,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 string lsSql = @"
 
-                    SELECT use_labsetting_signatures, auth1_show, auth1_name, auth1_designation, auth1_signature_path,
-
-                           auth2_show, auth2_name, auth2_designation, auth2_signature_path,
-
-                           auth3_show, auth3_name, auth3_designation, auth3_signature_path,
-
-                           report_qr, sample_collection, ref_by, critical_value_indication,
-
-                           iscan_margin_top, iscan_margin_bottom, iscan_margin_left, iscan_margin_right,
-
-                           ls_signature_on_end, ls_signature_on_each_page, show_name_age_single_row, result_row_align_top
+                    SELECT *
 
                     FROM lab_settings
 
@@ -7099,7 +7093,79 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 }
 
+                // --- Resolve Page Setup (Paper Size, Orientation & Margins) ---
+                string? effPaperSize = paper_size;
+                string? effOrientation = orientation;
 
+                // 1. Check mastertenant.tenant_report_method for paper_size and orientation only
+                try
+                {
+                    const string trmSql = @"
+                        SELECT paper_size, orientation 
+                        FROM mastertenant.tenant_report_method 
+                        WHERE tenant_code = @tenant_code AND deleted = false 
+                        LIMIT 1;";
+                    var trm = await db.QueryFirstOrDefaultAsync<TenantReportMethodModel>(trmSql, new { tenant_code });
+                    if (trm != null)
+                    {
+                        if (string.IsNullOrWhiteSpace(effPaperSize) && !string.IsNullOrWhiteSpace(trm.paper_size))
+                            effPaperSize = trm.paper_size;
+                        if (string.IsNullOrWhiteSpace(effOrientation) && !string.IsNullOrWhiteSpace(trm.orientation))
+                            effOrientation = trm.orientation;
+                    }
+                }
+                catch (Exception exTrm)
+                {
+                    Console.WriteLine($"[TenantReportMethod] Lookup skipped/error: {exTrm.Message}");
+                }
+
+                // 2. Check report_page_setup if paper size or orientation still empty
+                if (string.IsNullOrWhiteSpace(effPaperSize) || string.IsNullOrWhiteSpace(effOrientation))
+                {
+                    try
+                    {
+                        const string rpsSql = @"
+                            SELECT paper_size, orientation 
+                            FROM report_page_setup 
+                            WHERE (LOWER(tenant_code) = LOWER(@tenant_code) OR tenant_code = '0' OR tenant_code IS NULL) 
+                              AND (is_deleted = false OR is_deleted IS NULL)
+                            ORDER BY CASE WHEN LOWER(tenant_code) = LOWER(@tenant_code) THEN 1 ELSE 2 END
+                            LIMIT 1;";
+                        var rps = await db.QueryFirstOrDefaultAsync<dynamic>(rpsSql, new { tenant_code });
+                        if (rps != null)
+                        {
+                            var rpsDict = (IDictionary<string, object>)rps;
+                            if (string.IsNullOrWhiteSpace(effPaperSize) && rpsDict.TryGetValue("paper_size", out var psVal) && psVal != null)
+                                effPaperSize = psVal.ToString();
+                            if (string.IsNullOrWhiteSpace(effOrientation) && rpsDict.TryGetValue("orientation", out var orVal) && orVal != null)
+                                effOrientation = orVal.ToString();
+                        }
+                    }
+                    catch { }
+                }
+
+                // 3. Fallback to lab_settings bill_paper_size / bill_orientation if still empty
+                try
+                {
+                    var lsConfigFallback = await db.QueryFirstOrDefaultAsync<LabSettingModel.lab_settings>(lsSql, new { tenant_code, bhCode = bhCode ?? 0 });
+                    if (lsConfigFallback != null)
+                    {
+                        if (string.IsNullOrWhiteSpace(effPaperSize) && !string.IsNullOrWhiteSpace(lsConfigFallback.bill_paper_size))
+                        {
+                            effPaperSize = lsConfigFallback.bill_paper_size;
+                        }
+                        if (string.IsNullOrWhiteSpace(effOrientation))
+                        {
+                            if (lsConfigFallback.bill_landscape == true) effOrientation = "Landscape";
+                            else if (!string.IsNullOrWhiteSpace(lsConfigFallback.bill_orientation)) effOrientation = lsConfigFallback.bill_orientation;
+                            else if (lsConfigFallback.bill_portrait == true) effOrientation = "Portrait";
+                        }
+                    }
+                }
+                catch { }
+
+                effPaperSize = !string.IsNullOrWhiteSpace(effPaperSize) ? effPaperSize.Trim() : "A4";
+                effOrientation = !string.IsNullOrWhiteSpace(effOrientation) ? effOrientation.Trim() : "Portrait";
 
                 var (headerImg, footerImg) = await GetHeaderFooterImagesAsync(tenant_code, bhCode);
 
@@ -7193,7 +7259,21 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                     show_name_age_single_row = showNameAgeSingleRow ?? false,
 
-                    result_row_align_top = resultRowAlignTop ?? false
+                    result_row_align_top = resultRowAlignTop ?? false,
+
+                    show_bill_datetime_in_report = false,
+
+                    test_continue_dont_break = false,
+
+                    patient_details_boxing = false,
+
+                    paper_size = effPaperSize,
+
+                    orientation = effOrientation,
+
+                    TenantId = tenant_code,
+
+                    tenant_code = tenant_code
 
                 };
 
@@ -7223,9 +7303,11 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
+                var reportTzQuery = !string.IsNullOrWhiteSpace(timezone) ? $"&timezone={Uri.EscapeDataString(timezone)}" : "";
+
                 var response = await client.PostAsync(
 
-                    $"/api/routinereport/medicoroutinereport?tenantId={tenant_code}&isLetterhead={(isletterhead ?? false).ToString().ToLower()}",
+                    $"/api/routinereport/medicoroutinereport?tenantId={tenant_code}&isLetterhead={(isletterhead ?? false).ToString().ToLower()}{reportTzQuery}",
 
                     content);
 
@@ -12719,8 +12801,22 @@ WHERE lrd.requestguid::text = @requestguid::text
                       LIMIT 1",
                     new { tenant_code });
 
-                // Set BillFormat from lab_settings (defaults to "BOTH")
-                string billFormat = lsConfig?.ip_consolidated_bill_format ?? "BOTH";
+                // Set BillFormat: explicit query parameter directly controls format (OVERVIEW, DETAILED, or BOTH)
+                string billFormat = "BOTH";
+                if (!string.IsNullOrWhiteSpace(viewType))
+                {
+                    string v = viewType.Trim().ToUpperInvariant();
+                    if (v == "OVERVIEW" || v == "SUMMARY" || v.Contains("OVERVIEW") || v.Contains("SUMMAR"))
+                        billFormat = "OVERVIEW";
+                    else if (v == "DETAILED" || v == "DETAIL" || v.Contains("DETAIL") || v.Contains("BREAK"))
+                        billFormat = "DETAILED";
+                    else
+                        billFormat = "BOTH";
+                }
+                else if (!string.IsNullOrWhiteSpace(lsConfig?.ip_consolidated_bill_format))
+                {
+                    billFormat = lsConfig.ip_consolidated_bill_format.Trim().ToUpperInvariant();
+                }
                 billData.BillFormat = billFormat;
 
                 // Determine whether bill is IP or OP
@@ -12864,7 +12960,11 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                     BillData = billData,
 
-                    ViewType = string.IsNullOrWhiteSpace(viewType) ? "detailedbreakup" : viewType
+                    ip_consolidated_bill_format = billFormat,
+
+                    ViewType = billFormat,
+
+                    billformat = billFormat
 
                 };
 

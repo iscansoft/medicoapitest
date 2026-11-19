@@ -67,6 +67,7 @@ namespace medico_backend.Class
                     ALTER TABLE ds_template ADD COLUMN IF NOT EXISTS tenant_code TEXT;
                     ALTER TABLE ds_template ADD COLUMN IF NOT EXISTS created_by TEXT;
                     ALTER TABLE ds_template ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();
+                    ALTER TABLE ds_template ADD COLUMN IF NOT EXISTS sort_order INT DEFAULT 0;
 
                     CREATE TABLE IF NOT EXISTS pds_master (
                         pds_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -182,7 +183,7 @@ namespace medico_backend.Class
         {
             using IDbConnection db = new NpgsqlConnection(_conn);
             await EnsureTablesCreatedAsync(db);
-            var sql = "SELECT * FROM ds_category WHERE tenant_code = @tenant_code AND is_active = true ORDER BY sort_order, category_name";
+            var sql = "SELECT * FROM ds_category WHERE tenant_code = @tenant_code AND is_active = true ORDER BY sort_order, created_at, category_name";
             return (await db.QueryAsync<DischargeSummaryModel.ds_category>(sql, new { tenant_code })).ToList();
         }
 
@@ -246,7 +247,7 @@ namespace medico_backend.Class
             {
                 sql += " AND category_id = @category_id";
             }
-            sql += " ORDER BY category_name, template_name";
+            sql += " ORDER BY template_name, sort_order, created_at";
             return (await db.QueryAsync<DischargeSummaryModel.ds_template>(sql, new { tenant_code, category_id })).ToList();
         }
 
@@ -258,18 +259,18 @@ namespace medico_backend.Class
             {
                 var sql = @"
                     UPDATE ds_template
-                    SET template_name = @template_name, category_id = @category_id, category_name = @category_name, template_text = @template_text
+                    SET template_name = @template_name, category_id = @category_id, category_name = @category_name, template_text = @template_text, sort_order = @sort_order
                     WHERE template_id = @template_id AND tenant_code = @tenant_code";
-                await db.ExecuteAsync(sql, new { dto.template_name, dto.category_id, dto.category_name, dto.template_text, dto.template_id, tenant_code });
+                await db.ExecuteAsync(sql, new { dto.template_name, dto.category_id, dto.category_name, dto.template_text, dto.sort_order, dto.template_id, tenant_code });
                 return dto.template_id.Value;
             }
             else
             {
                 var newId = Guid.NewGuid();
                 var sql = @"
-                    INSERT INTO ds_template (template_id, template_name, category_id, category_name, template_text, tenant_code, created_by, created_at)
-                    VALUES (@newId, @template_name, @category_id, @category_name, @template_text, @tenant_code, @created_by, NOW())";
-                await db.ExecuteAsync(sql, new { newId, dto.template_name, dto.category_id, dto.category_name, dto.template_text, tenant_code, created_by });
+                    INSERT INTO ds_template (template_id, template_name, category_id, category_name, template_text, sort_order, tenant_code, created_by, created_at)
+                    VALUES (@newId, @template_name, @category_id, @category_name, @template_text, @sort_order, @tenant_code, @created_by, NOW())";
+                await db.ExecuteAsync(sql, new { newId, dto.template_name, dto.category_id, dto.category_name, dto.template_text, dto.sort_order, tenant_code, created_by });
                 return newId;
             }
         }
@@ -393,7 +394,7 @@ namespace medico_backend.Class
                 };
             }
 
-            var detailSql = "SELECT * FROM pds_detail WHERE (pds_id = @pds_id OR pdsid = @pds_id) AND tenant_code = @tenant_code ORDER BY sort_order, category_name";
+            var detailSql = "SELECT * FROM pds_detail WHERE (pds_id = @pds_id OR pdsid = @pds_id) AND tenant_code = @tenant_code ORDER BY sort_order, pds_detail_id";
             var details = (await db.QueryAsync<DischargeSummaryModel.pds_detail>(detailSql, new { pds_id = master.pds_id, tenant_code })).ToList();
 
             string finalName = !string.IsNullOrWhiteSpace(master.patient_name) ? master.patient_name : ((string?)demo?.patientname ?? "");
