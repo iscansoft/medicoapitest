@@ -612,6 +612,83 @@ namespace medico_backend.Model
 
         public string? BranchName { get; set; }
 
+        public string? branchcode { get; set; }
+
+        public string? branch_code { get; set; }
+
+        public string? GSTNo { get; set; }
+
+        public string? gst_no { get => GSTNo; set => GSTNo = value; }
+
+        public string? druglicenseno { get; set; }
+
+        public string? DrugLicenseNo { get => druglicenseno; set => druglicenseno = value; }
+
+        public string? dl_no { get => druglicenseno; set => druglicenseno = value; }
+
+        public string? warehousecode { get; set; }
+
+        public string? warehousefield { get; set; }
+
+        public string? GetBranchCode()
+        {
+            if (!string.IsNullOrWhiteSpace(branchcode)) return branchcode.Trim();
+            if (!string.IsNullOrWhiteSpace(branch_code)) return branch_code.Trim();
+            if (!string.IsNullOrWhiteSpace(BranchName) && (BranchName.Trim() == "82" || BranchName.Trim().Equals("82", StringComparison.OrdinalIgnoreCase))) return BranchName.Trim();
+            return string.Empty;
+        }
+
+        public bool IsManiMedicals()
+        {
+            var bCode = GetBranchCode();
+            if (!string.IsNullOrEmpty(bCode))
+            {
+                if (bCode == "36" || bCode.Contains("36") ||
+                    bCode.Equals("mm", StringComparison.OrdinalIgnoreCase) ||
+                    bCode.Contains("mm", StringComparison.OrdinalIgnoreCase) ||
+                    bCode.Contains("mani", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            var bName = BranchName?.Trim();
+            if (!string.IsNullOrEmpty(bName))
+            {
+                if (bName.Equals("mm", StringComparison.OrdinalIgnoreCase) ||
+                    bName.Contains("mm", StringComparison.OrdinalIgnoreCase) ||
+                    bName.Contains("mani medicals", StringComparison.OrdinalIgnoreCase) ||
+                    bName.Contains("mani", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            var lName = LabName?.Trim();
+            if (!string.IsNullOrEmpty(lName))
+            {
+                if (lName.Contains("mani medicals", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            var whCode = warehousecode?.Trim();
+            if (!string.IsNullOrEmpty(whCode))
+            {
+                if (whCode == "36" || whCode.Contains("36") ||
+                    whCode.Equals("mm", StringComparison.OrdinalIgnoreCase) ||
+                    whCode.Contains("mani", StringComparison.OrdinalIgnoreCase) ||
+                    whCode.Equals("mani medicals", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            var whField = warehousefield?.Trim();
+            if (!string.IsNullOrEmpty(whField))
+            {
+                if (whField == "36" || whField.Contains("36") ||
+                    whField.Equals("mm", StringComparison.OrdinalIgnoreCase) ||
+                    whField.Contains("mani", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
         public string? Address { get; set; }
 
         public string? MobileNo { get; set; }

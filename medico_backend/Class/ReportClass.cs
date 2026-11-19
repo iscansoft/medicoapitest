@@ -3838,32 +3838,24 @@ namespace medico_backend.Class
 
 
 
-                lrm.tenant_code                                              AS TenantId
-
-
+                lrm.tenant_code                                              AS TenantId,
+                COALESCE(NULLIF(TRIM(lrm.alteredbhcode::text), ''), lrm.enteredbhcode::text, '') AS branchcode,
+                bm.name                                                      AS BranchName
 
             FROM lab_request_master lrm
 
-
-
             -- ✅ custcode for PatientId — refers custid and tenant_code in customer_registration_master
-
             LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid
-
             LEFT JOIN customerdb.customer_registration_master crm
-
                    ON crm.custid = lrm.custid
-
                   AND (LOWER(crm.tenant_code) = LOWER(lrm.tenant_code) OR LOWER(crm.tenant_code) = LOWER(@tenant_code) OR crm.tenant_code IS NULL OR crm.tenant_code = '')
-
             LEFT JOIN doctor_master              dm ON dm.dcode       = lrm.dcode
-
             LEFT JOIN mastertenant.user_master   um ON um.user_code   = lrm.usercode
-
-
+            LEFT JOIN mastertenant.branch_master bm 
+                   ON bm.bh_code = COALESCE(lrm.alteredbhcode::int, lrm.enteredbhcode, 0)
+                  AND (LOWER(bm.tenant_code) = LOWER(@tenant_code) OR bm.tenant_code IS NULL OR bm.tenant_code = '')
 
             WHERE lrm.requestguid = @requestguid
-
               AND (LOWER(lrm.tenant_code) = LOWER(@tenant_code) OR lrm.tenant_code IS NULL);
 
         ";
@@ -3943,6 +3935,21 @@ namespace medico_backend.Class
                 bill.Website = companyInfo?.host_url ?? string.Empty;
 
                 bill.HelplineNo = companyInfo?.contact_number ?? string.Empty;
+
+                if (tenant_code == "0033")
+                {
+                    bool isMani = bill.IsManiMedicals();
+                    if (isMani)
+                    {
+                        bill.LabName = "MANI MEDICALS";
+                        bill.Address = "52, Main Road,\nPalanganatham, Madurai-625 003.";
+                        bill.MobileNo = "8012256111";
+                        bill.ContactNo = "8012256111";
+                        bill.Email = "";
+                        bill.druglicenseno = "5202/MDU/20";
+                        bill.GSTNo = "33ADEPV1391GIZJ";
+                    }
+                }
 
 
 
