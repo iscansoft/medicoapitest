@@ -338,14 +338,12 @@ namespace medico_backend.InventoryClass
                 {
                     try
                     {
-                        long billno = await GetNextGrnCode(
-     db,
-     transaction,
-     request.master.tenantcode
- );
+                        bool isDraft = request.master.isdraft;
 
-                        // Numeric characters only
-                        request.master.billno = billno.ToString();
+                        if (isDraft)
+                            request.master.billno = "DRAFT-" + DateTime.UtcNow.Ticks;   // real number is given when finalised
+                        else
+                            request.master.billno = (await GetNextGrnCode(db, transaction, request.master.tenantcode)).ToString();
                         // Purchase Master Insert
                         string masterQuery = @"
     INSERT INTO purchase_master
@@ -372,7 +370,8 @@ namespace medico_backend.InventoryClass
         tenantcode,
         branchcode,
         companycode,
-        grncode
+        grncode,
+        isdraft
     )
     VALUES
     (
@@ -398,7 +397,8 @@ namespace medico_backend.InventoryClass
         @tenantcode,
         @branchcode,
         @companycode,
-        @grncode
+        @grncode,
+        @isdraft
     )
     RETURNING purchasecode;";
 
@@ -438,6 +438,8 @@ namespace medico_backend.InventoryClass
                                 detailQuery,
                                 item,
                                 transaction);
+
+                            if (isDraft) continue;   // drafts do NOT touch stock
 
                             // Guard against divide-by-zero
                             if (item.packsize <= 0)
@@ -563,8 +565,9 @@ namespace medico_backend.InventoryClass
                             }
                         }
 
-                        foreach (var itemcode in request.details.Select(d => d.itemcode).Distinct())
-                            await RefreshItemMasterPrice(db, transaction, itemcode, request.master.tenantcode!);
+                        if (!isDraft)
+                            foreach (var itemcode in request.details.Select(d => d.itemcode).Distinct())
+                                await RefreshItemMasterPrice(db, transaction, itemcode, request.master.tenantcode!);
 
                         transaction.Commit();
 
@@ -691,6 +694,26 @@ namespace medico_backend.InventoryClass
                     {
                         string tenantcode = request.master.tenantcode;
 
+                        var existing = await db.QueryFirstOrDefaultAsync<dynamic>(@"
+    SELECT COALESCE(isdraft,false) AS isdraft, billno
+    FROM public.purchase_master
+    WHERE purchasecode = @purchasecode AND tenantcode = @tenantcode AND deleted = false
+    FOR UPDATE;",
+                            new { purchasecode = request.master.purchasecode, tenantcode }, transaction);
+
+                        if (existing == null) throw new Exception("Purchase record not found.");
+
+                        bool wasDraft = (bool)existing.isdraft;
+                        bool isDraft = request.master.isdraft;
+
+                        if (!wasDraft && isDraft)
+                            throw new Exception("A posted purchase cannot be changed back to draft.");
+
+                        if (wasDraft && !isDraft)       // finalising: now it gets a real number and hits stock
+                            request.master.billno = (await GetNextGrnCode(db, transaction, tenantcode)).ToString();
+                        else if (wasDraft)              // still a draft: keep its draft number
+                            request.master.billno = (string?)existing.billno;
+
                         // ─────────────────────────────────────────────
                         // 1. Update purchase master
                         // ─────────────────────────────────────────────
@@ -721,7 +744,8 @@ namespace medico_backend.InventoryClass
                         tenantcode             = @tenantcode,
                         branchcode             = @branchcode,
                         companycode            = @companycode,
-                        grncode                = @grncode
+                        grncode                = @grncode,
+                        isdraft                = @isdraft
                     WHERE purchasecode = @purchasecode
                       AND tenantcode = @tenantcode;";
 
@@ -748,7 +772,8 @@ namespace medico_backend.InventoryClass
                             },
                             transaction)).ToList();
 
-                        await ReversePurchaseStock(db, transaction, oldDetails, tenantcode);
+                        if (!wasDraft)
+                            await ReversePurchaseStock(db, transaction, oldDetails, tenantcode);
 
                         // ─────────────────────────────────────────────
                         // 3. Delete old details
@@ -792,12 +817,14 @@ namespace medico_backend.InventoryClass
 
                             await db.ExecuteAsync(detailQuery, item, transaction);
 
-                            await ApplyPurchaseStock(db, transaction, item, request.master);
+                            if (!isDraft)
+                                await ApplyPurchaseStock(db, transaction, item, request.master);
                         }
 
-                        foreach (var itemcode in oldDetails.Select(d => d.itemcode)
-                                                 .Concat(request.details.Select(d => d.itemcode)).Distinct())
-                            await RefreshItemMasterPrice(db, transaction, itemcode, tenantcode);
+                        if (!isDraft)
+                            foreach (var itemcode in oldDetails.Select(d => d.itemcode)
+                                                     .Concat(request.details.Select(d => d.itemcode)).Distinct())
+                                await RefreshItemMasterPrice(db, transaction, itemcode, tenantcode);
 
                         transaction.Commit();
 
@@ -889,6 +916,7 @@ namespace medico_backend.InventoryClass
     m.grncode,
     m.transportationcharges,
     m.roundoff,
+    m.isdraft,
     
     d.purchasedetailcode,
     d.purchasecode,
@@ -989,6 +1017,7 @@ namespace medico_backend.InventoryClass
         m.branchcode,
         m.companycode,
         m.grncode,
+        m.isdraft,
 
         d.purchasedetailcode,
         d.purchasecode,
@@ -3738,6 +3767,7 @@ WHERE stockcode=@stockcode;";
     WHERE pd.itemcode = @itemcode
       AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)
       AND pm.deleted = false
+      AND COALESCE(pm.isdraft,false) = false
       AND pd.tenantcode = @tenantcode
     ORDER BY pd.purchasedetailcode DESC;";
 
@@ -3885,11 +3915,23 @@ WHERE stockcode=@stockcode;";
             if (request.items == null || !request.items.Any())
                 throw new Exception("At least one return item is required.");
 
+            // ── Refund must go through an OPEN cash counter shift ──
+            if (!(request.bh_code > 0) || !(request.cntcode > 0))
+                throw new Exception("bh_code and cntcode (cash counter) are required for a sales return.");
+
+            var (shiftError, cnttid) = await ResolveSalesShift(
+                new sales_master { bh_code = request.bh_code, cntcode = request.cntcode },
+                request.tenantcode!);
+            if (shiftError != null) throw new Exception(shiftError);
+
+            string paymode = string.IsNullOrWhiteSpace(request.paymentmode) ? "CASH" : request.paymentmode.Trim().ToUpperInvariant();
+
             using IDbConnection db = new NpgsqlConnection(con);
             db.Open();
 
             using var transaction = db.BeginTransaction();
             var returncodes = new List<long>();
+            decimal totalAmount = 0;
 
             try
             {
@@ -3998,6 +4040,7 @@ INSERT INTO public.sales_return_master
     salesdetailcode, salescode, itemcode, customercode, batchno,
     returnqty, packsize, totalqty, rate, amount,
     warehousecode, remarks,
+    bh_code, cntcode, cnttid, paymentmode, referenceno, refundamount,
     isactive, deleted, createddate, usercode, tenantcode
 )
 VALUES
@@ -4005,6 +4048,7 @@ VALUES
     @salesdetailcode, @salescode, @itemcode, @customercode, @batchno,
     @returnqty, @packsize, @totalqty, @rate, @amount,
     @warehousecode, @remarks,
+    @bh_code, @cntcode, @cnttid, @paymentmode, @referenceno, @amount,
     true, false, CURRENT_TIMESTAMP, @usercode, @tenantcode
 )
 RETURNING salesreturncode;",
@@ -4022,14 +4066,44 @@ RETURNING salesreturncode;",
                             amount,
                             warehousecode = warehouse,
                             remarks = item.remarks ?? request.remarks,
+                            request.bh_code,
+                            request.cntcode,
+                            cnttid,
+                            paymentmode = paymode,
+                            request.referenceno,
                             request.usercode,
                             request.tenantcode
                         }, transaction);
 
                     returncodes.Add(returncode);
+                    totalAmount += amount;
 
                     // keep item master MRP in sync (stock changed)
                     await RefreshItemMasterPrice(db, transaction, detail.itemcode, request.tenantcode!);
+                }
+
+                // ── Amount refunded (defaults to the full return amount) ──
+                decimal refund = Math.Round(request.refundamount ?? totalAmount, 2);
+                if (refund < 0 || refund > totalAmount + 0.01m)
+                    throw new Exception($"Refund amount ({refund}) cannot be more than the return amount ({totalAmount}).");
+
+                if (Math.Abs(refund - totalAmount) > 0.004m && totalAmount > 0)
+                {
+                    decimal ratio = refund / totalAmount;
+                    await db.ExecuteAsync(@"
+        UPDATE public.sales_return_master
+        SET refundamount = ROUND(amount * @ratio, 2)
+        WHERE salesreturncode = ANY(@codes);",
+                        new { ratio, codes = returncodes.ToArray() }, transaction);
+
+                    // put any rounding difference on the last line so the total matches exactly
+                    decimal sumNow = await db.ExecuteScalarAsync<decimal>(
+                        "SELECT COALESCE(SUM(refundamount),0) FROM public.sales_return_master WHERE salesreturncode = ANY(@codes);",
+                        new { codes = returncodes.ToArray() }, transaction);
+                    await db.ExecuteAsync(@"
+        UPDATE public.sales_return_master SET refundamount = refundamount + @diff
+        WHERE salesreturncode = @last;",
+                        new { diff = refund - sumNow, last = returncodes.Last() }, transaction);
                 }
 
                 transaction.Commit();
@@ -6639,6 +6713,7 @@ stock_transfer_partial_reject_request request)
                     amount,
                     warehousecode,
                     remarks,
+                    bh_code, cntcode, cnttid, paymentmode, referenceno, refundamount,
                     isactive,
                     deleted,
                     createddate,
@@ -6650,6 +6725,27 @@ stock_transfer_partial_reject_request request)
                 ORDER BY salesreturncode DESC;";
 
             return await db.QueryAsync<sales_return_master>(query, new { tenantcode });
+        }
+
+        public async Task<IEnumerable<sales_return_refund_summary>> GetSalesRefundSummary(
+            string tenantcode, int? bhcode, decimal? cntcode, string? cnttid, DateTime? fromdate, DateTime? todate)
+        {
+            using IDbConnection db = new NpgsqlConnection(con);
+            return await db.QueryAsync<sales_return_refund_summary>(@"
+                SELECT UPPER(COALESCE(NULLIF(paymentmode,''),'CASH')) AS paymode,
+                       COUNT(*)::int                                  AS return_count,
+                       COALESCE(SUM(amount),0)                        AS total_return_amount,
+                       COALESCE(SUM(refundamount),0)                  AS total_refunded
+                FROM public.sales_return_master
+                WHERE deleted = false AND tenantcode = @tenantcode
+                  AND (@bhcode::int IS NULL OR bh_code = @bhcode::int)
+                  AND (@cntcode::numeric IS NULL OR cntcode = @cntcode::numeric)
+                  AND (@cnttid::text IS NULL OR cnttid = @cnttid::text)
+                  AND (@fromdate::date IS NULL OR createddate::date >= @fromdate::date)
+                  AND (@todate::date   IS NULL OR createddate::date <= @todate::date)
+                GROUP BY 1
+                ORDER BY 1;",
+                new { tenantcode, bhcode, cntcode, cnttid, fromdate, todate });
         }
 
         // ─── GET ALL — PURCHASE RETURN ─────────────────────────────────────────────────
@@ -7000,7 +7096,8 @@ AND deleted = false;";
     string? paymentstatus,
     DateTime? fromdate,
     DateTime? todate,
-    string tenantcode)
+    string tenantcode,
+    bool? isdraft = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
@@ -7021,6 +7118,7 @@ AND deleted = false;";
             m.paymentstatus,
             m.chequeno,
             m.accountno,
+            m.isdraft,
             m.createddate::timestamp AS createddate
         FROM public.purchase_master m
         LEFT JOIN public.vendor_master v ON v.vendorcode = m.vendorcode
@@ -7032,6 +7130,7 @@ AND deleted = false;";
           AND (@paymentstatus IS NULL OR m.paymentstatus = @paymentstatus)
           AND (@fromdate IS NULL OR m.createddate::date >= @fromdate)
           AND (@todate IS NULL OR m.createddate::date <= @todate)
+          AND (@isdraft::boolean IS NULL OR COALESCE(m.isdraft,false) = @isdraft::boolean)
         ORDER BY m.purchasecode DESC;";
 
             return await db.QueryAsync<purchase_filter_result>(query, new
@@ -7042,7 +7141,8 @@ AND deleted = false;";
                 invoiceno,
                 paymentstatus,
                 fromdate,
-                todate
+                todate,
+                isdraft
             });
         }
 
@@ -7067,7 +7167,8 @@ AND deleted = false;";
             modifieddate  = CURRENT_TIMESTAMP
         WHERE purchasecode = ANY(@purchasecodes)
           AND tenantcode = @tenantcode
-          AND deleted = false;";
+          AND deleted = false
+          AND COALESCE(isdraft,false) = false;";
 
             int rows = await db.ExecuteAsync(query, new
             {
@@ -9575,7 +9676,7 @@ AND COALESCE(billed_status, false) = false",
                             SELECT SUM(pd.quantity + COALESCE(pd.freequantity, 0))
                             FROM public.purchase_detail pd
                             JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
-                            WHERE pd.itemcode = @itemcode AND pd.tenantcode = @tenantcode AND COALESCE(pm.deleted, false) = false
+                            WHERE pd.itemcode = @itemcode AND pd.tenantcode = @tenantcode AND COALESCE(pm.deleted, false) = false AND COALESCE(pm.isdraft,false) = false
                               AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)
                               AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)
                               AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) < @fromdate::timestamp
@@ -9652,6 +9753,7 @@ AND COALESCE(billed_status, false) = false",
                     WHERE pd.itemcode = @itemcode
                       AND pd.tenantcode = @tenantcode
                       AND COALESCE(pm.deleted, false) = false
+                      AND COALESCE(pm.isdraft,false) = false
                       AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)
                       AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)
                       AND (@salestype IS NULL) -- Purchases not filtered out by OP/IP

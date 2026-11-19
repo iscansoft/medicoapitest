@@ -12,6 +12,9 @@ namespace medico_backend.Class
         public const string Completed = "COMPLETED";
         public const string Cancelled = "CANCELLED";
         public const string Rescheduled = "RESCHEDULED";
+        public const string Report = "REPORT";       // NEW
+        public const string Booked = "BOOKED";       // NEW
+        public const string Arrived = "ARRIVED";     // NEW
     }
 
     public class OpStatusMasterClass
@@ -21,13 +24,16 @@ namespace medico_backend.Class
 
         // Fixed system statuses. Codes never change; names are the defaults.
         private static readonly (string code, string name, int order)[] DefaultStatuses =
-        {
-            (OpStatusKeys.Waiting,        "Waiting",         1),
-            (OpStatusKeys.InConsultation, "In Consultation", 2),
-            (OpStatusKeys.Completed,      "Completed",       3),
-            (OpStatusKeys.Cancelled,      "Cancelled",       4),
-            (OpStatusKeys.Rescheduled,    "Rescheduled",     5),
-        };
+    {
+        (OpStatusKeys.Waiting,        "Waiting",         1),
+        (OpStatusKeys.InConsultation, "In Consultation", 2),
+        (OpStatusKeys.Completed,      "Completed",       3),
+        (OpStatusKeys.Cancelled,      "Cancelled",       4),
+        (OpStatusKeys.Rescheduled,    "Rescheduled",     5),
+        (OpStatusKeys.Report,         "Report",          6),   // NEW
+        (OpStatusKeys.Booked,         "Booked",          7),   // NEW
+        (OpStatusKeys.Arrived,        "Arrived",         8),   // NEW
+    };
 
         public OpStatusMasterClass(IConfiguration configuration)
         {

@@ -246,7 +246,7 @@ namespace medico_backend.InventoryController
                 return Ok(new
                 {
                     Status = "Success",
-                    Message = "Purchase inserted successfully",
+                    Message = request.master.isdraft ? "Purchase saved as draft" : "Purchase inserted successfully",
                     PurchaseCode = result
                 });
             }
@@ -273,7 +273,7 @@ namespace medico_backend.InventoryController
                 return Ok(new
                 {
                     Status = "Success",
-                    Message = "Purchase updated successfully",
+                    Message = request.master.isdraft ? "Purchase draft updated" : "Purchase updated successfully",
                     PurchaseCode = result
                 });
             }
@@ -1667,7 +1667,31 @@ namespace medico_backend.InventoryController
                 });
             }
         }
-           
+
+        // GET /api/ItemMaster/getsalesrefundsummary?bhcode=1&cntcode=2&cnttid=...&fromdate=...&todate=...
+        [HttpGet("getsalesrefundsummary")]
+        public async Task<IActionResult> GetSalesRefundSummary(
+            int? bhcode = null, decimal? cntcode = null, string? cnttid = null,
+            DateTime? fromdate = null, DateTime? todate = null)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = (await itemclass.GetSalesRefundSummary(
+                    tenantcode, bhcode, cntcode, cnttid, fromdate, todate)).ToList();
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    TotalRefunded = result.Sum(r => r.total_refunded),
+                    Data = result
+                });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
         // ─── PHARMACY QUEUE ─────────────────────────────────────────────────────────
 
         [HttpPost("receive-prescription")]
@@ -2534,7 +2558,8 @@ namespace medico_backend.InventoryController
             string? invoiceno,
             string? paymentstatus,
             DateTime? fromdate,
-            DateTime? todate)
+            DateTime? todate,
+            bool? isdraft = null)
         {
             try
             {
@@ -2542,7 +2567,7 @@ namespace medico_backend.InventoryController
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
                 var result = await itemclass.FilterPurchases(
-                    vendorname, billno, invoiceno, paymentstatus, fromdate, todate, tenantcode);
+                    vendorname, billno, invoiceno, paymentstatus, fromdate, todate, tenantcode, isdraft);
 
                 return Ok(new { Status = "Success", Data = result });
             }

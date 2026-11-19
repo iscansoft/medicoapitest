@@ -78,6 +78,7 @@ namespace medico_backend.Model
         public string? opvisitid { get; set; }
         public Guid? ip_id { get; set; }
         public string? concessionreason { get; set; }
+        public string? referral_concession_reason { get; set; }
         public string? card_refno { get; set; }
         public string? bank_app { get; set; }
         public int? seconddcode { get; set; }
@@ -328,6 +329,7 @@ namespace medico_backend.Model
         public string? policyno { get; set; }
         public string? authorisationno { get; set; }
         public string? concessionreason { get; set; }
+        public string? referral_concession_reason { get; set; }
         public string? card_refno { get; set; }
         public string? bank_app { get; set; }
         public List<HmsBillLineItemDto> items { get; set; } = new();
@@ -428,6 +430,7 @@ namespace medico_backend.Model
         public double? general_concession_amount { get; set; } // <-- ADD (= discountamount)
         public double? referral_concession_per { get; set; }    // <-- ADD (= ourdispercentage)
         public double? referral_concession_amount { get; set; }
+        public string? referral_concession_reason { get; set; }
         public double? tax_amount { get; set; }
         public double? net_amount { get; set; }
         public double? paid_amount { get; set; }
@@ -733,6 +736,7 @@ namespace medico_backend.Model
         public string? policyno { get; set; }
         public string? authorisationno { get; set; }
         public string? concessionreason { get; set; }
+        public string? referral_concession_reason { get; set; }
         public string? card_refno { get; set; }
         public string? bank_app { get; set; }
 
@@ -770,6 +774,7 @@ namespace medico_backend.Model
         public double? general_concession_amount { get; set; } // <-- ADD (= discountamount)
         public double? referral_concession_per { get; set; }    // <-- ADD (= ourdispercentage)
         public double? referral_concession_amount { get; set; }
+        public string? referral_concession_reason { get; set; }
         public double? net_amount { get; set; }
         public double? paid_amount { get; set; }
         public double? balance_amount { get; set; }
@@ -784,6 +789,24 @@ namespace medico_backend.Model
         public double? advance_balance_after { get; set; }
         public List<HmsBillLineResponse> items { get; set; } = new();
     }
+
+    public class SendHmsBillRequest
+    {
+        public string requestguid { get; set; } = string.Empty;
+        public string channel { get; set; } = string.Empty;   // WHATSAPP | EMAIL | BOTH
+        public string? mobileno { get; set; }                 // defaults to bill's mobile
+        public string? email { get; set; }
+        public string? message { get; set; }                  // optional note added on top
+    }
+
+    public class SendHmsBillResponse
+    {
+        public bool whatsapp_sent { get; set; }
+        public string? whatsapp_link { get; set; }  // wa.me click-to-chat fallback
+        public bool email_sent { get; set; }
+        public string? message { get; set; }
+    }
+
     public class AutoBillOpRequest
     {
         public string op_id { get; set; } = string.Empty;   // op_registration.op_id (GUID text)
