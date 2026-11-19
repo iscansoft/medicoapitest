@@ -23,6 +23,7 @@ namespace medico_backend.Model
             public Guid category_id { get; set; }
             public string category_name { get; set; } = string.Empty;
             public string template_text { get; set; } = string.Empty;
+            public int sort_order { get; set; } = 0;
             public string tenant_code { get; set; } = string.Empty;
             public string? created_by { get; set; }
             public DateTime created_at { get; set; } = DateTime.UtcNow;
@@ -83,6 +84,7 @@ namespace medico_backend.Model
             public Guid category_id { get; set; }
             public string category_name { get; set; } = string.Empty;
             public string template_text { get; set; } = string.Empty;
+            public int sort_order { get; set; } = 0;
         }
 
         public class SavePatientDischargeSummaryDto

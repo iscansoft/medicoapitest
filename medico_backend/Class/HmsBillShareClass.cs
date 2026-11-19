@@ -163,18 +163,22 @@ namespace medico_backend.Class
 
         private async Task SendEmail(string to, HmsBillResponse b, string? note)
         {
-            var host = _cfg["Email:Host"];
-            var from = _cfg["Email:From"];
+            var host = _cfg["Email:Host"] ?? _cfg["SmtpSettings:Host"];
+            var from = _cfg["Email:From"] ?? _cfg["Email:FromEmail"] ?? _cfg["SmtpSettings:FromEmail"];
             if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(from))
                 throw new InvalidOperationException("Email is not configured on the server.");
 
-            int port = int.TryParse(_cfg["Email:Port"], out var p) ? p : 587;
-            bool ssl = !bool.TryParse(_cfg["Email:EnableSsl"], out var s) || s;
+            var user = _cfg["Email:User"] ?? _cfg["Email:Username"] ?? _cfg["SmtpSettings:Username"];
+            var pass = _cfg["Email:Password"] ?? _cfg["SmtpSettings:Password"];
+            var fromName = _cfg["Email:FromName"] ?? _cfg["SmtpSettings:FromName"] ?? "Billing";
+
+            int port = int.TryParse(_cfg["Email:Port"] ?? _cfg["SmtpSettings:Port"], out var p) ? p : 587;
+            bool ssl = !bool.TryParse(_cfg["Email:EnableSsl"] ?? _cfg["SmtpSettings:EnableSsl"], out var s) || s;
 
             var body = BuildText(b, note).Replace("*", "");
             using var mail = new MailMessage
             {
-                From = new MailAddress(from, _cfg["Email:FromName"] ?? "Billing"),
+                From = new MailAddress(from, fromName),
                 Subject = $"Bill {b.bill_no}",
                 Body = "<pre style=\"font-family:Arial,sans-serif;font-size:14px\">"
                        + WebUtility.HtmlEncode(body) + "</pre>",
@@ -185,7 +189,7 @@ namespace medico_backend.Class
             using var smtp = new SmtpClient(host, port)
             {
                 EnableSsl = ssl,
-                Credentials = new NetworkCredential(_cfg["Email:User"], _cfg["Email:Password"])
+                Credentials = new NetworkCredential(user, pass)
             };
             await smtp.SendMailAsync(mail);
         }

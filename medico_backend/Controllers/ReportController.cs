@@ -218,12 +218,19 @@ namespace medico_backend.Controllers
         }
 
         [HttpGet("culture-report")]
-        public async Task<IActionResult> GetCultureReport([FromQuery] Guid requestguid, [FromQuery] bool? isletterhead = false)
+        public async Task<IActionResult> GetCultureReport(
+            [FromQuery] Guid requestguid,
+            [FromQuery] bool? isletterhead = false,
+            [FromQuery] string? timezone = null,
+            [FromQuery] string? paper_size = null,
+            [FromQuery] string? paperSize = null,
+            [FromQuery] string? orientation = null)
         {
             if (string.IsNullOrWhiteSpace(T))
                 return BadRequest(new { success = false, message = "tenant_code header required" });
 
-            var result = await _reportClass.GetCultureReportAsync(requestguid, T, isletterhead);
+            string effectivePaperSize = !string.IsNullOrWhiteSpace(paper_size) ? paper_size : paperSize;
+            var result = await _reportClass.GetCultureReportAsync(requestguid, T, isletterhead, timezone, effectivePaperSize, orientation);
 
             return Ok(result);
         }
@@ -426,7 +433,11 @@ namespace medico_backend.Controllers
             [FromQuery] Guid? ip_id = null,
             [FromQuery] bool? is_ip = null,
             [FromQuery] string? format = null,
-            [FromQuery] string? viewtype = null)
+            [FromQuery] string? viewtype = null,
+            [FromQuery] string? billformat = null,
+            [FromQuery] string? bill_format = null,
+            [FromQuery] string? filter = null,
+            [FromQuery] string? type = null)
         {
             if (string.IsNullOrWhiteSpace(T))
                 return BadRequest(new { success = false, message = "tenant_code header required" });
@@ -437,7 +448,13 @@ namespace medico_backend.Controllers
                 else if (op_id.HasValue && op_id.Value != Guid.Empty) requestguid = op_id.Value;
             }
 
-            var res = await _reportClass.ConsolidatedBillPDF(requestguid, includeMedicines, T, isletterhead, op_id, viewtype, ip_id, is_ip);
+            string? queryFilter = !string.IsNullOrWhiteSpace(filter) ? filter
+                : (!string.IsNullOrWhiteSpace(viewtype) ? viewtype
+                : (!string.IsNullOrWhiteSpace(billformat) ? billformat
+                : (!string.IsNullOrWhiteSpace(bill_format) ? bill_format
+                : type)));
+
+            var res = await _reportClass.ConsolidatedBillPDF(requestguid, includeMedicines, T, isletterhead, op_id, queryFilter, ip_id, is_ip);
             if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase) || 
                 (Request.Headers.Accept.ToString().Contains("text/html") && !Request.Headers.ContainsKey("tenantcode")))
             {

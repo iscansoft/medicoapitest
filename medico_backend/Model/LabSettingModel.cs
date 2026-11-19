@@ -247,6 +247,9 @@ public class LabSettingModel
         // Routine Report layout toggles
         public bool? show_name_age_single_row { get; set; } = false;
         public bool? result_row_align_top { get; set; } = true;
+        public bool? show_bill_datetime_in_report { get; set; } = false;
+        public bool? test_continue_dont_break { get; set; } = false;
+        public bool? patient_details_boxing { get; set; } = false;
 
         // ✅ NEW — general HMS toggles, moved here instead of a separate settings table
         public bool? is_slot_required { get; set; } = true;   // false = walk-in registration without picking a slot
