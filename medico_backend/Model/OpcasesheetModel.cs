@@ -567,4 +567,91 @@ namespace medico_backend.Model
         // all prescriptions of that visit, newest first
         public List<CaseSheetPrescriptionViewModel> prescription_list { get; set; } = new();
     }
+    [Table("op_prescription_template")]
+    public class OpPrescriptionTemplateModel
+    {
+        [ExplicitKey] public Guid template_id { get; set; } = Guid.NewGuid();
+        public string template_name { get; set; } = string.Empty;
+        public string? description { get; set; }
+        public int dcode { get; set; }
+        public bool is_shared { get; set; } = false;
+        public string? topremarks { get; set; }
+        public string? bottonremarks { get; set; }
+        public string? tenant_code { get; set; }
+        public bool isdeleted { get; set; } = false;
+        public DateTime created_at { get; set; }
+        public DateTime updated_at { get; set; }
+    }
+
+    [Table("op_prescription_template_detail")]
+    public class OpPrescriptionTemplateDetailModel
+    {
+        [ExplicitKey] public Guid tmpl_det_id { get; set; } = Guid.NewGuid();
+        public Guid template_id { get; set; }
+        public int sno { get; set; }
+        public string drug_name { get; set; } = string.Empty;
+        public decimal? drug_code { get; set; }
+        public string? generic_name { get; set; }
+        public string? drug_category { get; set; }
+        public string morning { get; set; } = "0";
+        public string afternoon { get; set; } = "0";
+        public string evening { get; set; } = "0";
+        public string night { get; set; } = "0";
+        public string? morning_dose { get; set; }
+        public string? afternoon_dose { get; set; }
+        public string? evening_dose { get; set; }
+        public string? night_dose { get; set; }
+        public string? dose_unit { get; set; }
+        public bool before_food { get; set; }
+        public bool after_food { get; set; }
+        public int? days { get; set; }
+        public decimal? qty { get; set; }
+        public string? route { get; set; }
+        public string? notes { get; set; }
+        public string? tenant_code { get; set; }
+        public bool isdeleted { get; set; }
+        public DateTime created_at { get; set; }
+    }
+
+    // Request: items reuse your existing CaseSheetPrescriptionItem shape,
+    // so the UI can send the same drug rows it already has on screen.
+    public class SavePrescriptionTemplateRequest
+    {
+        public string? template_id { get; set; }          // null = new, value = update
+        public string template_name { get; set; } = string.Empty;
+        public string? description { get; set; }
+        public int dcode { get; set; }
+        public bool is_shared { get; set; } = false;
+        public string? topremarks { get; set; }
+        public string? bottonremarks { get; set; }
+        public List<CaseSheetPrescriptionItem> items { get; set; } = new();
+    }
+
+    public class PrescriptionTemplateViewModel
+    {
+        public string? template_id { get; set; }
+        public string? template_name { get; set; }
+        public string? description { get; set; }
+        public int dcode { get; set; }
+        public string? doctor_name { get; set; }
+        public bool is_shared { get; set; }
+        public string? topremarks { get; set; }
+        public string? bottonremarks { get; set; }
+        public int item_count { get; set; }
+        public DateTime? updated_at { get; set; }
+        public List<OpPrescriptionTemplateDetailModel> items { get; set; } = new();
+    }
+
+    // One row per past visit with its prescriptions
+    public class PrescriptionVisitHistoryViewModel
+    {
+        public string? op_id { get; set; }
+        public string? ip_id { get; set; }
+        public string? op_number { get; set; }
+        public string? ip_number { get; set; }
+        public DateTime? visit_date { get; set; }
+        public int dcode { get; set; }
+        public string? doctor_name { get; set; }
+        public List<CaseSheetPrescriptionViewModel> prescription_list { get; set; } = new();
+    }
 }

@@ -1564,7 +1564,267 @@ ORDER BY im.created_at DESC;";
                 prescription_list = list
             };
         }
+        // ═════════════════════════════════════════════════════════
+        // PRESCRIPTION TEMPLATES
+        // ═════════════════════════════════════════════════════════
 
+        public async Task<string> SavePrescriptionTemplate(SavePrescriptionTemplateRequest req, string tenant_code)
+        {
+            if (string.IsNullOrWhiteSpace(req.template_name)) return "template_name is required";
+            if (req.items == null || !req.items.Any()) return "At least one drug is required";
+
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            db.Open();
+            using var tx = db.BeginTransaction();
+            try
+            {
+                bool isNew = string.IsNullOrWhiteSpace(req.template_id);
+                Guid templateId = isNew ? Guid.NewGuid() : Guid.Parse(req.template_id!);
+                string name = req.template_name.Trim();
+
+                // duplicate name check (same doctor, same tenant)
+                int dup = await db.ExecuteScalarAsync<int>(
+                    @"SELECT COUNT(1) FROM op_prescription_template
+              WHERE tenant_code = @tenant_code AND dcode = @dcode AND isdeleted = false
+              AND LOWER(template_name) = LOWER(@name)
+              AND template_id <> @templateId",
+                    new { tenant_code, req.dcode, name, templateId }, tx);
+                if (dup > 0) return "A template with this name already exists";
+
+                if (isNew)
+                {
+                    await db.ExecuteAsync(
+                        @"INSERT INTO op_prescription_template
+                  (template_id, template_name, description, dcode, is_shared,
+                   topremarks, bottonremarks, tenant_code, isdeleted, created_at, updated_at)
+                  VALUES
+                  (@templateId, @name, @description, @dcode, @is_shared,
+                   @topremarks, @bottonremarks, @tenant_code, false, NOW(), NOW())",
+                        new
+                        {
+                            templateId,
+                            name,
+                            req.description,
+                            req.dcode,
+                            req.is_shared,
+                            req.topremarks,
+                            req.bottonremarks,
+                            tenant_code
+                        }, tx);
+                }
+                else
+                {
+                    int rows = await db.ExecuteAsync(
+                        @"UPDATE op_prescription_template
+                  SET template_name = @name, description = @description, is_shared = @is_shared,
+                      topremarks = @topremarks, bottonremarks = @bottonremarks, updated_at = NOW()
+                  WHERE template_id = @templateId AND tenant_code = @tenant_code AND isdeleted = false",
+                        new
+                        {
+                            templateId,
+                            name,
+                            req.description,
+                            req.is_shared,
+                            req.topremarks,
+                            req.bottonremarks,
+                            tenant_code
+                        }, tx);
+                    if (rows == 0) return "Template not found";
+
+                    await db.ExecuteAsync(
+                        "DELETE FROM op_prescription_template_detail WHERE template_id = @templateId",
+                        new { templateId }, tx);
+                }
+
+                foreach (var i in req.items)
+                {
+                    await db.ExecuteAsync(
+                        @"INSERT INTO op_prescription_template_detail
+                  (tmpl_det_id, template_id, sno, drug_name, drug_code, generic_name, drug_category,
+                   morning, afternoon, evening, night,
+                   morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
+                   before_food, after_food, days, qty, route, notes,
+                   tenant_code, isdeleted, created_at)
+                  VALUES
+                  (gen_random_uuid(), @templateId, @sno, @drug_name, @drug_code, @generic_name, @drug_category,
+                   @morning, @afternoon, @evening, @night,
+                   @morning_dose, @afternoon_dose, @evening_dose, @night_dose, @dose_unit,
+                   @before_food, @after_food, @days, @qty, @route, @notes,
+                   @tenant_code, false, NOW())",
+                        new
+                        {
+                            templateId,
+                            i.sno,
+                            i.drug_name,
+                            i.drug_code,
+                            i.generic_name,
+                            i.drug_category,
+                            i.morning,
+                            i.afternoon,
+                            i.evening,
+                            i.night,
+                            i.morning_dose,
+                            i.afternoon_dose,
+                            i.evening_dose,
+                            i.night_dose,
+                            i.dose_unit,
+                            i.before_food,
+                            i.after_food,
+                            i.days,
+                            i.qty,
+                            i.route,
+                            i.notes,
+                            tenant_code
+                        }, tx);
+                }
+
+                tx.Commit();
+                return $"Success|TemplateId:{templateId}";
+            }
+            catch (Exception ex)
+            {
+                try { tx.Rollback(); } catch { }
+                return ex.Message;
+            }
+        }
+
+        // Own templates + shared templates. Without items (lightweight, for dropdown).
+        public async Task<List<PrescriptionTemplateViewModel>> GetPrescriptionTemplateList(
+            string tenant_code, int? dcode, string? search)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            var rows = await db.QueryAsync<PrescriptionTemplateViewModel>(
+                @"SELECT t.template_id::text AS template_id, t.template_name, t.description,
+                 t.dcode, d.name AS doctor_name, t.is_shared,
+                 t.topremarks, t.bottonremarks, t.updated_at,
+                 (SELECT COUNT(*) FROM op_prescription_template_detail x
+                   WHERE x.template_id = t.template_id AND x.isdeleted = false)::int AS item_count
+          FROM   op_prescription_template t
+          LEFT JOIN doctor_master d ON d.dcode = t.dcode AND d.tenant_code = t.tenant_code
+          WHERE  t.tenant_code = @tenant_code
+          AND    t.isdeleted   = false
+          AND    (@dcode IS NULL OR t.dcode = @dcode OR t.is_shared = true)
+          AND    (@search IS NULL OR t.template_name ILIKE @like)
+          ORDER  BY t.template_name",
+                new
+                {
+                    tenant_code,
+                    dcode,
+                    search = string.IsNullOrWhiteSpace(search) ? null : search,
+                    like = $"%{search}%"
+                });
+
+            return rows.ToList();
+        }
+
+        // Template + all drug lines (to fill the prescription screen)
+        public async Task<PrescriptionTemplateViewModel?> GetPrescriptionTemplate(string template_id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            var vm = await db.QueryFirstOrDefaultAsync<PrescriptionTemplateViewModel>(
+                @"SELECT t.template_id::text AS template_id, t.template_name, t.description,
+                 t.dcode, d.name AS doctor_name, t.is_shared,
+                 t.topremarks, t.bottonremarks, t.updated_at
+          FROM   op_prescription_template t
+          LEFT JOIN doctor_master d ON d.dcode = t.dcode AND d.tenant_code = t.tenant_code
+          WHERE  t.template_id = CAST(@template_id AS uuid)
+          AND    t.tenant_code = @tenant_code
+          AND    t.isdeleted   = false",
+                new { template_id, tenant_code });
+
+            if (vm == null) return null;
+
+            vm.items = (await db.QueryAsync<OpPrescriptionTemplateDetailModel>(
+                @"SELECT * FROM op_prescription_template_detail
+          WHERE template_id = CAST(@template_id AS uuid) AND isdeleted = false
+          ORDER BY sno",
+                new { template_id })).ToList();
+
+            vm.item_count = vm.items.Count;
+            return vm;
+        }
+
+        public async Task<string> DeletePrescriptionTemplate(string template_id, string tenant_code)
+        {
+            try
+            {
+                using IDbConnection db = new NpgsqlConnection(_db_conn);
+                int rows = await db.ExecuteAsync(
+                    @"UPDATE op_prescription_template
+              SET isdeleted = true, updated_at = NOW()
+              WHERE template_id = CAST(@template_id AS uuid)
+              AND   tenant_code = @tenant_code AND isdeleted = false",
+                    new { template_id, tenant_code });
+                return rows > 0 ? "Success" : "Template not found";
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
+
+        // ═════════════════════════════════════════════════════════
+        // PRESCRIPTION HISTORY — ALL visits of a patient
+        // One entry per visit (date + OP/IP no + doctor + prescriptions)
+        // ═════════════════════════════════════════════════════════
+        public async Task<List<PrescriptionVisitHistoryViewModel>> GetPrescriptionVisitHistory(
+            decimal custid, string tenant_code, int pageNo = 1, int pageSize = 10,
+            string? exclude_op_id = null, string? exclude_ip_id = null)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            // ⚠ Adjust r.opno / ir.ipno to your real OP/IP number column names
+            var visits = (await db.QueryAsync(
+                @"SELECT p.op_id, p.ip_id,
+                 MAX(p.visit_date)::timestamp AS visit_date,
+                 MAX(p.dcode)                 AS dcode,
+                 MAX(d.name)                  AS doctor_name,
+                 MAX(r.opno::text)            AS op_number,
+                 MAX(ir.ipno::text)           AS ip_number
+          FROM   op_prescription_master p
+          LEFT JOIN doctor_master d
+                 ON d.dcode = p.dcode AND d.tenant_code = p.tenant_code
+          LEFT JOIN op_registration r  ON r.op_id  = p.op_id
+          LEFT JOIN ip_registration ir ON ir.ip_id = p.ip_id
+          WHERE  p.custid      = @custid
+          AND    p.tenant_code = @tenant_code
+          AND    p.isdeleted   = false
+          AND    (@exclude_op_id IS NULL OR p.op_id IS DISTINCT FROM CAST(@exclude_op_id AS uuid))
+          AND    (@exclude_ip_id IS NULL OR p.ip_id IS DISTINCT FROM CAST(@exclude_ip_id AS uuid))
+          GROUP  BY p.op_id, p.ip_id
+          ORDER  BY MAX(p.visit_date) DESC, MAX(p.created_at) DESC
+          LIMIT  @pageSize OFFSET @offset",
+                new
+                {
+                    custid,
+                    tenant_code,
+                    pageSize,
+                    offset = (pageNo - 1) * pageSize,
+                    exclude_op_id = string.IsNullOrWhiteSpace(exclude_op_id) ? null : exclude_op_id,
+                    exclude_ip_id = string.IsNullOrWhiteSpace(exclude_ip_id) ? null : exclude_ip_id
+                })).ToList();
+
+            var result = new List<PrescriptionVisitHistoryViewModel>();
+
+            foreach (var v in visits)
+            {
+                string? opId = v.op_id?.ToString();
+                string? ipId = v.ip_id?.ToString();
+
+                result.Add(new PrescriptionVisitHistoryViewModel
+                {
+                    op_id = opId,
+                    ip_id = ipId,
+                    op_number = v.op_number,
+                    ip_number = v.ip_number,
+                    visit_date = v.visit_date,
+                    dcode = (int)v.dcode,
+                    doctor_name = v.doctor_name,
+                    prescription_list = await GetPrescriptionList(opId, ipId, tenant_code) // reuse existing
+                });
+            }
+
+            return result;
+        }
 
     }
 }
