@@ -6047,7 +6047,7 @@ RoomNo = r.RoomNo ?? "",
 
 OPID = r.OPID ?? "",
 
-IPID = r.IPID ?? "",
+IPID = (!string.IsNullOrWhiteSpace(r.IPID) && Guid.TryParse(r.IPID, out _) ? "" : (r.IPID ?? "")),
 
 HospitalID = r.HospitalID ?? "",
 
@@ -6488,7 +6488,7 @@ SELECT
 
     COALESCE(NULLIF(lrm.opvisitid, ''), NULLIF(lrm.sheet_id, ''), '')   AS OPID,
 
-    COALESCE(lrm.ip_id::text, '')                                       AS IPID,
+    COALESCE(NULLIF(ipr.ip_no, ''), CASE WHEN lrm.ip_id IS NOT NULL AND lrm.ip_id::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN '' ELSE COALESCE(lrm.ip_id::text, '') END) AS IPID,
 
     COALESCE(cm.email,       '')                                        AS Email,
 
@@ -6617,6 +6617,11 @@ SELECT
     lrp.image_path                                                      AS ResultImagePath
 
 FROM lab_request_master lrm
+
+LEFT JOIN ip_registration ipr
+       ON (ipr.ip_id = lrm.ip_id OR ipr.ip_no = lrm.ip_id::text)
+      AND (LOWER(ipr.tenant_code) = LOWER(lrm.tenant_code) OR LOWER(ipr.tenant_code) = LOWER(@tenant_code) OR ipr.tenant_code IS NULL OR @tenant_code IS NULL OR @tenant_code = '' OR @tenant_code = '0')
+      AND COALESCE(ipr.isdeleted, false) = false
 
 LEFT JOIN customerdb.customer_master cm
 
