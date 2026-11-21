@@ -1052,6 +1052,28 @@ namespace medico_backend.Model
         public string? cancelled_by { get; set; }
     }
 
+    public class HmsSalesReturnDetail
+    {
+        public long salesreturncode { get; set; }
+        public string return_no { get; set; } = "";
+        public string? bill_no { get; set; }
+        public long? salescode { get; set; }
+        public DateTime? return_date { get; set; }
+        public string? return_date_str { get; set; }
+        public string? patient_id { get; set; }
+        public string? patient_name { get; set; }
+        public string? mobileno { get; set; }
+        public double amount { get; set; }
+        public double refund_amount { get; set; }
+        public string paymode { get; set; } = "CASH";
+        public decimal? pmcode { get; set; }
+        public string? reference_no { get; set; }
+        public string? remarks { get; set; }
+        public string? reason { get; set; }
+        public int? usercode { get; set; }
+        public string? user_name { get; set; }
+    }
+
     public class HmsOpCategoryCollectionResponse
     {
         public DateTime fromdate { get; set; }
@@ -1119,8 +1141,12 @@ namespace medico_backend.Model
 
         // ── Pharmacy Sales Returns ─────────────────────────────────────
         public double total_sales_return_amount { get; set; }
+        public double sales_return_amount { get => total_sales_return_amount; set => total_sales_return_amount = value; }
         public double total_sales_refunded { get; set; }
         public List<HmsOpPaymodeAmount> sales_return_by_paymode { get; set; } = new();
+        public List<HmsSalesReturnDetail> sales_return_bills { get; set; } = new();
+        public List<HmsSalesReturnDetail> sales_return_details => sales_return_bills;
+        public HmsOpCategoryAmountRow? sales_return_category { get; set; }
 
         // ── Net Counter Cash Closing ──────────────────────────────────
         public double net_counter_collection { get; set; }

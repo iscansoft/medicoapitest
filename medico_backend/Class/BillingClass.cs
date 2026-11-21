@@ -2042,15 +2042,16 @@ namespace medico_backend.Class
             public const string Other = "OTHER";
             public const string Ip = "IP";
             public const string Pharmacy = "PHARMACY";
+            public const string SalesReturn = "SALES RETURN";
 
             // Display order in the report
             public static readonly string[] Order =
             {
-                Consultation, VisitingConsultation, Dressing, Observation, Service, Physio, Lab, Scan, Ecg, Echo, Other, Ip, Pharmacy
+                Consultation, VisitingConsultation, Dressing, Observation, Service, Physio, Lab, Scan, Ecg, Echo, Other, Ip, Pharmacy, SalesReturn
             };
 
             // Shown only when at least one item exists
-            public static readonly HashSet<string> Optional = new() { VisitingConsultation, Other };
+            public static readonly HashSet<string> Optional = new() { VisitingConsultation, Other, SalesReturn };
 
             // Items from an IP bill that belong to these departments are reported under the
             // department; every other IP item stays in IP.
@@ -2656,6 +2657,20 @@ namespace medico_backend.Class
 
             
             var pharmCategoryRow = new HmsOpCategoryAmountRow { category = HmsOpCategories.Pharmacy };
+            var salesReturnBills = new List<HmsSalesReturnDetail>();
+            var salesReturnByPaymode = new List<HmsOpPaymodeAmount>();
+            double totalSalesReturn = 0;
+
+            var userMap = new Dictionary<long, string>();
+            try
+            {
+                var userRows = await db.QueryAsync<(long user_code, string name)>(
+                    "SELECT user_code, name FROM mastertenant.user_master WHERE tenant_code = @t AND COALESCE(deleted, false) = false",
+                    new { t = tenantCode });
+                userMap = userRows.ToDictionary(u => (long)u.user_code, u => u.name);
+            }
+            catch { }
+
             try
             {
                 var connStringsToTry = new List<string>();
@@ -2709,9 +2724,11 @@ namespace medico_backend.Class
                             pharmParams.Add("toUtc", toUtc);
 
                             string pharmExtra = "";
+                            string returnExtra = "";
                             if (bhcode.HasValue)
                             {
                                 pharmExtra += " AND (sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
+                                returnExtra += " AND (r.bh_code = @bh OR sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
                                 pharmParams.Add("bh", bhcode.Value);
                                 pharmParams.Add("bhStr", bhcode.Value.ToString());
                             }
@@ -2830,7 +2847,107 @@ namespace medico_backend.Class
                                 pharmCategoryRow.cash_amount = R(pharmPaymodes.Where(x => x.paymode.Equals("CASH", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount));
                                 pharmCategoryRow.upi_amount = R(pharmPaymodes.Where(x => x.paymode.Contains("UPI", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("GPAY", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("PHONEPE", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("PAYTM", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount));
                                 pharmCategoryRow.other_amount = R(pharmPaymodes.Where(x => !x.paymode.Equals("CASH", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("UPI", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("GPAY", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("PHONEPE", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("PAYTM", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount));
+                            }
 
+                            // ── Sales Return Query ──────────────────────────────
+                            try
+                            {
+                                string sqlSalesReturns = $@"
+                                SELECT 
+                                    r.salesreturncode,
+                                    r.salescode,
+                                    COALESCE(sm.billno, sm.invoiceno, r.salescode::text) AS bill_no,
+                                    r.createddate AS return_date,
+                                    COALESCE(sm.patientid, sm.customercode::text, r.customercode::text) AS patient_id,
+                                    COALESCE(sm.patientname, '') AS patient_name,
+                                    sm.mobileno,
+                                    COALESCE(r.amount, 0)::float8 AS amount,
+                                    COALESCE(NULLIF(r.refundamount, 0), r.amount, 0)::float8 AS refund_amount,
+                                    UPPER(COALESCE(NULLIF(TRIM(r.paymentmode), ''), 'CASH')) AS paymode,
+                                    r.referenceno AS reference_no,
+                                    r.remarks AS remarks,
+                                    r.usercode
+                                FROM public.sales_return_master r
+                                LEFT JOIN public.sales_master sm 
+                                       ON sm.salescode = r.salescode 
+                                      AND (sm.tenantcode = r.tenantcode OR TRIM(sm.tenantcode) = TRIM(r.tenantcode) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM r.tenantcode))
+                                WHERE COALESCE(r.deleted, false) = false
+                                  AND (r.tenantcode = @t OR TRIM(r.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM r.tenantcode) = TRIM(LEADING '0' FROM @t))
+                                  AND ((r.createddate >= @fromdate AND r.createddate < @todate)
+                                       OR (r.createddate >= @fromUtc AND r.createddate < @toUtc))
+                                  {returnExtra}
+                                ORDER BY r.createddate DESC;";
+
+                                var rawRetRows = (await invDb.QueryAsync<dynamic>(sqlSalesReturns, pharmParams)).ToList();
+                                if (rawRetRows.Count > 0)
+                                {
+                                    foreach (var row in rawRetRows)
+                                    {
+                                        DateTime? retDate = row.return_date;
+                                        double refAmt = Convert.ToDouble(row.refund_amount ?? 0);
+                                        double origAmt = Convert.ToDouble(row.amount ?? 0);
+                                        double finalAmt = refAmt > 0 ? refAmt : origAmt;
+                                        string pMode = ((string)(row.paymode ?? "CASH")).Trim().ToUpper();
+                                        long? ucode = row.usercode != null ? Convert.ToInt64(row.usercode) : null;
+                                        string? uName = null;
+                                        if (ucode.HasValue && userMap.TryGetValue(ucode.Value, out var foundUName))
+                                            uName = foundUName;
+                                        else if (ucode.HasValue && ucode.Value > 0)
+                                            uName = $"User #{ucode.Value}";
+
+                                        salesReturnBills.Add(new HmsSalesReturnDetail
+                                        {
+                                            salesreturncode = Convert.ToInt64(row.salesreturncode ?? 0),
+                                            return_no = $"SR-{row.salesreturncode}",
+                                            bill_no = row.bill_no?.ToString(),
+                                            salescode = row.salescode != null ? Convert.ToInt64(row.salescode) : null,
+                                            return_date = retDate,
+                                            return_date_str = retDate?.ToString("yyyy-MM-dd HH:mm:ss"),
+                                            patient_id = row.patient_id?.ToString(),
+                                            patient_name = row.patient_name?.ToString(),
+                                            mobileno = row.mobileno?.ToString(),
+                                            amount = R(finalAmt),
+                                            refund_amount = R(finalAmt),
+                                            paymode = pMode,
+                                            pmcode = ResolvePmcode(pMode, null),
+                                            reference_no = row.reference_no?.ToString(),
+                                            remarks = row.remarks?.ToString(),
+                                            reason = row.remarks?.ToString(),
+                                            usercode = ucode != null ? (int)ucode.Value : null,
+                                            user_name = uName
+                                        });
+                                    }
+
+                                    salesReturnByPaymode = salesReturnBills
+                                        .GroupBy(r => (string)(r.paymode ?? "CASH"), StringComparer.OrdinalIgnoreCase)
+                                        .Select(g =>
+                                        {
+                                            var amt = R(g.Sum(x => x.refund_amount));
+                                            var bCount = g.Select(x => x.salescode.HasValue ? x.salescode.Value.ToString() : x.return_no).Distinct().Count();
+                                            if (bCount == 0 && amt > 0.004) bCount = 1;
+                                            return new HmsOpPaymodeAmount
+                                            {
+                                                paymode = g.Key.ToUpper(),
+                                                pmcode = ResolvePmcode(g.Key, g.Select(x => x.pmcode).FirstOrDefault(x => x.HasValue)),
+                                                amount = amt,
+                                                bill_count = bCount
+                                            };
+                                        })
+                                        .Where(x => x.amount > 0.004)
+                                        .OrderByDescending(x => x.amount)
+                                        .ToList();
+
+                                    totalSalesReturn = R(salesReturnByPaymode.Sum(x => x.amount));
+                                    pharmCategoryRow.refund_amount = totalSalesReturn;
+                                }
+                            }
+                            catch (Exception exRet)
+                            {
+                                _logger.LogWarning(exRet, "Failed to query sales_return_master: {Msg}", exRet.Message);
+                            }
+
+                            if ((pharmRes != null && (pharmRes.bill_count > 0 || pharmRes.net > 0)) || salesReturnBills.Count > 0)
+                            {
                                 break;
                             }
                         }
@@ -2850,6 +2967,33 @@ namespace medico_backend.Class
                 _logger.LogWarning(ex, "Failed to compute Pharmacy category row for tenant {Tenant}", tenantCode);
             }
 
+            // ── Sales Return Category Row (Separate Category Row) ─────────
+            var salesReturnCategoryRow = new HmsOpCategoryAmountRow
+            {
+                category = HmsOpCategories.SalesReturn,
+                visit_count = salesReturnBills.Select(x => !string.IsNullOrEmpty(x.patient_id) ? x.patient_id : (!string.IsNullOrEmpty(x.mobileno) ? x.mobileno : x.return_no)).Distinct().Count(),
+                bill_count = salesReturnBills.Select(x => !string.IsNullOrEmpty(x.bill_no) ? x.bill_no : x.return_no).Distinct().Count(),
+                item_count = salesReturnBills.Count,
+                gross_amount = totalSalesReturn,
+                gross = totalSalesReturn,
+                discount_amount = 0,
+                discount = 0,
+                net_amount = totalSalesReturn,
+                net = totalSalesReturn,
+                collected_amount = 0,
+                collected = 0,
+                total_collected = 0,
+                refund_amount = totalSalesReturn,
+                advance_adjusted = 0,
+                advance_amount = 0,
+                due_amount = 0,
+                due = 0,
+                cash_amount = R(salesReturnByPaymode.Where(x => x.paymode.Equals("CASH", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount)),
+                upi_amount = R(salesReturnByPaymode.Where(x => x.paymode.Contains("UPI", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("GPAY", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("PHONEPE", StringComparison.OrdinalIgnoreCase) || x.paymode.Contains("PAYTM", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount)),
+                other_amount = R(salesReturnByPaymode.Where(x => !x.paymode.Equals("CASH", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("UPI", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("GPAY", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("PHONEPE", StringComparison.OrdinalIgnoreCase) && !x.paymode.Contains("PAYTM", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount)),
+                paymodes = salesReturnByPaymode
+            };
+
             // ── Category summary (All breakdown categories including IP & Pharmacy) 
             var order = HmsOpCategories.Order;
             var optional = HmsOpCategories.Optional;
@@ -2861,6 +3005,8 @@ namespace medico_backend.Class
                         return ipCategoryRow;
                     if (c == HmsOpCategories.Pharmacy)
                         return pharmCategoryRow;
+                    if (c == HmsOpCategories.SalesReturn)
+                        return salesReturnCategoryRow;
 
                     var g = lines.Where(l => l.category == c).ToList();
                     double net = g.Sum(x => x.net), paid = g.Sum(x => x.paid), advAdj = g.Sum(x => x.advance_adjusted), discount = Math.Abs(g.Sum(x => x.discount));
@@ -2895,7 +3041,7 @@ namespace medico_backend.Class
                         paymodes = cPaymodes
                     };
                 })
-                .Where(r => !optional.Contains(r.category) || r.item_count > 0 || r.net_amount > 0)
+                .Where(r => !optional.Contains(r.category) || r.item_count > 0 || r.net_amount > 0 || r.refund_amount > 0)
                 .ToList();
 
             var services = lines
@@ -3004,12 +3150,12 @@ namespace medico_backend.Class
                 .OrderByDescending(x => x.amount)
                 .ToList();
 
-            double totalGross = categories.Sum(c => c.gross_amount);
-            double totalDiscount = categories.Sum(c => c.discount_amount);
-            double totalNet = categories.Sum(c => c.net_amount);
-            double totalCollected = categories.Sum(c => c.collected_amount);
-            double totalDue = categories.Sum(c => c.due_amount);
-            double totalAdvanceAdjusted = R(categories.Sum(c => c.advance_adjusted));
+            double totalGross = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.gross_amount);
+            double totalDiscount = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.discount_amount);
+            double totalNet = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.net_amount);
+            double totalCollected = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.collected_amount);
+            double totalDue = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.due_amount);
+            double totalAdvanceAdjusted = R(categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.advance_adjusted));
 
             // ── Combined Batch: Advance Summary + Old Due Cleared + Cancelled Bills (1 Roundtrip) ─────
             string advExtraRm = "";
@@ -3873,12 +4019,12 @@ namespace medico_backend.Class
                 if (ipCategoryRow.item_count == 0) ipCategoryRow.item_count = ipCategoryRow.bill_count;
             }
 
-            totalGross = categories.Sum(c => c.gross_amount);
-            totalDiscount = categories.Sum(c => c.discount_amount);
-            totalNet = categories.Sum(c => c.net_amount);
-            totalCollected = categories.Sum(c => c.collected_amount);
-            totalDue = categories.Sum(c => c.due_amount);
-            totalAdvanceAdjusted = R(categories.Sum(c => c.advance_adjusted));
+            totalGross = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.gross_amount);
+            totalDiscount = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.discount_amount);
+            totalNet = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.net_amount);
+            totalCollected = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.collected_amount);
+            totalDue = categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.due_amount);
+            totalAdvanceAdjusted = R(categories.Where(c => c.category != HmsOpCategories.SalesReturn).Sum(c => c.advance_adjusted));
 
             double ipBilledAmount = ipCategoryRow.net_amount > 0 ? ipCategoryRow.net_amount : (ipCategoryRow.gross_amount > 0 ? ipCategoryRow.gross_amount : ipTotalCollected);
             int ipBillCount = ipCategoryRow.bill_count > 0 ? ipCategoryRow.bill_count : ipPaymodes.Sum(x => x.bill_count);
@@ -3925,7 +4071,7 @@ namespace medico_backend.Class
 
             // ── Net Counter Collection (Cash Closing Total) ───────────────────────
             double realDueCleared = dueClearedBills.Where(x => !x.paymode.Equals("ADVANCE", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount_cleared);
-            double netCounterCollection = R(totalCollected - totalAdvanceAdjusted + realDueCleared + advanceCollected - advanceRefunded);
+            double netCounterCollection = R(totalCollected - totalAdvanceAdjusted + realDueCleared + advanceCollected - advanceRefunded - totalSalesReturn);
 
             return new HmsOpCategoryCollectionResponse
             {
@@ -3986,6 +4132,14 @@ namespace medico_backend.Class
                 cancelled_bill_count = cancelledBillCount,
                 cancelled_bill_total_amount = cancelledBillTotalAmount,
                 cancelled_bills = cancelledBills,
+
+                // ── Pharmacy Sales Returns ─────────────────────────────────────
+                total_sales_return_amount = totalSalesReturn,
+                sales_return_amount = totalSalesReturn,
+                total_sales_refunded = totalSalesReturn,
+                sales_return_by_paymode = salesReturnByPaymode,
+                sales_return_bills = salesReturnBills,
+                sales_return_category = salesReturnCategoryRow,
 
                 // Net Counter Cash Closing
                 net_counter_collection = netCounterCollection,
@@ -4423,6 +4577,12 @@ namespace medico_backend.Class
                 catch { }
             }
 
+            if (salesReturnByPaymode.Count == 0 && opReport.sales_return_by_paymode.Count > 0)
+            {
+                salesReturnByPaymode = opReport.sales_return_by_paymode;
+                totalSalesReturn = opReport.total_sales_return_amount;
+            }
+
             foreach (var pcol in pharmUserDict.Values)
             {
                 pcol.total_collected = R(pcol.sales_collected - pcol.sales_return_amount);
@@ -4434,8 +4594,8 @@ namespace medico_backend.Class
             double pharmDiscount = pharmRow?.discount_amount ?? (pharmUserDict.Any() ? R(pharmUserDict.Values.Sum(p => p.discount_amount)) : 0);
             var pharmPaymodes = pharmRow?.paymodes ?? new List<HmsOpPaymodeAmount>();
 
-            double hospBillCollected = R(opReport.categories.Where(c => !c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase)).Sum(c => c.collected_amount));
-            double hospDiscount = R(opReport.categories.Where(c => !c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase)).Sum(c => c.discount_amount));
+            double hospBillCollected = R(opReport.categories.Where(c => !c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase) && !c.category.Equals(HmsOpCategories.SalesReturn, StringComparison.OrdinalIgnoreCase)).Sum(c => c.collected_amount));
+            double hospDiscount = R(opReport.categories.Where(c => !c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase) && !c.category.Equals(HmsOpCategories.SalesReturn, StringComparison.OrdinalIgnoreCase)).Sum(c => c.discount_amount));
 
             double totalHospitalCollected = R(hospBillCollected + opReport.total_due_cleared + opReport.advance_collected - opReport.advance_refunded);
             double totalBillCollected = R(hospBillCollected + pharmCollected);
