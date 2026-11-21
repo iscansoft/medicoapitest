@@ -344,6 +344,64 @@ namespace medico_backend.Controller
             return Ok(result);
         }
 
+        // GET /api/HmsBilling/reports/accounts-summary
+        // GET /api/Billing/reports/accounts-summary
+        // GET /api/Billing/reports/accounts-clear-summary
+        [HttpGet("reports/accounts-summary")]
+        [HttpGet("reports/accounts-clear-summary")]
+        [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(HmsAccountsSummaryResponse))]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> GetAccountsSummary(
+            [FromQuery] DateTime? fromdate,
+            [FromQuery] DateTime? todate,
+            [FromQuery] int? bhcode,
+            [FromQuery] int? cntcode,
+            [FromQuery] int? dcode)
+        {
+            var tenant = GetTenantFromHeader() ?? GetTenantCode();
+            if (string.IsNullOrEmpty(tenant))
+                return BadRequest(new { message = "tenant_code header is required." });
+
+            DateTime from = fromdate ?? DateTime.Today;
+            DateTime to = todate ?? DateTime.Today;
+            if (to.Date < from.Date)
+                return BadRequest(new { message = "todate cannot be earlier than fromdate." });
+
+            var result = await _billingService.GetAccountsSummary(
+                from, to, bhcode, cntcode, dcode, tenant);
+            return Ok(result);
+        }
+
+        // GET /api/HmsBilling/reports/daily-collection-summary
+        // GET /api/Billing/reports/daily-collection-summary
+        // GET /api/Billing/reports/accounts-collection-summary
+        // GET /api/Billing/reports/user-collection-summary
+        [HttpGet("reports/daily-collection-summary")]
+        [HttpGet("reports/accounts-collection-summary")]
+        [HttpGet("reports/user-collection-summary")]
+        [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(HmsDailyCollectionSummaryResponse))]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> GetDailyCollectionSummary(
+            [FromQuery] DateTime? fromdate,
+            [FromQuery] DateTime? todate,
+            [FromQuery] int? bhcode,
+            [FromQuery] int? cntcode,
+            [FromQuery] int? dcode)
+        {
+            var tenant = GetTenantFromHeader() ?? GetTenantCode();
+            if (string.IsNullOrEmpty(tenant))
+                return BadRequest(new { message = "tenant_code header is required." });
+
+            DateTime from = fromdate ?? DateTime.Today;
+            DateTime to = todate ?? DateTime.Today;
+            if (to.Date < from.Date)
+                return BadRequest(new { message = "todate cannot be earlier than fromdate." });
+
+            var result = await _billingService.GetDailyCollectionSummary(
+                from, to, bhcode, cntcode, dcode, tenant);
+            return Ok(result);
+        }
+
         // POST /api/HmsBilling/send-bill
         [HttpPost("send-bill")]
         [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(SendHmsBillResponse))]
