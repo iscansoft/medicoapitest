@@ -3915,14 +3915,17 @@ WHERE stockcode=@stockcode;";
             if (request.items == null || !request.items.Any())
                 throw new Exception("At least one return item is required.");
 
-            // ── Refund must go through an OPEN cash counter shift ──
-            if (!(request.bh_code > 0) || !(request.cntcode > 0))
-                throw new Exception("bh_code and cntcode (cash counter) are required for a sales return.");
-
-            var (shiftError, cnttid) = await ResolveSalesShift(
-                new sales_master { bh_code = request.bh_code, cntcode = request.cntcode },
-                request.tenantcode!);
-            if (shiftError != null) throw new Exception(shiftError);
+            // AFTER
+            // ── Cash counter is OPTIONAL. Validate the shift only when both are sent ──
+            string? cnttid = null;
+            if (request.bh_code > 0 && request.cntcode > 0)
+            {
+                var (shiftError, tid) = await ResolveSalesShift(
+                    new sales_master { bh_code = request.bh_code, cntcode = request.cntcode },
+                    request.tenantcode!);
+                if (shiftError != null) throw new Exception(shiftError);
+                cnttid = tid;
+            }
 
             string paymode = string.IsNullOrWhiteSpace(request.paymentmode) ? "CASH" : request.paymentmode.Trim().ToUpperInvariant();
 
