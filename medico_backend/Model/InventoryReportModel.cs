@@ -69,4 +69,76 @@ namespace medico_backend.Model
         public DateTime? todate { get; set; }
         public string? reporttype { get; set; } = "Sales Master Report";
     }
+
+    public class ProductAnalysisReportItemModel
+    {
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = "";
+        public string? drugname { get; set; }
+        public string? categoryname { get; set; }
+        public string? uomname { get; set; }
+        public string? hsncode { get; set; }
+        public string? warehousename { get; set; }
+        public string? batchno { get; set; }
+
+        // Rates
+        public decimal purchaserate { get; set; }
+        public decimal salesrate { get; set; }
+        public decimal mrp { get; set; }
+
+        // Stock Metrics
+        public decimal openingstock { get; set; }
+        public decimal purchasedqty { get; set; }
+        public decimal soldqty { get; set; }
+        public decimal freeqty { get; set; }
+        public decimal returnedqty { get; set; }
+        public decimal closingstock { get; set; }
+        public decimal stockvalue { get; set; }
+
+        // Sales Financials
+        public int invoicecount { get; set; }
+        public decimal grossamount { get; set; }
+        public decimal discountamount { get; set; }
+        public decimal taxamount { get; set; }
+        public decimal netamount { get; set; }
+
+        // Profitability
+        public decimal cogsamount { get; set; }
+        public decimal profitamount { get; set; }
+        public decimal profitmarginpercentage { get; set; }
+
+        // Due & Collections
+        public decimal collectedamount { get; set; }
+        public decimal dueamount { get; set; }
+    }
+
+    public class ProductAnalysisReportRequest
+    {
+        public IList<ProductAnalysisReportItemModel>? items { get; set; }
+        public byte[]? LogoImage { get; set; }
+        public string? BranchName { get; set; }
+        public string? CompanyName { get; set; }
+        public string? CompanyAddress { get; set; }
+        public string? CompanyContactNo { get; set; }
+        public string? CompanyEmail { get; set; }
+        public DateTime? fromdate { get; set; }
+        public DateTime? todate { get; set; }
+        public string? warehousecode { get; set; }
+        public string? warehousename { get; set; }
+        public string? reporttype { get; set; } = "Product Analysis Report";
+
+        // Summary KPI Totals
+        public int TotalProducts { get; set; }
+        public decimal TotalSoldQty { get; set; }
+        public decimal TotalGrossAmount { get; set; }
+        public decimal TotalDiscountAmount { get; set; }
+        public decimal TotalTaxAmount { get; set; }
+        public decimal TotalNetAmount { get; set; }
+        public decimal TotalDueAmount { get; set; }
+        public decimal TotalCollectedAmount { get; set; }
+        public decimal TotalClosingStock { get; set; }
+        public decimal TotalStockValue { get; set; }
+        public decimal TotalProfitAmount { get; set; }
+        public decimal AverageProfitMargin { get; set; }
+    }
 }

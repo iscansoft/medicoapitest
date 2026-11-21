@@ -13533,10 +13533,286 @@ WHERE lrd.requestguid::text = @requestguid::text
 
         }
 
+        public async Task<ProductAnalysisReportRequest> GetProductAnalysisReportAsync(
+            string tenant_code,
+            DateTime? fromdate = null,
+            DateTime? todate = null,
+            string? warehousecode = null,
+            long? itemcode = null,
+            long? categorycode = null,
+            string? search = null)
+        {
+            try
+            {
+                string inventoryConn = _config.GetConnectionString("inventory_conn");
+                DateTime effectiveFrom = (fromdate ?? DateTime.Today).Date;
+                DateTime effectiveTo = (todate ?? DateTime.Today).Date.AddDays(1).AddTicks(-1);
 
+                string? searchPattern = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim().ToLower()}%";
+
+                using (IDbConnection dbInv = new NpgsqlConnection(inventoryConn))
+                {
+                    string sql = @"
+                        WITH item_filtered AS (
+                            SELECT 
+                                im.itemcode,
+                                im.itemname,
+                                COALESCE(im.drugname, '') AS drugname,
+                                COALESCE(im.hsncode, '') AS hsncode,
+                                COALESCE(cm.categoryname, 'General') AS categoryname,
+                                COALESCE(um.name, '') AS uomname,
+                                COALESCE(im.purchaserate, 0) AS purchaserate,
+                                COALESCE(im.salesrate, 0) AS salesrate,
+                                COALESCE(im.mrp, 0) AS mrp,
+                                COALESCE(im.currentstock, 0) AS currentstock
+                            FROM public.item_master im
+                            LEFT JOIN public.category_master cm ON cm.categorycode = im.categorycode AND cm.tenantcode = im.tenantcode
+                            LEFT JOIN public.uom_master um ON um.ucode = im.uomcode
+                            WHERE im.tenantcode = @tenant_code
+                              AND COALESCE(im.deleted, false) = false
+                              AND (@itemcode IS NULL OR im.itemcode = @itemcode)
+                              AND (@categorycode IS NULL OR im.categorycode = @categorycode)
+                              AND (@searchPattern IS NULL OR LOWER(im.itemname) LIKE @searchPattern OR LOWER(COALESCE(im.drugname, '')) LIKE @searchPattern)
+                        ),
+                        stock_base AS (
+                            SELECT 
+                                sm.itemcode,
+                                COALESCE(SUM(sm.openingstock), 0) AS initial_opening,
+                                COALESCE(SUM(sm.closingstock), 0) AS current_closing
+                            FROM public.stock_master sm
+                            WHERE sm.tenantcode = @tenant_code
+                              AND COALESCE(sm.deleted, false) = false
+                              AND (COALESCE(@warehousecode, '') = '' OR sm.warehousecode::text = @warehousecode)
+                            GROUP BY sm.itemcode
+                        ),
+                        prior_purchases AS (
+                            SELECT 
+                                pd.itemcode,
+                                SUM(COALESCE(pd.quantity, 0) + COALESCE(pd.freequantity, 0)) AS prior_purch_qty
+                            FROM public.purchase_detail pd
+                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
+                            WHERE pd.tenantcode = @tenant_code
+                              AND COALESCE(pm.deleted, false) = false
+                              AND (COALESCE(@warehousecode, '') = '' OR pd.warehousecode::text = @warehousecode)
+                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) < @effectiveFrom
+                            GROUP BY pd.itemcode
+                        ),
+                        prior_sales AS (
+                            SELECT 
+                                sd.itemcode,
+                                SUM(COALESCE(sd.quantity, 0)) AS prior_sold_qty
+                            FROM public.sales_detail sd
+                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode = sd.tenantcode
+                            WHERE sd.tenantcode = @tenant_code
+                              AND COALESCE(sm.deleted, false) = false
+                              AND (COALESCE(@warehousecode, '') = '' OR sm.warehousefield::text = @warehousecode OR sm.warehousecode::text = @warehousecode OR sd.warehousecode::text = @warehousecode)
+                              AND sm.billdate < @effectiveFrom
+                            GROUP BY sd.itemcode
+                        ),
+                        period_purchases AS (
+                            SELECT 
+                                pd.itemcode,
+                                SUM(COALESCE(pd.quantity, 0)) AS period_purch_qty,
+                                SUM(COALESCE(pd.freequantity, 0)) AS period_free_purch_qty,
+                                SUM(COALESCE(pd.totalamount, pd.amount, 0)) AS period_purch_amt
+                            FROM public.purchase_detail pd
+                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
+                            WHERE pd.tenantcode = @tenant_code
+                              AND COALESCE(pm.deleted, false) = false
+                              AND (COALESCE(@warehousecode, '') = '' OR pd.warehousecode::text = @warehousecode)
+                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) >= @effectiveFrom
+                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) <= @effectiveTo
+                            GROUP BY pd.itemcode
+                        ),
+                        period_sales AS (
+                            SELECT 
+                                sd.itemcode,
+                                COUNT(DISTINCT sm.salescode) AS invoice_count,
+                                SUM(COALESCE(sd.quantity, 0)) AS sold_qty,
+                                SUM(COALESCE(sd.freequantity, 0)) AS free_qty,
+                                SUM(COALESCE(sd.amount, sd.quantity * sd.rate, 0)) AS gross_amount,
+                                SUM(COALESCE(sd.discountamount, 0)) AS discount_amount,
+                                SUM(COALESCE(sd.taxamount, 0)) AS tax_amount,
+                                SUM(COALESCE(sd.totalamount, (COALESCE(sd.amount, sd.quantity * sd.rate, 0) - COALESCE(sd.discountamount, 0)))) AS net_amount,
+                                SUM(
+                                    CASE 
+                                        WHEN LOWER(COALESCE(sm.paymentstatus, '')) IN ('pending', 'due') OR LOWER(COALESCE(sm.paymentmode, '')) = 'credit'
+                                        THEN COALESCE(sd.totalamount, (COALESCE(sd.amount, sd.quantity * sd.rate, 0) - COALESCE(sd.discountamount, 0)))
+                                        ELSE 0 
+                                    END
+                                ) AS due_amount,
+                                SUM(
+                                    CASE 
+                                        WHEN LOWER(COALESCE(sm.paymentstatus, '')) NOT IN ('pending', 'due') AND LOWER(COALESCE(sm.paymentmode, '')) != 'credit'
+                                        THEN COALESCE(sd.totalamount, (COALESCE(sd.amount, sd.quantity * sd.rate, 0) - COALESCE(sd.discountamount, 0)))
+                                        ELSE 0 
+                                    END
+                                ) AS collected_amount
+                            FROM public.sales_detail sd
+                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode = sd.tenantcode
+                            WHERE sd.tenantcode = @tenant_code
+                              AND COALESCE(sm.deleted, false) = false
+                              AND (COALESCE(@warehousecode, '') = '' OR sm.warehousefield::text = @warehousecode OR sm.warehousecode::text = @warehousecode OR sd.warehousecode::text = @warehousecode)
+                              AND sm.billdate >= @effectiveFrom
+                              AND sm.billdate <= @effectiveTo
+                            GROUP BY sd.itemcode
+                        )
+                        SELECT 
+                            im.itemcode,
+                            im.itemname,
+                            im.drugname,
+                            im.categoryname,
+                            im.uomname,
+                            im.hsncode,
+                            im.purchaserate,
+                            im.salesrate,
+                            im.mrp,
+                            GREATEST(0, (COALESCE(sb.initial_opening, 0) + COALESCE(pp.prior_purch_qty, 0) - COALESCE(ps.prior_sold_qty, 0))) AS openingstock,
+                            COALESCE(ppur.period_purch_qty, 0) AS purchasedqty,
+                            COALESCE(psal.sold_qty, 0) AS soldqty,
+                            COALESCE(psal.free_qty, 0) AS freeqty,
+                            GREATEST(0, (
+                                GREATEST(0, (COALESCE(sb.initial_opening, 0) + COALESCE(pp.prior_purch_qty, 0) - COALESCE(ps.prior_sold_qty, 0)))
+                                + COALESCE(ppur.period_purch_qty, 0)
+                                - COALESCE(psal.sold_qty, 0)
+                            )) AS closingstock,
+                            (GREATEST(0, (
+                                GREATEST(0, (COALESCE(sb.initial_opening, 0) + COALESCE(pp.prior_purch_qty, 0) - COALESCE(ps.prior_sold_qty, 0)))
+                                + COALESCE(ppur.period_purch_qty, 0)
+                                - COALESCE(psal.sold_qty, 0)
+                            )) * im.purchaserate) AS stockvalue,
+                            COALESCE(psal.invoice_count, 0) AS invoicecount,
+                            COALESCE(psal.gross_amount, 0) AS grossamount,
+                            COALESCE(psal.discount_amount, 0) AS discountamount,
+                            COALESCE(psal.tax_amount, 0) AS taxamount,
+                            COALESCE(psal.net_amount, 0) AS netamount,
+                            (COALESCE(psal.sold_qty, 0) * im.purchaserate) AS cogsamount,
+                            (COALESCE(psal.net_amount, 0) - (COALESCE(psal.sold_qty, 0) * im.purchaserate)) AS profitamount,
+                            CASE 
+                                WHEN COALESCE(psal.net_amount, 0) > 0 
+                                THEN ROUND(((COALESCE(psal.net_amount, 0) - (COALESCE(psal.sold_qty, 0) * im.purchaserate)) / psal.net_amount) * 100, 2)
+                                ELSE 0 
+                            END AS profitmarginpercentage,
+                            COALESCE(psal.due_amount, 0) AS dueamount,
+                            COALESCE(psal.collected_amount, 0) AS collectedamount
+                        FROM item_filtered im
+                        LEFT JOIN stock_base sb ON sb.itemcode = im.itemcode
+                        LEFT JOIN prior_purchases pp ON pp.itemcode = im.itemcode
+                        LEFT JOIN prior_sales ps ON ps.itemcode = im.itemcode
+                        LEFT JOIN period_purchases ppur ON ppur.itemcode = im.itemcode
+                        LEFT JOIN period_sales psal ON psal.itemcode = im.itemcode
+                        WHERE (COALESCE(psal.sold_qty, 0) > 0 OR COALESCE(ppur.period_purch_qty, 0) > 0 OR COALESCE(sb.current_closing, 0) > 0 OR COALESCE(im.currentstock, 0) > 0)
+                        ORDER BY psal.net_amount DESC NULLS LAST, im.itemname;";
+
+                    var rows = (await dbInv.QueryAsync<ProductAnalysisReportItemModel>(sql, new
+                    {
+                        tenant_code,
+                        effectiveFrom,
+                        effectiveTo,
+                        warehousecode,
+                        itemcode,
+                        categorycode,
+                        searchPattern
+                    })).ToList();
+
+                    string? whName = null;
+                    if (!string.IsNullOrWhiteSpace(warehousecode))
+                    {
+                        whName = await dbInv.QueryFirstOrDefaultAsync<string>(
+                            "SELECT warehousename FROM public.warehouse_master WHERE warehousecode::text = @warehousecode AND tenantcode = @tenant_code LIMIT 1",
+                            new { warehousecode, tenant_code });
+                    }
+
+                    var report = new ProductAnalysisReportRequest
+                    {
+                        items = rows,
+                        fromdate = effectiveFrom,
+                        todate = effectiveTo,
+                        warehousecode = warehousecode,
+                        warehousename = whName ?? (string.IsNullOrWhiteSpace(warehousecode) ? "All Stores" : warehousecode),
+                        reporttype = "Product Analysis Report",
+                        TotalProducts = rows.Count,
+                        TotalSoldQty = rows.Sum(x => x.soldqty),
+                        TotalGrossAmount = rows.Sum(x => x.grossamount),
+                        TotalDiscountAmount = rows.Sum(x => x.discountamount),
+                        TotalTaxAmount = rows.Sum(x => x.taxamount),
+                        TotalNetAmount = rows.Sum(x => x.netamount),
+                        TotalDueAmount = rows.Sum(x => x.dueamount),
+                        TotalCollectedAmount = rows.Sum(x => x.collectedamount),
+                        TotalClosingStock = rows.Sum(x => x.closingstock),
+                        TotalStockValue = rows.Sum(x => x.stockvalue),
+                        TotalProfitAmount = rows.Sum(x => x.profitamount),
+                        AverageProfitMargin = rows.Sum(x => x.netamount) > 0 
+                            ? Math.Round((rows.Sum(x => x.profitamount) / rows.Sum(x => x.netamount)) * 100, 2) 
+                            : 0
+                    };
+
+                    return report;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error in ReportClass.GetProductAnalysisReportAsync: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<string?> GetProductAnalysisReportPDF(
+            string tenant_code,
+            DateTime? fromdate = null,
+            DateTime? todate = null,
+            string? warehousecode = null,
+            long? itemcode = null,
+            long? categorycode = null,
+            string? search = null)
+        {
+            try
+            {
+                var payload = await GetProductAnalysisReportAsync(tenant_code, fromdate, todate, warehousecode, itemcode, categorycode, search);
+
+                using (IDbConnection mainDb = new NpgsqlConnection(_conn))
+                {
+                    var companyInfo = await mainDb.QueryFirstOrDefaultAsync<dynamic>(
+                        "SELECT legal_name, address_line1, contact_number, contact_email, logo_url FROM mastertenant.tenants WHERE tenant_code = @tenant_code",
+                        new { tenant_code });
+
+                    payload.CompanyName = (string?)(companyInfo?.legal_name);
+                    payload.CompanyAddress = (string?)(companyInfo?.address_line1);
+                    payload.CompanyContactNo = (string?)(companyInfo?.contact_number);
+                    payload.CompanyEmail = (string?)(companyInfo?.contact_email);
+
+                    if (companyInfo != null && !string.IsNullOrWhiteSpace((string)companyInfo.logo_url))
+                    {
+                        try
+                        {
+                            var logoRes = await _s3Service.DownloadAsync((string)companyInfo.logo_url);
+                            if (logoRes.HasValue) payload.LogoImage = logoRes.Value.Data;
+                        }
+                        catch { }
+                    }
+                }
+
+                var client = _httpClientFactory.CreateClient("ReportServer");
+                var json = JsonSerializer.Serialize(payload);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var response = await client.PostAsync("/api/summary/product-analysis-report", content);
+                if (!response.IsSuccessStatusCode)
+                {
+                    var error = await response.Content.ReadAsStringAsync();
+                    throw new Exception($"Report server error {response.StatusCode}: {error}");
+                }
+
+                return await response.Content.ReadAsStringAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error in ReportClass.GetProductAnalysisReportPDF: {ex.Message}");
+                throw;
+            }
+        }
 
         public async Task<string?> DailyBillReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
-
         {
 
             try
@@ -15419,31 +15695,45 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
 
                 if (master == null)
-
                     return null;
-                master.createddate = AppTimeZoneHelper.ToLocalTimeSafe(master.createddate);
-                master.modifieddate = AppTimeZoneHelper.ToLocalTimeSafe(master.modifieddate);
-                master.invoicedate = AppTimeZoneHelper.ToLocalTimeSafe(master.invoicedate);
 
-                // If billdate only contains date or 05:30 (midnight shifted), combine with actual createddate/modifieddate time
+                // sales_master createddate and modifieddate are stored as local timestamps in PostgreSQL (Asia/Kolkata).
+                // Do NOT convert createddate/modifieddate with ToLocalTimeSafe because they are already in local IST time.
                 DateTime? actualTxTime = null;
-                if (master.createddate.HasValue && master.createddate.Value.TimeOfDay != TimeSpan.Zero && master.createddate.Value.TimeOfDay != TimeSpan.FromHours(5.5))
+                if (master.createddate.HasValue && master.createddate.Value.TimeOfDay != TimeSpan.Zero)
                 {
                     actualTxTime = master.createddate.Value;
                 }
-                else if (master.modifieddate.HasValue && master.modifieddate.Value.TimeOfDay != TimeSpan.Zero && master.modifieddate.Value.TimeOfDay != TimeSpan.FromHours(5.5))
+                else if (master.modifieddate.HasValue && master.modifieddate.Value.TimeOfDay != TimeSpan.Zero)
                 {
                     actualTxTime = master.modifieddate.Value;
                 }
 
-                DateTime baseBillDt = master.billdate != default ? master.billdate.Date : (master.invoicedate?.Date ?? actualTxTime?.Date ?? DateTime.Today);
+                DateTime baseBillDt;
+                if (master.billdate != default)
+                {
+                    // If billdate was stored with 18:30 (midnight UTC shift for Indian timezone), use next day date
+                    if (master.billdate.TimeOfDay == new TimeSpan(18, 30, 0))
+                        baseBillDt = master.billdate.Date.AddDays(1);
+                    else
+                        baseBillDt = master.billdate.Date;
+                }
+                else
+                {
+                    baseBillDt = master.invoicedate?.Date ?? actualTxTime?.Date ?? DateTime.Today;
+                }
+
                 if (actualTxTime.HasValue)
                 {
                     master.billdate = baseBillDt.Add(actualTxTime.Value.TimeOfDay);
                 }
+                else if (master.billdate != default && master.billdate.TimeOfDay != TimeSpan.Zero && master.billdate.TimeOfDay != new TimeSpan(18, 30, 0))
+                {
+                    // billdate already has non-zero local time
+                }
                 else
                 {
-                    master.billdate = AppTimeZoneHelper.ToLocalTimeSafe(master.billdate);
+                    master.billdate = baseBillDt;
                 }
 
                 // Resolve Doctor Name from doctor_master -> name by dcode
@@ -18162,6 +18452,414 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
             catch (Exception ex)
             {
                 Console.WriteLine($"GetItemPatientSalesReportPDF Exception: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<string> GetAccountClosureReportPDF(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            string? dept = "all",
+            int? branchcode = null,
+            bool? isletterhead = false)
+        {
+            try
+            {
+                using IDbConnection db = new NpgsqlConnection(_conn);
+
+                DateTime fromDateOnly = fromdate.Date;
+                DateTime toDateOnly = todate.Date.AddDays(1).AddTicks(-1);
+
+                var companyInfo = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT t.legal_name, bm.name AS branch_name,
+                             CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS address,
+                             t.contact_number, t.contact_email, t.logo_url
+                      FROM mastertenant.tenants t
+                      LEFT JOIN mastertenant.branch_master bm ON bm.tenant_code = t.tenant_code AND (bm.bh_code = @branchcode OR @branchcode IS NULL)
+                      WHERE t.tenant_code = @tenant_code LIMIT 1",
+                    new { tenant_code, branchcode });
+
+                byte[]? logoBytes = null;
+                if (!string.IsNullOrWhiteSpace((string?)companyInfo?.logo_url))
+                {
+                    try
+                    {
+                        string lUrl = companyInfo.logo_url;
+                        if (File.Exists(lUrl)) logoBytes = await File.ReadAllBytesAsync(lUrl);
+                    }
+                    catch { }
+                }
+
+                var reportModel = new AccountClosureReportRequest
+                {
+                    tenant_code = tenant_code,
+                    fromdate = fromdate,
+                    todate = todate,
+                    dept = dept ?? "all",
+                    branchcode = branchcode,
+                    BranchName = companyInfo?.branch_name,
+                    CompanyName = companyInfo?.legal_name,
+                    CompanyAddress = companyInfo?.address,
+                    CompanyContactNo = companyInfo?.contact_number,
+                    CompanyEmail = companyInfo?.contact_email,
+                    LogoImage = logoBytes
+                };
+
+                // ── 1. HOSPITAL DEPT ────────────────────────────────────────────────
+                var opStats = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT 
+                        COUNT(*)::int AS op_total,
+                        COUNT(CASE WHEN LOWER(COALESCE(visit_type, '')) = 'new' THEN 1 END)::int AS op_new,
+                        COUNT(CASE WHEN LOWER(COALESCE(visit_type, '')) != 'new' THEN 1 END)::int AS op_revisit
+                      FROM op_registration
+                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND visit_date >= @fromDateOnly::date AND visit_date <= @toDateOnly::date
+                        AND COALESCE(isdeleted, false) = false",
+                    new { tenant_code, fromDateOnly, toDateOnly });
+
+                var ipStats = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT 
+                        COUNT(*)::int AS ip_admit,
+                        COUNT(CASE WHEN dischargedate IS NOT NULL AND dischargedate >= @fromdate AND dischargedate <= @todate THEN 1 END)::int AS ip_discharges,
+                        COUNT(CASE WHEN admitdate <= @todate AND (dischargedate IS NULL OR dischargedate > @todate) THEN 1 END)::int AS ip_active
+                      FROM ip_registration
+                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND admitdate >= @fromdate AND admitdate <= @todate
+                        AND COALESCE(isdeleted, false) = false",
+                    new { tenant_code, fromdate, todate });
+
+                var hospCharges = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT 
+                        COALESCE(SUM(CASE WHEN entrytype IN ('TOKEN', 'REGISTRATION') THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS token_amt,
+                        COALESCE(SUM(CASE WHEN entrytype = 'CONSULTATION' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS consult_amt,
+                        COALESCE(SUM(CASE WHEN entrytype = 'SERVICE' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS service_amt,
+                        COALESCE(SUM(CASE WHEN entrytype = 'DRESSING' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS dressing_amt,
+                        COALESCE(SUM(CASE WHEN entrytype = 'OBSERVATION' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS observe_amt,
+                        COALESCE(SUM(CASE WHEN entrytype = 'ROOMRENT' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS room_amt,
+                        COALESCE(SUM(CASE WHEN entrytype IN ('IP_SERVICE', 'NURSING') THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS nursing_amt,
+                        COALESCE(SUM(CASE WHEN entrytype LIKE 'OT_%' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS procedure_amt,
+                        COALESCE(SUM(CASE WHEN entrytype NOT IN ('TOKEN', 'REGISTRATION', 'CONSULTATION', 'SERVICE', 'DRESSING', 'OBSERVATION', 'ROOMRENT', 'IP_SERVICE', 'NURSING') AND entrytype NOT LIKE 'OT_%' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS other_amt,
+                        COALESCE(SUM(COALESCE(amount, 0)), 0)::float8 AS gross_amt,
+                        COALESCE(SUM(COALESCE(discount, 0) + COALESCE(charityamount, 0)), 0)::float8 AS conc_amt,
+                        COALESCE(SUM(CASE WHEN billedstatus = true THEN COALESCE(billedamount, amount, 0) ELSE 0 END), 0)::float8 AS collected_on_bill
+                      FROM unbilledcharges
+                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND chargedate >= @fromdate AND chargedate <= @todate",
+                    new { tenant_code, fromdate, todate });
+
+                var hospReceipts = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT 
+                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE', 'Patient Advance') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS adv_collected,
+                        COALESCE(SUM(COALESCE(amountadjusted, 0)), 0)::float8 AS adv_adjusted,
+                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE_REFUND', 'Patient Refund', 'ADVANCE_REVERT') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS refunds,
+                        COALESCE(SUM(CASE WHEN receipttype IN ('DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS due_collected
+                      FROM receipt_master
+                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND receiptdate >= @fromdate AND receiptdate <= @todate
+                        AND COALESCE(isdeleted, false) = false",
+                    new { tenant_code, fromdate, todate });
+
+                var hosp = reportModel.Hospital;
+                hosp.OpVisitsCount = (int)(opStats?.op_total ?? 0);
+                hosp.OpNewCount = (int)(opStats?.op_new ?? 0);
+                hosp.OpRevisitCount = (int)(opStats?.op_revisit ?? 0);
+                hosp.IpAdmissionsCount = (int)(ipStats?.ip_admit ?? 0);
+                hosp.IpDischargesCount = (int)(ipStats?.ip_discharges ?? 0);
+                hosp.IpActiveCount = (int)(ipStats?.ip_active ?? 0);
+
+                hosp.OpTokenBilled = (double)(hospCharges?.token_amt ?? 0);
+                hosp.OpConsultationBilled = (double)(hospCharges?.consult_amt ?? 0);
+                hosp.OpServiceBilled = (double)(hospCharges?.service_amt ?? 0);
+                hosp.OpDressingBilled = (double)(hospCharges?.dressing_amt ?? 0);
+                hosp.OpObservationBilled = (double)(hospCharges?.observe_amt ?? 0);
+                hosp.IpRoomBedBilled = (double)(hospCharges?.room_amt ?? 0);
+                hosp.IpNursingBilled = (double)(hospCharges?.nursing_amt ?? 0);
+                hosp.IpProcedureBilled = (double)(hospCharges?.procedure_amt ?? 0);
+                hosp.IpOtherBilled = (double)(hospCharges?.other_amt ?? 0);
+
+                hosp.GrossBilledAmount = (double)(hospCharges?.gross_amt ?? 0);
+                hosp.ConcessionsAmount = (double)(hospCharges?.conc_amt ?? 0);
+                hosp.NetBilledAmount = Math.Max(0, hosp.GrossBilledAmount - hosp.ConcessionsAmount);
+                hosp.CollectedOnBill = (double)(hospCharges?.collected_on_bill ?? 0);
+
+                hosp.AdvancesCollected = (double)(hospReceipts?.adv_collected ?? 0);
+                hosp.AdvancesAdjusted = (double)(hospReceipts?.adv_adjusted ?? 0);
+                hosp.DueCollected = (double)(hospReceipts?.due_collected ?? 0);
+                hosp.RefundsGiven = (double)(hospReceipts?.refunds ?? 0);
+                hosp.NetCollection = (hosp.CollectedOnBill + hosp.AdvancesCollected + hosp.DueCollected) - hosp.RefundsGiven;
+                hosp.PendingDue = Math.Max(0, hosp.NetBilledAmount - hosp.CollectedOnBill);
+
+                // ── 2. LABORATORY DEPT ──────────────────────────────────────────────
+                var labStats = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT 
+                        COUNT(*)::int AS req_count,
+                        COUNT(DISTINCT custid)::int AS pat_count,
+                        COALESCE(SUM(COALESCE(requestamount, totalamount, 0)), 0)::float8 AS gross_amt,
+                        COALESCE(SUM(COALESCE(discountamount, 0) + COALESCE(specialdiscount, 0)), 0)::float8 AS conc_amt,
+                        COALESCE(SUM(COALESCE(totalamount, 0)), 0)::float8 AS net_amt,
+                        COALESCE(SUM(COALESCE(paidamount, 0)), 0)::float8 AS paid_amt,
+                        COALESCE(SUM(GREATEST(0, COALESCE(totalamount, 0) - COALESCE(paidamount, 0))), 0)::float8 AS due_amt
+                      FROM lab_request_master
+                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND requestdatetime >= @fromdate AND requestdatetime <= @todate
+                        AND COALESCE(deleted, false) = false
+                        AND (bill_category IS NULL OR bill_category != 'HMS')",
+                    new { tenant_code, fromdate, todate });
+
+                int testCount = await db.ExecuteScalarAsync<int>(
+                    @"SELECT COUNT(lrd.requestdetailsguid)::int
+                      FROM lab_request_details lrd
+                      JOIN lab_request_master lrm ON lrm.requestguid = lrd.requestguid
+                      WHERE (lrm.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND lrm.requestdatetime >= @fromdate AND lrm.requestdatetime <= @todate
+                        AND COALESCE(lrm.deleted, false) = false
+                        AND (lrm.bill_category IS NULL OR lrm.bill_category != 'HMS')",
+                    new { tenant_code, fromdate, todate });
+
+                var lab = reportModel.Lab;
+                lab.TotalRequestsCount = (int)(labStats?.req_count ?? 0);
+                lab.TotalPatientsCount = (int)(labStats?.pat_count ?? 0);
+                lab.TotalTestsCount = testCount;
+                lab.GrossBilledAmount = (double)(labStats?.gross_amt ?? 0);
+                lab.ConcessionsAmount = (double)(labStats?.conc_amt ?? 0);
+                lab.NetBilledAmount = (double)(labStats?.net_amt ?? 0);
+                lab.CollectedOnBill = (double)(labStats?.paid_amt ?? 0);
+                lab.DueCreated = (double)(labStats?.due_amt ?? 0);
+                lab.DueCollected = 0;
+                lab.RefundsGiven = 0;
+                lab.NetCollection = (lab.CollectedOnBill + lab.DueCollected) - lab.RefundsGiven;
+                lab.PendingDue = lab.DueCreated;
+
+                // ── 3. PHARMACY DEPT ────────────────────────────────────────────────
+                var pharmStats = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT 
+                        COUNT(*)::int AS inv_count,
+                        COALESCE(SUM(COALESCE(totalamount, is_totamt, 0)), 0)::float8 AS gross_sales,
+                        COALESCE(SUM(COALESCE(salesreturnamount, is_returnamt, 0)), 0)::float8 AS sales_ret,
+                        COALESCE(SUM(COALESCE(concamount, 0)), 0)::float8 AS conc_amt,
+                        COALESCE(SUM(COALESCE(paidonbill, is_totpaid, 0)), 0)::float8 AS paid_amt
+                      FROM item_sales_mst
+                      WHERE is_dt >= @fromdate AND is_dt <= @todate
+                        AND COALESCE(deleted, false) = false",
+                    new { fromdate, todate });
+
+                var pharm = reportModel.Pharmacy;
+                pharm.TotalInvoicesCount = (int)(pharmStats?.inv_count ?? 0);
+                pharm.GrossSalesAmount = (double)(pharmStats?.gross_sales ?? 0);
+                pharm.SalesReturnAmount = (double)(pharmStats?.sales_ret ?? 0);
+                pharm.ConcessionsAmount = (double)(pharmStats?.conc_amt ?? 0);
+                pharm.NetSalesAmount = Math.Max(0, pharm.GrossSalesAmount - pharm.SalesReturnAmount - pharm.ConcessionsAmount);
+                pharm.CollectedOnBill = (double)(pharmStats?.paid_amt ?? 0);
+                pharm.DueCreated = Math.Max(0, pharm.NetSalesAmount - pharm.CollectedOnBill);
+                pharm.DueCollected = 0;
+                pharm.RefundsGiven = pharm.SalesReturnAmount;
+                pharm.NetCollection = (pharm.CollectedOnBill + pharm.DueCollected) - pharm.RefundsGiven;
+                pharm.PendingDue = pharm.DueCreated;
+
+                // ── 4. CONSOLIDATED SUMMARY ─────────────────────────────────────────
+                var cons = reportModel.Consolidated;
+                cons.TotalFootfall = hosp.OpVisitsCount + hosp.IpAdmissionsCount + lab.TotalRequestsCount + pharm.TotalInvoicesCount;
+                cons.TotalDischarges = hosp.IpDischargesCount;
+                cons.TotalGrossBilled = hosp.GrossBilledAmount + lab.GrossBilledAmount + pharm.GrossSalesAmount;
+                cons.TotalConcessions = hosp.ConcessionsAmount + lab.ConcessionsAmount + pharm.ConcessionsAmount;
+                cons.TotalNetBilled = hosp.NetBilledAmount + lab.NetBilledAmount + pharm.NetSalesAmount;
+                cons.TotalCollectedOnBill = hosp.CollectedOnBill + lab.CollectedOnBill + pharm.CollectedOnBill;
+                cons.TotalAdvancesCollected = hosp.AdvancesCollected;
+                cons.TotalAdvancesAdjusted = hosp.AdvancesAdjusted;
+                cons.TotalDueCollected = hosp.DueCollected + lab.DueCollected + pharm.DueCollected;
+                cons.TotalRefundsGiven = hosp.RefundsGiven + lab.RefundsGiven + pharm.RefundsGiven;
+                cons.GrandNetCollection = hosp.NetCollection + lab.NetCollection + pharm.NetCollection;
+                cons.GrandPendingDue = hosp.PendingDue + lab.PendingDue + pharm.PendingDue;
+
+                // Send to ReportServer
+                var client = _httpClientFactory.CreateClient("ReportServer");
+                var json = JsonSerializer.Serialize(reportModel);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var response = await client.PostAsync("/api/ClosureReport/getaccountclosurereport", content);
+                if (!response.IsSuccessStatusCode)
+                {
+                    var error = await response.Content.ReadAsStringAsync();
+                    throw new Exception($"Report server error {response.StatusCode}: {error}");
+                }
+
+                var pdfBase64 = await response.Content.ReadAsStringAsync();
+                return pdfBase64.Trim('"');
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"GetAccountClosureReportPDF Exception: {ex.Message}");
+                throw;
+            }
+        }
+
+        public async Task<string> GetShiftClosureReportPDF(
+            string? cnttid,
+            DateTime? fromdate,
+            DateTime? todate,
+            int? cntcode,
+            int? bhcode,
+            string tenant_code,
+            bool? isletterhead = false)
+        {
+            try
+            {
+                using IDbConnection db = new NpgsqlConnection(_conn);
+
+                var shift = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT c.*, bm.name AS counter_name, u.name AS cashier_name
+                      FROM counter_timing c
+                      LEFT JOIN billno_master bm ON bm.cntcode = c.cntcode AND (bm.tenant_code = c.tenant_code OR bm.tenant_code IS NULL)
+                      LEFT JOIN mastertenant.user_master u ON u.user_code = c.bhcode
+                      WHERE (c.cnttid = @cnttid OR @cnttid IS NULL)
+                        AND (c.fromdate >= @fromdate OR @fromdate IS NULL)
+                        AND (c.fromdate <= @todate OR @todate IS NULL)
+                        AND (c.cntcode = @cntcode OR @cntcode IS NULL)
+                        AND (c.bhcode = @bhcode OR @bhcode IS NULL)
+                        AND (c.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                      ORDER BY c.fromdate DESC LIMIT 1",
+                    new { cnttid, fromdate, todate, cntcode, bhcode, tenant_code });
+
+                string effectiveCnttid = cnttid ?? (string?)shift?.cnttid ?? "";
+                DateTime shiftFrom = shift?.fromdate ?? fromdate ?? DateTime.Today;
+                DateTime shiftTo = shift?.todate ?? todate ?? DateTime.UtcNow;
+
+                var companyInfo = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT t.legal_name, bm.name AS branch_name,
+                             CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS address,
+                             t.contact_number, t.contact_email, t.logo_url
+                      FROM mastertenant.tenants t
+                      LEFT JOIN mastertenant.branch_master bm ON bm.tenant_code = t.tenant_code AND (bm.bh_code = @bhcode OR @bhcode IS NULL)
+                      WHERE t.tenant_code = @tenant_code LIMIT 1",
+                    new { tenant_code, bhcode });
+
+                byte[]? logoBytes = null;
+                if (!string.IsNullOrWhiteSpace((string?)companyInfo?.logo_url))
+                {
+                    try
+                    {
+                        string lUrl = companyInfo.logo_url;
+                        if (File.Exists(lUrl)) logoBytes = await File.ReadAllBytesAsync(lUrl);
+                    }
+                    catch { }
+                }
+
+                var reportModel = new ShiftClosureReportRequest
+                {
+                    tenant_code = tenant_code,
+                    BranchName = companyInfo?.branch_name,
+                    CompanyName = companyInfo?.legal_name,
+                    CompanyAddress = companyInfo?.address,
+                    CompanyContactNo = companyInfo?.contact_number,
+                    CompanyEmail = companyInfo?.contact_email,
+                    LogoImage = logoBytes,
+
+                    cnttid = effectiveCnttid,
+                    CounterName = (string?)shift?.counter_name ?? "Main Cash Counter",
+                    ShiftNo = (int)(shift?.shiftsno ?? 1),
+                    ShiftMode = (string?)shift?.shift_mode ?? "VARIABLE",
+                    CashierName = (string?)shift?.cashier_name ?? "Staff",
+                    OpenedAt = shift?.fromdate,
+                    ClosedAt = shift?.todate,
+                    ShiftStatus = shift?.todate == null ? "OPEN" : "CLOSED",
+                    CloseType = (string?)shift?.close_type ?? "MANUAL"
+                };
+
+                // Payment Modes
+                var modes = (await db.QueryAsync<dynamic>(
+                    @"SELECT 
+                        COALESCE(NULLIF(pm.name, ''), NULLIF(rm.receipttype, ''), 'Cash') AS modename,
+                        COUNT(*)::int AS txn_count,
+                        SUM(COALESCE(rm.amountpaid, 0))::float8 AS total_amt
+                      FROM receipt_master rm
+                      LEFT JOIN paymode_master pm ON pm.pmcode = rm.pmcode
+                      WHERE (rm.cnttid = @effectiveCnttid OR (rm.receiptdate >= @shiftFrom AND rm.receiptdate <= @shiftTo))
+                        AND (rm.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND COALESCE(rm.isdeleted, false) = false
+                        AND COALESCE(rm.isrefund, false) = false
+                      GROUP BY COALESCE(NULLIF(pm.name, ''), NULLIF(rm.receipttype, ''), 'Cash')",
+                    new { effectiveCnttid, shiftFrom, shiftTo, tenant_code })).ToList();
+
+                reportModel.PaymentModes = modes.Select(m => new PaymentModeBreakdownDto
+                {
+                    ModeName = (string)m.modename,
+                    TransactionsCount = (int)m.txn_count,
+                    TotalAmount = (double)m.total_amt
+                }).ToList();
+
+                // Transactions Summary
+                var txSummary = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    @"SELECT 
+                        COUNT(*)::int AS bills_count,
+                        COALESCE(SUM(CASE WHEN COALESCE(isrefund, false) = false AND receipttype NOT IN ('ADVANCE', 'Patient Advance', 'DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS direct_bills,
+                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE', 'Patient Advance') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS adv_amt,
+                        COALESCE(SUM(CASE WHEN receipttype IN ('DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS due_amt,
+                        COALESCE(SUM(CASE WHEN COALESCE(isrefund, false) = true OR receipttype IN ('ADVANCE_REFUND', 'Patient Refund', 'ADVANCE_REVERT') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS refund_amt
+                      FROM receipt_master
+                      WHERE (cnttid = @effectiveCnttid OR (receiptdate >= @shiftFrom AND receiptdate <= @shiftTo))
+                        AND (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
+                        AND COALESCE(isdeleted, false) = false",
+                    new { effectiveCnttid, shiftFrom, shiftTo, tenant_code });
+
+                reportModel.TotalBillsCount = (int)(txSummary?.bills_count ?? 0);
+                reportModel.DirectBillCollections = (double)(txSummary?.direct_bills ?? 0);
+                reportModel.AdvanceCollections = (double)(txSummary?.adv_amt ?? 0);
+                reportModel.DueCollections = (double)(txSummary?.due_amt ?? 0);
+                reportModel.RefundsIssued = (double)(txSummary?.refund_amt ?? 0);
+                reportModel.NetCounterCollection = (reportModel.DirectBillCollections + reportModel.AdvanceCollections + reportModel.DueCollections) - reportModel.RefundsIssued;
+
+                // Denominations
+                var denomsList = (await db.QueryAsync<dynamic>(
+                    @"SELECT 
+                        COALESCE(NULLIF(regexp_replace(cm.name, '\D', '', 'g'), '')::int, 0) AS denom_val,
+                        COALESCE(SUM(sd.crcount), 0)::int AS denom_count
+                      FROM shiftdenomination sd
+                      LEFT JOIN currency_master cm ON cm.crcode = sd.crcode
+                      WHERE sd.cnttid = @effectiveCnttid
+                      GROUP BY cm.name
+                      ORDER BY denom_val DESC",
+                    new { effectiveCnttid })).ToList();
+
+                reportModel.Denominations = denomsList.Select(d => new DenominationItemDto
+                {
+                    DenominationValue = (int)d.denom_val,
+                    Count = (int)d.denom_count
+                }).ToList();
+
+                double cashModeCollected = reportModel.PaymentModes
+                    .Where(p => p.ModeName.Contains("Cash", StringComparison.OrdinalIgnoreCase))
+                    .Sum(p => p.TotalAmount);
+
+                reportModel.OpeningFloatAmount = 0.0;
+                reportModel.CountedPhysicalCash = reportModel.Denominations.Sum(d => d.TotalAmount);
+                reportModel.ExpectedCashAmount = reportModel.OpeningFloatAmount + cashModeCollected - reportModel.RefundsIssued;
+                if (reportModel.CountedPhysicalCash == 0 && cashModeCollected > 0)
+                {
+                    reportModel.CountedPhysicalCash = reportModel.ExpectedCashAmount;
+                }
+
+                reportModel.CashVarianceAmount = reportModel.CountedPhysicalCash - reportModel.ExpectedCashAmount;
+                reportModel.VarianceStatus = reportModel.CashVarianceAmount == 0 ? "BALANCED" : (reportModel.CashVarianceAmount < 0 ? "SHORTAGE" : "EXCESS");
+
+                // Send to ReportServer
+                var client = _httpClientFactory.CreateClient("ReportServer");
+                var json = JsonSerializer.Serialize(reportModel);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var response = await client.PostAsync("/api/ClosureReport/getshiftclosurereport", content);
+                if (!response.IsSuccessStatusCode)
+                {
+                    var error = await response.Content.ReadAsStringAsync();
+                    throw new Exception($"Report server error {response.StatusCode}: {error}");
+                }
+
+                var pdfBase64 = await response.Content.ReadAsStringAsync();
+                return pdfBase64.Trim('"');
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"GetShiftClosureReportPDF Exception: {ex.Message}");
                 throw;
             }
         }
