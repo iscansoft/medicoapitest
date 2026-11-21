@@ -952,13 +952,6 @@ public long? customercode { get; set; }
         public string? tenantcode { get; set; }
     }
 
-    public class sales_return_refund_summary
-    {
-        public string paymode { get; set; } = "";
-        public int return_count { get; set; }
-        public decimal total_return_amount { get; set; }
-        public decimal total_refunded { get; set; }
-    }
      public class stock_adjustment_log
  {
      public long adjustmentlogcode { get; set; }
@@ -1690,5 +1683,35 @@ public long? customercode { get; set; }
         public List<Guid> queue_ids { get; set; } = new();
         public bool cancel { get; set; } = false;   // true = also mark the queue item CANCELLED
         public string? reason { get; set; }
+    }
+    public class sales_return_receive_update_request
+    {
+        public long salesreturncode { get; set; }
+        public decimal? refundamount { get; set; }
+        public int? bh_code { get; set; }
+        public decimal? cntcode { get; set; }
+        public string? cnttid { get; set; }        // if blank and bh_code + cntcode are sent, taken from the open counter shift
+        public string? paymentmode { get; set; }
+        public string? referenceno { get; set; }
+        public string? tenantcode { get; set; }
+    }
+    public class sales_return_refund_summary
+    {
+        public string paymode { get; set; } = "";
+        public int return_count { get; set; }
+        public decimal total_return_amount { get; set; }
+        public decimal total_refunded { get; set; }
+        public decimal total_pending { get; set; }
+    }
+
+    public class sales_return_customer_summary
+    {
+        public long? customercode { get; set; }   // custid
+        public string? patientid { get; set; }
+        public string? patientname { get; set; }
+        public int return_count { get; set; }
+        public decimal total_return_amount { get; set; }
+        public decimal total_refunded { get; set; }
+        public decimal total_pending { get; set; }
     }
 }

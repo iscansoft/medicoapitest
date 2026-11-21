@@ -1668,7 +1668,7 @@ namespace medico_backend.InventoryController
             }
         }
 
-        // GET /api/ItemMaster/getsalesrefundsummary?bhcode=1&cntcode=2&cnttid=...&fromdate=...&todate=...
+        // GET /api/ItemMaster/getsalesrefundsummary?bhcode=1&cntcode=2&fromdate=2026-11-19&todate=2026-11-19
         [HttpGet("getsalesrefundsummary")]
         public async Task<IActionResult> GetSalesRefundSummary(
             int? bhcode = null, decimal? cntcode = null, string? cnttid = null,
@@ -1682,14 +1682,23 @@ namespace medico_backend.InventoryController
                 var result = (await itemclass.GetSalesRefundSummary(
                     tenantcode, bhcode, cntcode, cnttid, fromdate, todate)).ToList();
 
+                var customers = (await itemclass.GetSalesRefundCustomerSummary(
+                    tenantcode, bhcode, cntcode, cnttid, fromdate, todate)).ToList();
+
                 return Ok(new
                 {
                     Status = "Success",
+                    TotalReturnAmount = result.Sum(r => r.total_return_amount),
                     TotalRefunded = result.Sum(r => r.total_refunded),
-                    Data = result
+                    TotalPending = result.Sum(r => r.total_pending),
+                    Data = result,            // paymode-wise (as before)
+                    CustomerWise = customers  // customercode (custid) + patient + return amount
                 });
             }
-            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
 
         // ─── PHARMACY QUEUE ─────────────────────────────────────────────────────────
@@ -3390,6 +3399,39 @@ namespace medico_backend.InventoryController
                     : BadRequest(new { Status = "Failed", Message = result });
             }
             catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+        // POST /api/ItemMaster/updatesalesreturnreceive
+        [HttpPost("updatesalesreturnreceive")]
+        public async Task<IActionResult> UpdateSalesReturnReceive([FromBody] sales_return_receive_update_request request)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                if (request == null || request.salesreturncode <= 0)
+                    return BadRequest(new { Status = "Failed", Message = "Valid salesreturncode is required." });
+
+                if (request.refundamount == null && request.bh_code == null && request.cntcode == null
+                    && string.IsNullOrWhiteSpace(request.cnttid) && string.IsNullOrWhiteSpace(request.paymentmode)
+                    && string.IsNullOrWhiteSpace(request.referenceno))
+                    return BadRequest(new { Status = "Failed", Message = "Send at least one field to update." });
+
+                request.tenantcode = tenantcode;
+
+                var result = await itemclass.UpdateSalesReturnReceive(request);
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    Message = "Sales return receive details updated successfully",
+                    Data = result
+                });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
     }
 }

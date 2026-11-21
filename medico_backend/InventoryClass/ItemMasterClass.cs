@@ -6726,25 +6726,50 @@ stock_transfer_partial_reject_request request)
 
             return await db.QueryAsync<sales_return_master>(query, new { tenantcode });
         }
-
+        public async Task<IEnumerable<sales_return_customer_summary>> GetSalesRefundCustomerSummary(
+    string tenantcode, int? bhcode, decimal? cntcode, string? cnttid, DateTime? fromdate, DateTime? todate)
+        {
+            using IDbConnection db = new NpgsqlConnection(con);
+            return await db.QueryAsync<sales_return_customer_summary>(@"
+        SELECT r.customercode,
+               sm.patientid,
+               sm.patientname,
+               COUNT(*)::int                                          AS return_count,
+               COALESCE(SUM(r.amount),0)                              AS total_return_amount,
+               COALESCE(SUM(r.refundamount),0)                        AS total_refunded,
+               COALESCE(SUM(r.amount - COALESCE(r.refundamount,0)),0) AS total_pending
+        FROM public.sales_return_master r
+        LEFT JOIN public.sales_master sm
+               ON sm.salescode = r.salescode AND sm.tenantcode = r.tenantcode
+        WHERE r.deleted = false AND r.tenantcode = @tenantcode
+          AND (@bhcode::int IS NULL OR r.bh_code = @bhcode::int)
+          AND (@cntcode::numeric IS NULL OR r.cntcode = @cntcode::numeric)
+          AND (@cnttid::text IS NULL OR r.cnttid = @cnttid::text)
+          AND (@fromdate::date IS NULL OR r.createddate::date >= @fromdate::date)
+          AND (@todate::date   IS NULL OR r.createddate::date <= @todate::date)
+        GROUP BY r.customercode, sm.patientid, sm.patientname
+        ORDER BY total_return_amount DESC;",
+                new { tenantcode, bhcode, cntcode, cnttid, fromdate, todate });
+        }
         public async Task<IEnumerable<sales_return_refund_summary>> GetSalesRefundSummary(
-            string tenantcode, int? bhcode, decimal? cntcode, string? cnttid, DateTime? fromdate, DateTime? todate)
+    string tenantcode, int? bhcode, decimal? cntcode, string? cnttid, DateTime? fromdate, DateTime? todate)
         {
             using IDbConnection db = new NpgsqlConnection(con);
             return await db.QueryAsync<sales_return_refund_summary>(@"
-                SELECT UPPER(COALESCE(NULLIF(paymentmode,''),'CASH')) AS paymode,
-                       COUNT(*)::int                                  AS return_count,
-                       COALESCE(SUM(amount),0)                        AS total_return_amount,
-                       COALESCE(SUM(refundamount),0)                  AS total_refunded
-                FROM public.sales_return_master
-                WHERE deleted = false AND tenantcode = @tenantcode
-                  AND (@bhcode::int IS NULL OR bh_code = @bhcode::int)
-                  AND (@cntcode::numeric IS NULL OR cntcode = @cntcode::numeric)
-                  AND (@cnttid::text IS NULL OR cnttid = @cnttid::text)
-                  AND (@fromdate::date IS NULL OR createddate::date >= @fromdate::date)
-                  AND (@todate::date   IS NULL OR createddate::date <= @todate::date)
-                GROUP BY 1
-                ORDER BY 1;",
+        SELECT UPPER(COALESCE(NULLIF(paymentmode,''),'CASH')) AS paymode,
+               COUNT(*)::int                                  AS return_count,
+               COALESCE(SUM(amount),0)                        AS total_return_amount,
+               COALESCE(SUM(refundamount),0)                  AS total_refunded,
+               COALESCE(SUM(amount - COALESCE(refundamount,0)),0) AS total_pending
+        FROM public.sales_return_master
+        WHERE deleted = false AND tenantcode = @tenantcode
+          AND (@bhcode::int IS NULL OR bh_code = @bhcode::int)
+          AND (@cntcode::numeric IS NULL OR cntcode = @cntcode::numeric)
+          AND (@cnttid::text IS NULL OR cnttid = @cnttid::text)
+          AND (@fromdate::date IS NULL OR createddate::date >= @fromdate::date)
+          AND (@todate::date   IS NULL OR createddate::date <= @todate::date)
+        GROUP BY 1
+        ORDER BY 1;",
                 new { tenantcode, bhcode, cntcode, cnttid, fromdate, todate });
         }
 
@@ -10315,6 +10340,89 @@ AND COALESCE(billed_status, false) = false",
             {
                 try { tx.Rollback(); } catch { }
                 return ex.Message;
+            }
+        }
+        // ─── SALES RETURN: UPDATE RECEIVE DETAILS (refund amount / counter / paymode) ───
+        public async Task<sales_return_master> UpdateSalesReturnReceive(sales_return_receive_update_request req)
+        {
+            if (req.salesreturncode <= 0)
+                throw new Exception("Valid salesreturncode is required.");
+
+            using IDbConnection db = new NpgsqlConnection(con);
+            db.Open();
+            using var tx = db.BeginTransaction();
+
+            try
+            {
+                var row = await db.QueryFirstOrDefaultAsync<sales_return_master>(@"
+            SELECT salesreturncode, amount, COALESCE(refundamount,0) AS refundamount
+            FROM public.sales_return_master
+            WHERE salesreturncode = @salesreturncode
+              AND tenantcode = @tenantcode
+              AND deleted = false
+            FOR UPDATE;",
+                    new { req.salesreturncode, req.tenantcode }, tx);
+
+                if (row == null)
+                    throw new Exception("Sales return not found.");
+
+                // refund amount must be within the return amount
+                decimal? refund = req.refundamount.HasValue ? Math.Round(req.refundamount.Value, 2) : (decimal?)null;
+                if (refund.HasValue && (refund < 0 || refund > row.amount + 0.01m))
+                    throw new Exception($"Refund amount ({refund}) cannot be more than the return amount ({row.amount}).");
+
+                // cnttid: use the one sent; otherwise resolve from the open shift of bh_code + cntcode
+                string? cnttid = string.IsNullOrWhiteSpace(req.cnttid) ? null : req.cnttid.Trim();
+                if (cnttid == null && req.bh_code > 0 && req.cntcode > 0)
+                {
+                    var (shiftError, tid) = await ResolveSalesShift(
+                        new sales_master { bh_code = req.bh_code, cntcode = req.cntcode }, req.tenantcode!);
+                    if (shiftError != null) throw new Exception(shiftError);
+                    cnttid = tid;
+                }
+
+                string? paymode = string.IsNullOrWhiteSpace(req.paymentmode)
+                    ? null : req.paymentmode.Trim().ToUpperInvariant();
+
+                await db.ExecuteAsync(@"
+            UPDATE public.sales_return_master
+            SET refundamount = COALESCE(@refundamount::numeric, refundamount),
+                bh_code      = COALESCE(@bh_code::int,          bh_code),
+                cntcode      = COALESCE(@cntcode::numeric,      cntcode),
+                cnttid       = COALESCE(@cnttid::text,          cnttid),
+                paymentmode  = COALESCE(@paymentmode::text,     paymentmode),
+                referenceno  = COALESCE(@referenceno::text,     referenceno)
+            WHERE salesreturncode = @salesreturncode
+              AND tenantcode = @tenantcode;",
+                    new
+                    {
+                        refundamount = refund,
+                        req.bh_code,
+                        req.cntcode,
+                        cnttid,
+                        paymentmode = paymode,
+                        req.referenceno,
+                        req.salesreturncode,
+                        req.tenantcode
+                    }, tx);
+
+                var updated = await db.QueryFirstAsync<sales_return_master>(@"
+            SELECT salesreturncode, salesdetailcode, salescode, itemcode, customercode, batchno,
+                   returnqty, packsize, totalqty, rate, amount, warehousecode, remarks,
+                   bh_code, cntcode, cnttid, paymentmode, referenceno, refundamount,
+                   isactive, deleted, createddate, usercode, tenantcode
+            FROM public.sales_return_master
+            WHERE salesreturncode = @salesreturncode
+              AND tenantcode = @tenantcode;",
+                    new { req.salesreturncode, req.tenantcode }, tx);
+
+                tx.Commit();
+                return updated;
+            }
+            catch (Exception ex)
+            {
+                tx.Rollback();
+                throw new Exception("Sales return receive update failed: " + ex.Message);
             }
         }
     }
