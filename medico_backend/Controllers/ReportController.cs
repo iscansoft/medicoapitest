@@ -489,6 +489,47 @@ namespace medico_backend.Controllers
             return Ok(res);
         }
 
+        [HttpGet("product-analysis-report")]
+        public async Task<IActionResult> GetProductAnalysisReport(
+            [FromQuery] DateTime? fromdate,
+            [FromQuery] DateTime? todate,
+            [FromQuery] string? warehousecode,
+            [FromQuery] long? itemcode,
+            [FromQuery] long? categorycode,
+            [FromQuery] string? search,
+            [FromQuery] string? tenant_code)
+        {
+            string t = !string.IsNullOrWhiteSpace(tenant_code) ? tenant_code : T;
+            if (string.IsNullOrWhiteSpace(t))
+                return BadRequest(new { success = false, message = "tenant_code header required" });
+
+            var res = await _reportClass.GetProductAnalysisReportAsync(t, fromdate, todate, warehousecode, itemcode, categorycode, search);
+            return Ok(new { Status = "Success", Data = res });
+        }
+
+        [HttpGet("product-analysis-report/pdf")]
+        public async Task<IActionResult> GetProductAnalysisReportPdf(
+            [FromQuery] DateTime? fromdate,
+            [FromQuery] DateTime? todate,
+            [FromQuery] string? warehousecode,
+            [FromQuery] long? itemcode,
+            [FromQuery] long? categorycode,
+            [FromQuery] string? search,
+            [FromQuery] string? tenant_code)
+        {
+            string t = !string.IsNullOrWhiteSpace(tenant_code) ? tenant_code : T;
+            if (string.IsNullOrWhiteSpace(t))
+                return BadRequest(new { success = false, message = "tenant_code header required" });
+
+            var pdfBase64 = await _reportClass.GetProductAnalysisReportPDF(t, fromdate, todate, warehousecode, itemcode, categorycode, search);
+            if (string.IsNullOrWhiteSpace(pdfBase64))
+                return BadRequest(new { Status = "Failed", Message = "Failed to generate report PDF." });
+
+            var cleanBase64 = pdfBase64.Trim('"');
+            var bytes = Convert.FromBase64String(cleanBase64);
+            return File(bytes, "application/pdf", $"ProductAnalysisReport_{DateTime.Today:yyyyMMdd}.pdf");
+        }
+
         [HttpGet("getdoctorwiseop")]
         public async Task<IActionResult> GetDoctorwiseOpReport([FromQuery] DateTime fromdate, [FromQuery] DateTime todate)
         {
@@ -689,6 +730,78 @@ namespace medico_backend.Controllers
             catch (Exception ex)
             {
                 return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getaccountclosurereport")]
+        public async Task<IActionResult> GetAccountClosureReport(
+            [FromQuery] DateTime fromdate,
+            [FromQuery] DateTime todate,
+            [FromQuery] string? dept = "all",
+            [FromQuery] int? branchcode = null,
+            [FromQuery] bool? isletterhead = false,
+            [FromQuery] string? format = "json",
+            [FromQuery] string? tenantcode = null,
+            [FromQuery] string? tenant_code = null)
+        {
+            try
+            {
+                string t = !string.IsNullOrWhiteSpace(tenantcode) ? tenantcode : (!string.IsNullOrWhiteSpace(tenant_code) ? tenant_code : T);
+                if (string.IsNullOrWhiteSpace(t))
+                    return BadRequest(new { Status = "Failed", Message = "tenant_code header or query parameter is required." });
+
+                var pdf = await _reportClass.GetAccountClosureReportPDF(fromdate, todate, t, dept, branchcode, isletterhead);
+                if (string.IsNullOrWhiteSpace(pdf))
+                    return NotFound(new { Status = "Failed", Message = "Could not generate Account Closure report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdf);
+                    return File(bytes, "application/pdf", $"AccountClosureReport_{fromdate:yyyyMMdd}_{todate:yyyyMMdd}.pdf");
+                }
+
+                return Ok(new { Status = "Success", Data = pdf });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getshiftclosurereport")]
+        public async Task<IActionResult> GetShiftClosureReport(
+            [FromQuery] string? cnttid = null,
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] int? cntcode = null,
+            [FromQuery] int? bhcode = null,
+            [FromQuery] bool? isletterhead = false,
+            [FromQuery] string? format = "json",
+            [FromQuery] string? tenantcode = null,
+            [FromQuery] string? tenant_code = null)
+        {
+            try
+            {
+                string t = !string.IsNullOrWhiteSpace(tenantcode) ? tenantcode : (!string.IsNullOrWhiteSpace(tenant_code) ? tenant_code : T);
+                if (string.IsNullOrWhiteSpace(t))
+                    return BadRequest(new { Status = "Failed", Message = "tenant_code header or query parameter is required." });
+
+                var pdf = await _reportClass.GetShiftClosureReportPDF(cnttid, fromdate, todate, cntcode, bhcode, t, isletterhead);
+                if (string.IsNullOrWhiteSpace(pdf))
+                    return NotFound(new { Status = "Failed", Message = "Could not generate Shift Closure report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdf);
+                    return File(bytes, "application/pdf", $"ShiftClosureReport_{DateTime.Now:yyyyMMdd_HHmm}.pdf");
+                }
+
+                return Ok(new { Status = "Success", Data = pdf });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
     }
-}    }
 }
