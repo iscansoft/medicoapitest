@@ -1147,6 +1147,7 @@ public long? customercode { get; set; }
         public bool before_food { get; set; }
         public bool after_food { get; set; }
         public int? days { get; set; }
+        public string? frequency { get; set; }
         public string? route { get; set; }
         public string? notes { get; set; }
         public bool billed_status { get; set; } = false;
@@ -1186,6 +1187,7 @@ public long? customercode { get; set; }
         public bool before_food { get; set; }
         public bool after_food { get; set; }
         public int? days { get; set; }
+        public string? frequency { get; set; }
         public string? route { get; set; }
         public string? notes { get; set; }
     }

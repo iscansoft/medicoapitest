@@ -105,7 +105,11 @@ namespace medico_backend.Class
                             ADD COLUMN IF NOT EXISTS batch_no          varchar(100),
                             ADD COLUMN IF NOT EXISTS batch_expiry_date date,
                             ADD COLUMN IF NOT EXISTS stockcode         bigint,
-                            ADD COLUMN IF NOT EXISTS warehousecode     bigint;");
+                            ADD COLUMN IF NOT EXISTS warehousecode     bigint,
+                            ADD COLUMN IF NOT EXISTS frequency         varchar(100);
+
+                        ALTER TABLE op_prescription_template_detail
+                            ADD COLUMN IF NOT EXISTS frequency varchar(100);");
                     _batchMigrationRan = true;
                 }
                 catch { }
@@ -445,7 +449,7 @@ namespace medico_backend.Class
                drug_name, drug_code, generic_name, drug_category,
                morning, afternoon, evening, night,
                morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
-               before_food, after_food, days, qty, route,
+               before_food, after_food, days, frequency, qty, route,
                rate, mrp,
                batch_no, batch_expiry_date, stockcode, warehousecode,
                is_billed, notes,
@@ -455,7 +459,7 @@ namespace medico_backend.Class
                @drug_name, @drug_code, @generic_name, @drug_category,
                @morning, @afternoon, @evening, @night,
                @morning_dose, @afternoon_dose, @evening_dose, @night_dose, @dose_unit,
-               @before_food, @after_food, @days, @qty, @route,
+               @before_food, @after_food, @days, @frequency, @qty, @route,
                @rate, @mrp,
                @batch_no, @batch_expiry_date, @stockcode, @warehousecode,
                false, @notes,
@@ -483,6 +487,7 @@ namespace medico_backend.Class
                         item.before_food,
                         item.after_food,
                         item.days,
+                        frequency = string.IsNullOrWhiteSpace(item.frequency) ? null : item.frequency.Trim(),
                         item.qty,
                         item.route,
                         item.rate,
@@ -779,6 +784,7 @@ namespace medico_backend.Class
                             before_food = i.before_food,
                             after_food = i.after_food,
                             days = i.days,
+                            frequency = i.frequency,
                             route = i.route,
                             notes = i.notes
                         }).ToList()
@@ -953,7 +959,7 @@ namespace medico_backend.Class
          drug_name, drug_code, generic_name, drug_category,
          morning, afternoon, evening, night,
          morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
-         before_food, after_food, days, qty, route,
+         before_food, after_food, days, frequency, qty, route,
          rate, mrp, is_billed,
          batch_no,
          batch_expiry_date::timestamp AS batch_expiry_date,
@@ -1485,7 +1491,7 @@ ORDER BY im.created_at DESC;";
          drug_name, drug_code, generic_name, drug_category,
          morning, afternoon, evening, night,
          morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
-         before_food, after_food, days, qty, route,
+         before_food, after_food, days, frequency, qty, route,
          rate, mrp, is_billed,
          batch_no,
          batch_expiry_date::timestamp AS batch_expiry_date,
@@ -1570,6 +1576,7 @@ ORDER BY im.created_at DESC;";
 
         public async Task<string> SavePrescriptionTemplate(SavePrescriptionTemplateRequest req, string tenant_code)
         {
+            EnsurePrescriptionBatchColumns();
             if (string.IsNullOrWhiteSpace(req.template_name)) return "template_name is required";
             if (req.items == null || !req.items.Any()) return "At least one drug is required";
 
@@ -1643,13 +1650,13 @@ ORDER BY im.created_at DESC;";
                   (tmpl_det_id, template_id, sno, drug_name, drug_code, generic_name, drug_category,
                    morning, afternoon, evening, night,
                    morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
-                   before_food, after_food, days, qty, route, notes,
+                   before_food, after_food, days, frequency, qty, route, notes,
                    tenant_code, isdeleted, created_at)
                   VALUES
                   (gen_random_uuid(), @templateId, @sno, @drug_name, @drug_code, @generic_name, @drug_category,
                    @morning, @afternoon, @evening, @night,
                    @morning_dose, @afternoon_dose, @evening_dose, @night_dose, @dose_unit,
-                   @before_food, @after_food, @days, @qty, @route, @notes,
+                   @before_food, @after_food, @days, @frequency, @qty, @route, @notes,
                    @tenant_code, false, NOW())",
                         new
                         {
@@ -1671,6 +1678,7 @@ ORDER BY im.created_at DESC;";
                             i.before_food,
                             i.after_food,
                             i.days,
+                            frequency = string.IsNullOrWhiteSpace(i.frequency) ? null : i.frequency.Trim(),
                             i.qty,
                             i.route,
                             i.notes,

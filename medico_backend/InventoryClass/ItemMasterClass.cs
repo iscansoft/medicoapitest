@@ -6584,6 +6584,7 @@ stock_transfer_partial_reject_request request)
                         before_food = item.before_food,
                         after_food = item.after_food,
                         days = item.days,
+                        frequency = item.frequency,
                         route = item.route,
                         notes = item.notes,
                         status = match != null ? "MATCHED" : "PENDING",
