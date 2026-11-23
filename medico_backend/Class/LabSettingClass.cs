@@ -67,6 +67,9 @@ namespace medico_backend.Class
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS pharmacy_footer_path TEXT;
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS shift_timing_mode VARCHAR(10) DEFAULT 'VARIABLE';
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS shift_end_time VARCHAR(5);
+                    ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS show_dob_address_in_quick_register BOOLEAN DEFAULT false;
+                    ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS show_all_status_patients BOOLEAN DEFAULT false;
+                    ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS op_status_order_start_with_booking BOOLEAN DEFAULT false;
                     
                 ";
                 await db.ExecuteAsync(sql);

@@ -343,6 +343,92 @@ namespace medico_backend.Class
                     {
                         existingMaster.paidamount = req.paidamount.Value;
                     }
+
+                    // ── Re-align non-advance collection rows when advance is used ──
+                    double remainingRealPaid = Math.Max(0, (existingMaster.paidamount ?? 0) - used);
+                    if (string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase) || used >= (existingMaster.paidamount ?? 0))
+                    {
+                        remainingRealPaid = 0;
+                    }
+
+                    if (remainingRealPaid <= 0.001)
+                    {
+                        await db.ExecuteAsync(@"
+                            UPDATE public.balancecollectionby
+                            SET deleted = true
+                            WHERE request_guid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND UPPER(COALESCE(collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                              AND COALESCE(deleted, false) = false;",
+                            new { requestGuid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_details
+                            SET deleted = true
+                            WHERE requestguid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND COALESCE(deleted, false) = false
+                              AND receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_master
+                                  WHERE tenant_code = @tenantCode
+                                    AND receipttype <> 'ADVANCE'
+                                    AND COALESCE(isdeleted, false) = false
+                              );",
+                            new { requestGuid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_master rm
+                            SET isdeleted = true, deleted = true
+                            WHERE rm.tenant_code = @tenantCode
+                              AND rm.receipttype <> 'ADVANCE'
+                              AND COALESCE(rm.isdeleted, false) = false
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM public.receipt_details rd
+                                  WHERE rd.receiptguid = rm.receiptguid
+                                    AND rd.tenant_code = rm.tenant_code
+                                    AND COALESCE(rd.deleted, false) = false
+                              );",
+                            new { tenantCode }, tx);
+                    }
+                    else
+                    {
+                        await db.ExecuteAsync(@"
+                            UPDATE public.balancecollectionby
+                            SET collectedamount = @remainingRealPaid
+                            WHERE request_guid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND UPPER(COALESCE(collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                              AND COALESCE(deleted, false) = false;",
+                            new { remainingRealPaid, requestGuid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_details
+                            SET receiptamount = @remainingRealPaid
+                            WHERE requestguid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND COALESCE(deleted, false) = false
+                              AND receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_master
+                                  WHERE tenant_code = @tenantCode
+                                    AND receipttype <> 'ADVANCE'
+                                    AND COALESCE(isdeleted, false) = false
+                              );",
+                            new { remainingRealPaid, requestGuid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_master rm
+                            SET amountpaid = @remainingRealPaid
+                            WHERE rm.tenant_code = @tenantCode
+                              AND rm.receipttype <> 'ADVANCE'
+                              AND COALESCE(rm.isdeleted, false) = false
+                              AND rm.receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_details
+                                  WHERE requestguid = @requestGuid
+                                    AND tenant_code = @tenantCode
+                                    AND COALESCE(deleted, false) = false
+                              );",
+                            new { remainingRealPaid, requestGuid, tenantCode }, tx);
+                    }
                 }
                 else if (req.paidamount.HasValue)
                 {
@@ -1957,6 +2043,92 @@ namespace medico_backend.Class
                     {
                         existing.paidamount = req.paidamount.Value;
                     }
+
+                    // ── Re-align non-advance collection rows when advance is used ──
+                    double remainingRealPaid = Math.Max(0, (existing.paidamount ?? 0) - used);
+                    if (string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase) || used >= (existing.paidamount ?? 0))
+                    {
+                        remainingRealPaid = 0;
+                    }
+
+                    if (remainingRealPaid <= 0.001)
+                    {
+                        await db.ExecuteAsync(@"
+                            UPDATE public.balancecollectionby
+                            SET deleted = true
+                            WHERE request_guid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND UPPER(COALESCE(collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                              AND COALESCE(deleted, false) = false;",
+                            new { requestGuid = req.requestguid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_details
+                            SET deleted = true
+                            WHERE requestguid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND COALESCE(deleted, false) = false
+                              AND receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_master
+                                  WHERE tenant_code = @tenantCode
+                                    AND receipttype <> 'ADVANCE'
+                                    AND COALESCE(isdeleted, false) = false
+                              );",
+                            new { requestGuid = req.requestguid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_master rm
+                            SET isdeleted = true, deleted = true
+                            WHERE rm.tenant_code = @tenantCode
+                              AND rm.receipttype <> 'ADVANCE'
+                              AND COALESCE(rm.isdeleted, false) = false
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM public.receipt_details rd
+                                  WHERE rd.receiptguid = rm.receiptguid
+                                    AND rd.tenant_code = rm.tenant_code
+                                    AND COALESCE(rd.deleted, false) = false
+                              );",
+                            new { tenantCode }, tx);
+                    }
+                    else
+                    {
+                        await db.ExecuteAsync(@"
+                            UPDATE public.balancecollectionby
+                            SET collectedamount = @remainingRealPaid
+                            WHERE request_guid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND UPPER(COALESCE(collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                              AND COALESCE(deleted, false) = false;",
+                            new { remainingRealPaid, requestGuid = req.requestguid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_details
+                            SET receiptamount = @remainingRealPaid
+                            WHERE requestguid = @requestGuid
+                              AND tenant_code = @tenantCode
+                              AND COALESCE(deleted, false) = false
+                              AND receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_master
+                                  WHERE tenant_code = @tenantCode
+                                    AND receipttype <> 'ADVANCE'
+                                    AND COALESCE(isdeleted, false) = false
+                              );",
+                            new { remainingRealPaid, requestGuid = req.requestguid, tenantCode }, tx);
+
+                        await db.ExecuteAsync(@"
+                            UPDATE public.receipt_master rm
+                            SET amountpaid = @remainingRealPaid
+                            WHERE rm.tenant_code = @tenantCode
+                              AND rm.receipttype <> 'ADVANCE'
+                              AND COALESCE(rm.isdeleted, false) = false
+                              AND rm.receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_details
+                                  WHERE requestguid = @requestGuid
+                                    AND tenant_code = @tenantCode
+                                    AND COALESCE(deleted, false) = false
+                              );",
+                            new { remainingRealPaid, requestGuid = req.requestguid, tenantCode }, tx);
+                    }
                 }
                 else if (req.paidamount.HasValue)
                 {
@@ -2332,6 +2504,10 @@ namespace medico_backend.Class
                OR (m.bill_category = 'HMS'
                    AND COALESCE(m.isdeleted, false) = false
                    AND COALESCE(m.deleted, false)   = false))
+          AND (bcb.request_guid IS NULL
+               OR m.requestguid IS NULL
+               OR COALESCE(m.advanceamount, 0) < COALESCE(m.paidamount, 0)
+               OR COALESCE(m.advanceamount, 0) <= 0.001)
           AND COALESCE(bcb.collected_date, bcb.entereddate) >= @from
           AND COALESCE(bcb.collected_date, bcb.entereddate) <  @to
           {extra}
@@ -2725,12 +2901,30 @@ namespace medico_backend.Class
                 double advFromMaster = billMasterInfo.TryGetValue(guid, out var m2) ? m2.advanceamount : 0;
 
                 double totalAdv = advFromBcb > 0.01 ? advFromBcb : Math.Min(advFromMaster, paidFromMaster);
+                if (advFromMaster > totalAdv)
+                    totalAdv = advFromMaster;
+
                 double realPaid = Math.Max(paidFromMaster - totalAdv, 0);
 
                 double knownReal = billKnownReal.TryGetValue(guid, out var kr) ? kr : 0;
-                if (knownReal > realPaid)
+
+                if (paidFromMaster > 0 || advFromMaster > 0)
                 {
-                    realPaid = knownReal;
+                    if (totalAdv >= paidFromMaster && paidFromMaster > 0)
+                    {
+                        realPaid = 0;
+                    }
+                    else if (paidFromMaster > totalAdv)
+                    {
+                        realPaid = paidFromMaster - totalAdv;
+                    }
+                }
+                else
+                {
+                    if (knownReal > realPaid)
+                    {
+                        realPaid = knownReal;
+                    }
                 }
 
                 billRealPaid[guid] = realPaid;
@@ -2755,12 +2949,19 @@ namespace medico_backend.Class
                 double known = billKnownReal.TryGetValue(l.requestguid, out var k) ? k : 0;
                 double scale = (known > paidReal + 0.01 && known > 0) ? paidReal / known : 1.0;
 
-                foreach (var pr in payByBillReal[l.requestguid])
-                    yield return (pr.paymode, pr.pmcode, pr.amount * scale * l.ratio, l.requestguid);
+                if (paidReal > 0.004)
+                {
+                    foreach (var pr in payByBillReal[l.requestguid])
+                    {
+                        double pAmt = pr.amount * scale * l.ratio;
+                        if (pAmt > 0.004)
+                            yield return (pr.paymode, pr.pmcode, pAmt, l.requestguid);
+                    }
 
-                double unspecified = paidReal - known * scale;
-                if (unspecified > 0.01)
-                    yield return ("UNSPECIFIED", null, unspecified * l.ratio, l.requestguid);
+                    double unspecified = paidReal - known * scale;
+                    if (unspecified > 0.01)
+                        yield return ("UNSPECIFIED", null, unspecified * l.ratio, l.requestguid);
+                }
 
                 if (l.advance_adjusted > 0.004)
                     yield return ("ADVANCE", null, l.advance_adjusted, l.requestguid);
