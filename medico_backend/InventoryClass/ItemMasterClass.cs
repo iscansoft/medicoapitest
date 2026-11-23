@@ -3079,7 +3079,8 @@ INSERT INTO sales_master
     roundoff, netamount, paymentmode, paymentstatus, currencycode,
     isactive, deleted, remarks, createddate, modifieddate,
     usercode, tenantcode, branchcode, companycode, ordercode,
-    cntcode, bh_code, cnttid
+    cntcode, bh_code, cnttid,
+    collectedamount, pmc1, pmc1_amount, pmc2, pmc2_amount, pmc3, pmc3_amount
 )
 VALUES
 (
@@ -3089,7 +3090,8 @@ VALUES
     @roundoff, @netamount, @paymentmode, @paymentstatus, @currencycode,
     @isactive, @deleted, @remarks, @createddate, @modifieddate,
     @usercode, @tenantcode, @branchcode, @companycode, @ordercode,
-    @cntcode, @bh_code, @cnttid
+    @cntcode, @bh_code, @cnttid,
+    @collectedamount, @pmc1, @pmc1_amount, @pmc2, @pmc2_amount, @pmc3, @pmc3_amount
 )
 RETURNING salescode;";
 
@@ -3308,7 +3310,11 @@ WHERE stockcode=@stockcode;";
             modifieddate=NOW(), usercode=@usercode,
             branchcode=@branchcode, companycode=@companycode,
             ordercode=@ordercode,cntcode=@cntcode,
-            bh_code=@bh_code
+            bh_code=@bh_code,
+            collectedamount=@collectedamount,
+            pmc1=@pmc1, pmc1_amount=@pmc1_amount,
+            pmc2=@pmc2, pmc2_amount=@pmc2_amount,
+            pmc3=@pmc3, pmc3_amount=@pmc3_amount
         WHERE salescode = @salescode
           AND tenantcode = @tenantcode
           AND deleted = false";

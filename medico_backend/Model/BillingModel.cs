@@ -95,6 +95,7 @@ namespace medico_backend.Model
         public int? computercode { get; set; }
         public string? tenant_code { get; set; }
         public string? orderguid { get; set; }
+        public string? cancel_reason { get; set; }
     }
 
     [Table("lab_request_details")]
@@ -316,6 +317,7 @@ namespace medico_backend.Model
         public double? ourdispercentage { get; set; }     // referral concession %   <-- ADD
         public double? ourdiscount { get; set; }
         public double? paidamount { get; set; }
+        public double? advanceamount { get; set; }
         public double? pmc1 { get; set; }
         public double? pmc2 { get; set; }
         public double? pmc3 { get; set; }
@@ -445,6 +447,8 @@ namespace medico_backend.Model
         public string? receiptguid { get; set; }
         public string? receipt_no { get; set; }
         public string? receipt_barcode { get; set; }
+        public double? advance_amount { get; set; }
+        public string? cancel_reason { get; set; }
         public List<HmsBillLineResponse> items { get; set; } = new();
     }
 
@@ -749,6 +753,10 @@ namespace medico_backend.Model
         public string? revert_card_no { get; set; }
         public DateTime? revert_cheque_date { get; set; }
         public string? revert_reason { get; set; }
+
+        public double? advanceamount { get; set; }
+        public double? paidamount { get; set; }
+        public string? collection_type { get; set; }
 
         public List<HmsBillLineItemDto> items { get; set; } = new();
     }

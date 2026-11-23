@@ -185,9 +185,29 @@ namespace medico_backend.Class
                 }
 
                 // If immediate payment is recorded, log receipts
-                if ((req.paidamount ?? 0) > 0)
+                double advToUse = (req.advanceamount ?? 0) > 0.001
+                    ? req.advanceamount.Value
+                    : (string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase) ? (req.paidamount ?? 0) : 0);
+
+                double realMoneyPaid = Math.Max(0, (req.paidamount ?? 0) - advToUse);
+                if (string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase))
                 {
-                    await GenerateReceiptLog(db, tx, masterRecord, req.paidamount ?? 0, req.collection_type, tenantCode);
+                    realMoneyPaid = 0;
+                }
+
+                if (realMoneyPaid > 0)
+                {
+                    await GenerateReceiptLog(db, tx, masterRecord, realMoneyPaid, req.collection_type, tenantCode);
+                }
+
+                // If advance is chosen, deduct from patient advance deposits (FIFO)
+                if (advToUse > 0.001 && masterRecord.custid.HasValue)
+                {
+                    double used = await SyncBillAdvanceUsage(
+                        db, tx, requestGuid, masterRecord.custid, advToUse,
+                        masterRecord.usercode, masterRecord.computercode,
+                        masterRecord.enteredbhcode, (int?)masterRecord.cntcode, tenantCode);
+                    masterRecord.advanceamount = used;
                 }
 
                 // If billing from unbilled charges, mark them billed in the same tx
@@ -303,6 +323,32 @@ namespace medico_backend.Class
                 existingMaster.bank_app = req.bank_app;
                 existingMaster.alteredbhcode = req.enteredbhcode;
 
+                double advToUse = (req.advanceamount ?? 0) > 0.001
+                    ? req.advanceamount.Value
+                    : (string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase) ? (req.paidamount ?? 0) : 0);
+
+                if (advToUse > 0.001 || (existingMaster.advanceamount ?? 0) > 0.001)
+                {
+                    var custid = req.custid ?? existingMaster.custid;
+                    double used = await SyncBillAdvanceUsage(
+                        db, tx, requestGuid, custid, advToUse,
+                        existingMaster.usercode, existingMaster.computercode,
+                        existingMaster.enteredbhcode, (int?)existingMaster.cntcode, tenantCode);
+                    existingMaster.advanceamount = used;
+                    if ((req.paidamount ?? 0) < used)
+                    {
+                        existingMaster.paidamount = used;
+                    }
+                    else if (req.paidamount.HasValue)
+                    {
+                        existingMaster.paidamount = req.paidamount.Value;
+                    }
+                }
+                else if (req.paidamount.HasValue)
+                {
+                    existingMaster.paidamount = req.paidamount.Value;
+                }
+
                 if (!await db.UpdateAsync(existingMaster, tx))
                     throw new InvalidOperationException("Bill header update affected 0 rows.");
 
@@ -357,6 +403,136 @@ namespace medico_backend.Class
                 _logger.LogError(ex, "Bill {guid} update committed successfully but post-commit fetch failed.", requestGuid);
                 return ("SUCCESS_FETCH_FAILED", null);
             }
+        }
+
+        private async Task<double> SyncBillAdvanceUsage(
+            IDbConnection db, IDbTransaction tx,
+            string requestGuid, decimal? custid, double targetAdvanceAmount,
+            int? usercode, int? computercode, int? enteredbhcode, int? cntcode,
+            string tenantCode)
+        {
+            // 1. Release any existing advance usage for this bill so balances are restored before re-applying
+            await db.ExecuteAsync(
+                @"UPDATE receipt_advances
+                     SET deleted = true
+                   WHERE requestguid = @requestGuid
+                     AND tenant_code = @tenantCode
+                     AND COALESCE(deleted, false) = false",
+                new { requestGuid, tenantCode }, tx);
+
+            await db.ExecuteAsync(
+                @"UPDATE balancecollectionby
+                     SET deleted = true
+                   WHERE request_guid = @requestGuid
+                     AND tenant_code = @tenantCode
+                     AND UPPER(COALESCE(collection_type, '')) IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                     AND COALESCE(deleted, false) = false",
+                new { requestGuid, tenantCode }, tx);
+
+            if (targetAdvanceAmount <= 0.001 || !custid.HasValue || custid.Value <= 0)
+            {
+                await db.ExecuteAsync(
+                    @"UPDATE lab_request_master
+                         SET advanceamount = 0
+                       WHERE requestguid = @requestGuid
+                         AND tenant_code = @tenantCode",
+                    new { requestGuid, tenantCode }, tx);
+                return 0;
+            }
+
+            // 2. Query available advance deposits for this customer in FIFO order
+            var deposits = (await db.QueryAsync<dynamic>(
+                @"SELECT ra.receiptadvanceid, ra.receiptguid, ra.receiptamount::float8 AS receiptamount,
+                         COALESCE((SELECT SUM(u.receiptamount::float8)
+                                     FROM receipt_advances u
+                                    WHERE u.receiptguid = ra.receiptguid
+                                      AND u.requestguid IS NOT NULL
+                                      AND COALESCE(u.deleted, false) = false), 0)::float8 AS used_amount
+                    FROM receipt_advances ra
+                   INNER JOIN receipt_master rm ON ra.receiptguid = rm.receiptguid
+                   WHERE rm.custid = @custid
+                     AND rm.tenant_code = @tenantCode
+                     AND rm.receipttype = 'ADVANCE'
+                     AND COALESCE(rm.isdeleted, false) = false
+                     AND COALESCE(ra.deleted, false) = false
+                     AND ra.requestguid IS NULL
+                   ORDER BY ra.entereddate ASC, ra.receiptadvanceid ASC",
+                new { custid = (int)custid.Value, tenantCode }, tx)).ToList();
+
+            double remaining = Math.Round(targetAdvanceAmount, 2);
+            double totalActuallyUsed = 0;
+            var now = DateTime.UtcNow;
+
+            foreach (var dep in deposits)
+            {
+                if (remaining <= 0.001) break;
+
+                double available = Math.Round(Convert.ToDouble(dep.receiptamount) - Convert.ToDouble(dep.used_amount), 2);
+                if (available <= 0.001) continue;
+
+                double debit = Math.Round(Math.Min(available, remaining), 2);
+
+                // A. Insert usage row into receipt_advances
+                await db.ExecuteAsync(
+                    @"INSERT INTO receipt_advances (
+                          receiptadvanceid, receiptguid, requestguid, receiptamount,
+                          deleted, tenant_code, usercode, computercode, entereddate, ibsdate
+                      ) VALUES (
+                          @id, @rg, @req, @amt,
+                          false, @t, @uc, @cc, @dt, @dt
+                      )",
+                    new
+                    {
+                        id = Guid.NewGuid().ToString(),
+                        rg = (string)dep.receiptguid,
+                        req = requestGuid,
+                        amt = debit,
+                        t = tenantCode,
+                        uc = usercode,
+                        cc = computercode,
+                        dt = now
+                    }, tx);
+
+                // B. Insert collection row into balancecollectionby
+                await db.ExecuteAsync(
+                    @"INSERT INTO balancecollectionby (
+                          balancecollectionbyid, bhcode,
+                          collected_date, collection_type, receipt_guid, request_guid,
+                          collectedamount, deleted, usercode, computercode,
+                          entereddate, ibsdate, cntcode, tenant_code
+                      ) VALUES (
+                          @id, @bh,
+                          @dt, 'ADVANCE', @rg, @req,
+                          @amt, false, @uc, @cc,
+                          @dt, @dt, @cnt, @t
+                      )",
+                    new
+                    {
+                        id = Guid.NewGuid().ToString(),
+                        bh = enteredbhcode,
+                        dt = now,
+                        rg = (string)dep.receiptguid,
+                        req = requestGuid,
+                        amt = debit,
+                        uc = usercode,
+                        cc = computercode,
+                        cnt = cntcode,
+                        t = tenantCode
+                    }, tx);
+
+                remaining = Math.Round(remaining - debit, 2);
+                totalActuallyUsed = Math.Round(totalActuallyUsed + debit, 2);
+            }
+
+            // 3. Update lab_request_master with the exact advance adjusted
+            await db.ExecuteAsync(
+                @"UPDATE lab_request_master
+                     SET advanceamount = @adv
+                   WHERE requestguid = @requestGuid
+                     AND tenant_code = @tenantCode",
+                new { adv = totalActuallyUsed, requestGuid, tenantCode }, tx);
+
+            return totalActuallyUsed;
         }
 
         private static async Task<HmsBillNoMaster?> ResolveBillNoConfig(
@@ -909,14 +1085,44 @@ namespace medico_backend.Class
                 if (masterRecord == null) return "Billing file master reference layout profile not found.";
                 if (masterRecord.isdeleted == true) return "Target asset index context profile state already registers cancelled indicators.";
 
-                await db.ExecuteAsync(
-                    @"UPDATE lab_request_master 
-                      SET isdeleted = true, deleted = true, concessionreason = CONCAT(@reason, ' | Cancelled Context') 
-                      WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
-                    new { requestguid = req.requestguid, reason = req.reason, tenantCode }, tx);
+                bool hasCancelReasonCol = await db.ExecuteScalarAsync<bool>(
+                    @"SELECT EXISTS (
+                        SELECT 1 FROM information_schema.columns 
+                        WHERE table_name = 'lab_request_master' AND column_name = 'cancel_reason'
+                    )", null, tx);
+
+                if (hasCancelReasonCol)
+                {
+                    await db.ExecuteAsync(
+                        @"UPDATE lab_request_master 
+                          SET isdeleted = true, 
+                              deleted = true, 
+                              concessionreason = CONCAT(@reason, ' | Cancelled Context'),
+                              cancel_reason = @reason 
+                          WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
+                        new { requestguid = req.requestguid, reason = req.reason, tenantCode }, tx);
+                }
+                else
+                {
+                    await db.ExecuteAsync(
+                        @"UPDATE lab_request_master 
+                          SET isdeleted = true, 
+                              deleted = true, 
+                              concessionreason = CONCAT(@reason, ' | Cancelled Context') 
+                          WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
+                        new { requestguid = req.requestguid, reason = req.reason, tenantCode }, tx);
+                }
 
                 await db.ExecuteAsync(
                     "UPDATE lab_request_details SET isdeleted = true WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
+                    new { requestguid = req.requestguid, tenantCode }, tx);
+
+                // Release advance usage so patient gets their advance back
+                await db.ExecuteAsync(
+                    @"UPDATE receipt_advances 
+                         SET deleted = true 
+                       WHERE requestguid = @requestguid 
+                         AND tenant_code = @tenantCode",
                     new { requestguid = req.requestguid, tenantCode }, tx);
 
                 await db.ExecuteAsync(
@@ -1105,6 +1311,8 @@ namespace medico_backend.Class
                 receiptguid = receiptProfile?.receiptguid,
                 receipt_no = receiptProfile?.receiptsnoprint,
                 receipt_barcode = receiptProfile?.receiptbarcode,
+                advance_amount = (double?)(master.advanceamount ?? 0.0),
+                cancel_reason = master is IDictionary<string, object> dict && dict.TryGetValue("cancel_reason", out var crVal) ? crVal?.ToString() : null,
                 items = items.ToList()
             };
         }
@@ -1728,6 +1936,32 @@ namespace medico_backend.Class
                 existing.alteredbhcode = req.enteredbhcode ?? existing.alteredbhcode;
                 existing.requestamount = lineGrossTotal;
                 existing.totalamount = netAmount;
+
+                double advToUse = (req.advanceamount ?? 0) > 0.001
+                    ? req.advanceamount.Value
+                    : (string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase) ? (req.paidamount ?? 0) : 0);
+
+                if (advToUse > 0.001 || (existing.advanceamount ?? 0) > 0.001)
+                {
+                    var custid = req.custid ?? existing.custid;
+                    double used = await SyncBillAdvanceUsage(
+                        db, tx, req.requestguid, custid, advToUse,
+                        existing.usercode, existing.computercode,
+                        existing.enteredbhcode, (int?)existing.cntcode, tenantCode);
+                    existing.advanceamount = used;
+                    if ((req.paidamount ?? 0) < used)
+                    {
+                        existing.paidamount = used;
+                    }
+                    else if (req.paidamount.HasValue)
+                    {
+                        existing.paidamount = req.paidamount.Value;
+                    }
+                }
+                else if (req.paidamount.HasValue)
+                {
+                    existing.paidamount = req.paidamount.Value;
+                }
 
                 bool headerUpdated = await db.UpdateAsync(existing, tx);
                 if (!headerUpdated)
