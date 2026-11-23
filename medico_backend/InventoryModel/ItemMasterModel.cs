@@ -660,6 +660,9 @@ namespace medico_backend.InventoryModel
 
         public string? pmc3 { get; set; }
         public decimal pmc3_amount { get; set; }
+
+        public decimal paidviarecipt { get; set; }     // total collected via receipts/due collection
+        public decimal paidviareceipt { get => paidviarecipt; set => paidviarecipt = value; }
     }
     public class sales_detail
  {

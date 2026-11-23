@@ -186,7 +186,7 @@ namespace medico_backend.Class
 
         // ─────────────────────────────────────────
         // UPDATE VISIT STATUS
-        // WAITING → IN_CONSULTATION → COMPLETED
+        // Any status value is accepted (no fixed list).
         // ─────────────────────────────────────────
         public async Task<string> UpdateVisitStatus(
             Guid op_id, string visit_status, string tenant_code)
@@ -195,19 +195,18 @@ namespace medico_backend.Class
             {
                 using IDbConnection db = new NpgsqlConnection(_db_conn);
 
-                var allowed = new[] { "WAITING", "IN_CONSULTATION", "COMPLETED", "CANCELLED" };
-                if (!allowed.Contains(visit_status.ToUpper()))
-                    return $"Invalid status. Allowed: {string.Join(", ", allowed)}";
+                if (string.IsNullOrWhiteSpace(visit_status))
+                    return "visit_status is required";
 
                 string sql = @"UPDATE op_registration
-                           SET visit_status = @visit_status,
-                               updated_at   = now()
-                           WHERE op_id      = @op_id
-                           AND   tenant_code = @tenant_code
-                           AND   isdeleted   = false";
+                       SET visit_status = @visit_status,
+                           updated_at   = now()
+                       WHERE op_id       = @op_id
+                       AND   tenant_code = @tenant_code
+                       AND   isdeleted   = false";
 
                 int rows = await db.ExecuteAsync(sql,
-                    new { op_id, visit_status = visit_status.ToUpper(), tenant_code });
+                    new { op_id, visit_status = visit_status.Trim().ToUpper(), tenant_code });
 
                 return rows > 0 ? "Success" : "OP Registration not found";
             }

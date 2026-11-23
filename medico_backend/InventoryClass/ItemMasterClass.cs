@@ -3067,6 +3067,19 @@ string tenantcode)
 
                         request.master.billno = billno;
 
+                        if (string.IsNullOrWhiteSpace(request.master.paymentstatus))
+                        {
+                            if (request.master.collectedamount >= request.master.netamount && request.master.netamount > 0)
+                                request.master.paymentstatus = SalesStatusPaid;
+                            else if (request.master.collectedamount > 0)
+                                request.master.paymentstatus = SalesStatusPartial;
+                            else
+                                request.master.paymentstatus = SalesStatusDue;
+                        }
+
+                        // On insert, collection at billing goes to collectedamount; paidviarecipt starts at 0
+                        request.master.paidviarecipt = 0;
+
                         //========================================
                         // Insert Sales Master
                         //========================================
@@ -3080,7 +3093,8 @@ INSERT INTO sales_master
     isactive, deleted, remarks, createddate, modifieddate,
     usercode, tenantcode, branchcode, companycode, ordercode,
     cntcode, bh_code, cnttid,
-    collectedamount, pmc1, pmc1_amount, pmc2, pmc2_amount, pmc3, pmc3_amount
+    collectedamount, pmc1, pmc1_amount, pmc2, pmc2_amount, pmc3, pmc3_amount,
+    paidviarecipt
 )
 VALUES
 (
@@ -3091,7 +3105,8 @@ VALUES
     @isactive, @deleted, @remarks, @createddate, @modifieddate,
     @usercode, @tenantcode, @branchcode, @companycode, @ordercode,
     @cntcode, @bh_code, @cnttid,
-    @collectedamount, @pmc1, @pmc1_amount, @pmc2, @pmc2_amount, @pmc3, @pmc3_amount
+    @collectedamount, @pmc1, @pmc1_amount, @pmc2, @pmc2_amount, @pmc3, @pmc3_amount,
+    @paidviarecipt
 )
 RETURNING salescode;";
 
@@ -3236,7 +3251,9 @@ WHERE stockcode=@stockcode;";
 
                         // 0. Lock the existing bill (stops two people editing the same bill at once)
                         var oldMaster = await conn.QueryFirstOrDefaultAsync<sales_master>(@"
-        SELECT salescode, billno, patientid, patientname, netamount
+        SELECT salescode, billno, patientid, patientname, netamount,
+               COALESCE(collectedamount, 0) AS collectedamount,
+               COALESCE(paidviarecipt, 0) AS paidviarecipt
         FROM sales_master
         WHERE salescode = @salescode
           AND tenantcode = @tenantcode
@@ -3292,7 +3309,38 @@ WHERE stockcode=@stockcode;";
                             returnedByLine[k] = returnedByLine.GetValueOrDefault(k) + od.returnedqty;
                         }
 
-                        // 2. Update master
+                        // 2. Payment handling during update:
+                        // Keep initial collection amount intact; if additional payment is made during update, put in paidviarecipt
+                        decimal oldInitial = oldMaster.collectedamount;
+                        decimal oldDuePaid = oldMaster.paidviarecipt;
+
+                        if (request.master.paidviarecipt > 0)
+                        {
+                            if (oldInitial > 0 && request.master.collectedamount == 0)
+                                request.master.collectedamount = oldInitial;
+                        }
+                        else if (request.master.collectedamount > oldInitial)
+                        {
+                            decimal additionalPaid = request.master.collectedamount - oldInitial;
+                            request.master.collectedamount = oldInitial;
+                            request.master.paidviarecipt = oldDuePaid + additionalPaid;
+                        }
+                        else
+                        {
+                            if (oldInitial > 0 && request.master.collectedamount == 0)
+                                request.master.collectedamount = oldInitial;
+                            request.master.paidviarecipt = oldDuePaid;
+                        }
+
+                        decimal totalPaid = request.master.collectedamount + request.master.paidviarecipt;
+                        if (totalPaid >= request.master.netamount && request.master.netamount > 0)
+                            request.master.paymentstatus = SalesStatusPaid;
+                        else if (totalPaid > 0)
+                            request.master.paymentstatus = SalesStatusPartial;
+                        else
+                            request.master.paymentstatus = SalesStatusDue;
+
+                        // 3. Update master
                         string updateMaster = @"
         UPDATE sales_master SET
             billno=@billno, billdate=@billdate, invoiceno=@invoiceno,
@@ -3314,7 +3362,8 @@ WHERE stockcode=@stockcode;";
             collectedamount=@collectedamount,
             pmc1=@pmc1, pmc1_amount=@pmc1_amount,
             pmc2=@pmc2, pmc2_amount=@pmc2_amount,
-            pmc3=@pmc3, pmc3_amount=@pmc3_amount
+            pmc3=@pmc3, pmc3_amount=@pmc3_amount,
+            paidviarecipt=@paidviarecipt
         WHERE salescode = @salescode
           AND tenantcode = @tenantcode
           AND deleted = false";
@@ -9000,6 +9049,99 @@ AND COALESCE(billed_status, false) = false",
         ELSE 'Counter Sales'
     END";
 
+        private async Task SyncDueBalanceCollection(due_collection_master master, List<due_collection_detail> details, string tenantcode, bool isUpdate = false)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(_hmsCon) || details == null || details.Count == 0) return;
+
+                using var hmsDb = new NpgsqlConnection(_hmsCon);
+                await hmsDb.OpenAsync();
+
+                string recGuid = !string.IsNullOrWhiteSpace(master.requestno) ? master.requestno : master.duecollectioncode.ToString();
+                string dueCodeStr = master.duecollectioncode.ToString();
+
+                if (isUpdate)
+                {
+                    await hmsDb.ExecuteAsync(@"
+                        UPDATE public.balancecollectionby
+                        SET deleted = true
+                        WHERE tenant_code = @tenantcode
+                          AND (receipt_guid = @recGuid OR receiptguid = @recGuid OR receipt_guid = @dueCodeStr OR receiptguid = @dueCodeStr);",
+                        new { tenantcode, recGuid, dueCodeStr });
+                }
+
+                string mode = !string.IsNullOrWhiteSpace(master.paymentmode) ? master.paymentmode.Trim().ToUpper() : "CASH";
+                DateTime collDate = master.requestdate != default ? master.requestdate : DateTime.UtcNow;
+
+                foreach (var d in details)
+                {
+                    if (d.collectedamount <= 0) continue;
+                    string reqGuid = !string.IsNullOrWhiteSpace(d.billno) ? d.billno : d.salescode.ToString();
+
+                    await hmsDb.ExecuteAsync(@"
+                        INSERT INTO public.balancecollectionby (
+                            balancecollectionbyid, bhcode,
+                            collecteddate, collectiontype, receiptguid, requestguid,
+                            collected_date, collection_type, receipt_guid, request_guid,
+                            collectedamount, deleted,
+                            usercode, entereddate, ibsdate,
+                            cntcode, cnttid, tenant_code
+                        ) VALUES (
+                            @id, @bhcode,
+                            @collDate, @mode, @recGuid, @reqGuid,
+                            @collDate, @mode, @recGuid, @reqGuid,
+                            @amount, false,
+                            @usercode, CURRENT_TIMESTAMP, @collDate,
+                            @cntcode, @cnttid, @tenantcode
+                        );",
+                        new
+                        {
+                            id = Guid.NewGuid().ToString(),
+                            bhcode = master.bh_code,
+                            collDate,
+                            mode,
+                            recGuid,
+                            reqGuid,
+                            amount = (double)d.collectedamount,
+                            usercode = (int?)master.usercode,
+                            cntcode = master.cntcode,
+                            cnttid = master.cnttid,
+                            tenantcode
+                        });
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SyncDueBalanceCollection] Error: {ex.Message}");
+            }
+        }
+
+        private async Task RemoveDueBalanceCollection(long duecollectioncode, string? requestno, string tenantcode)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(_hmsCon)) return;
+
+                using var hmsDb = new NpgsqlConnection(_hmsCon);
+                await hmsDb.OpenAsync();
+
+                string dueCodeStr = duecollectioncode.ToString();
+                string recGuid = !string.IsNullOrWhiteSpace(requestno) ? requestno : dueCodeStr;
+
+                await hmsDb.ExecuteAsync(@"
+                    UPDATE public.balancecollectionby
+                    SET deleted = true
+                    WHERE tenant_code = @tenantcode
+                      AND (receipt_guid = @recGuid OR receiptguid = @recGuid OR receipt_guid = @dueCodeStr OR receiptguid = @dueCodeStr);",
+                    new { tenantcode, recGuid, dueCodeStr });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[RemoveDueBalanceCollection] Error: {ex.Message}");
+            }
+        }
+
         private async Task<string> GetNextDueRequestNo(IDbConnection db, IDbTransaction tx, string tenantcode)
         {
             int year = DateTime.Now.Year;
@@ -9034,22 +9176,30 @@ AND COALESCE(billed_status, false) = false",
 
         private async Task RefreshSalesPaymentStatus(IDbConnection db, IDbTransaction tx, long salescode, string tenantcode)
         {
-            decimal net = await db.ExecuteScalarAsync<decimal>(@"
-        SELECT netamount FROM public.sales_master
+            var sale = await db.QueryFirstOrDefaultAsync<sales_master>(@"
+        SELECT salescode, netamount,
+               COALESCE(collectedamount, 0) AS collectedamount,
+               COALESCE(paidviarecipt, 0) AS paidviarecipt
+        FROM public.sales_master
         WHERE salescode = @salescode AND tenantcode = @tenantcode;",
                 new { salescode, tenantcode }, tx);
 
-            decimal collected = await GetCollectedForBill(db, tx, salescode, tenantcode);
+            if (sale == null) return;
 
-            string status = collected <= 0 ? SalesStatusDue
-                          : collected >= net ? SalesStatusPaid
+            decimal dueCollected = await GetCollectedForBill(db, tx, salescode, tenantcode);
+            decimal totalPaid = sale.collectedamount + dueCollected;
+
+            string status = totalPaid <= 0 ? SalesStatusDue
+                          : totalPaid >= sale.netamount ? SalesStatusPaid
                           : SalesStatusPartial;
 
             await db.ExecuteAsync(@"
         UPDATE public.sales_master
-        SET paymentstatus = @status, modifieddate = CURRENT_TIMESTAMP
+        SET paidviarecipt = @dueCollected,
+            paymentstatus = @status,
+            modifieddate = CURRENT_TIMESTAMP
         WHERE salescode = @salescode AND tenantcode = @tenantcode;",
-                new { status, salescode, tenantcode }, tx);
+                new { dueCollected, status, salescode, tenantcode }, tx);
         }
 
         private async Task<(int bills, decimal due, decimal collected, decimal remaining)> ApplyDueDetails(
@@ -9070,7 +9220,9 @@ AND COALESCE(billed_status, false) = false",
                     throw new Exception($"Collected amount must be greater than zero (salescode {item.salescode}).");
 
                 var bill = await db.QueryFirstOrDefaultAsync<sales_master>(@"
-            SELECT salescode, billno, billdate, netamount, patientid, paymentstatus, salestype
+            SELECT salescode, billno, billdate, netamount, patientid, paymentstatus, salestype,
+                   COALESCE(collectedamount, 0) AS collectedamount,
+                   COALESCE(paidviarecipt, 0) AS paidviarecipt
             FROM public.sales_master
             WHERE salescode = @salescode
               AND tenantcode = @tenantcode
@@ -9095,8 +9247,9 @@ AND COALESCE(billed_status, false) = false",
                     && !string.Equals(bill.patientid, request.master.patientid, StringComparison.OrdinalIgnoreCase))
                     throw new Exception($"Bill {bill.billno} does not belong to patient {request.master.patientid}.");
 
-                decimal previouslyPaid = await GetCollectedForBill(db, tx, item.salescode, tenantcode);
-                decimal dueBefore = Math.Round(bill.netamount - previouslyPaid, 2);
+                decimal previouslyPaidFromDue = await GetCollectedForBill(db, tx, item.salescode, tenantcode);
+                decimal totalPreviouslyPaid = bill.collectedamount + previouslyPaidFromDue;
+                decimal dueBefore = Math.Round(bill.netamount - totalPreviouslyPaid, 2);
                 decimal collected = Math.Round(item.collectedamount, 2);
 
                 if (dueBefore <= 0)
@@ -9108,6 +9261,9 @@ AND COALESCE(billed_status, false) = false",
 
                 decimal remaining = dueBefore - collected;
                 string status = remaining <= 0 ? SalesStatusPaid : SalesStatusPartial;
+
+                item.billno = bill.billno;
+                item.billdate = bill.billdate;
 
                 await db.ExecuteAsync(@"
             INSERT INTO public.due_collection_detail
@@ -9132,7 +9288,7 @@ AND COALESCE(billed_status, false) = false",
                         billdate = bill.billdate,
                         salestype = billType,
                         billamount = bill.netamount,
-                        previouslypaidamount = previouslyPaid,
+                        previouslypaidamount = totalPreviouslyPaid,
                         dueamount = dueBefore,
                         collectedamount = collected,
                         remainingamount = remaining,
@@ -9215,6 +9371,9 @@ AND COALESCE(billed_status, false) = false",
 
                 long code = await CreateDueCollectionTx(db, tx, request);
                 tx.Commit();
+
+                await SyncDueBalanceCollection(request.master, request.details, request.master.tenantcode!);
+
                 return code;
             }
             catch (Exception ex)
@@ -9294,6 +9453,9 @@ AND COALESCE(billed_status, false) = false",
                     await RefreshSalesPaymentStatus(db, tx, salescode, tenantcode);
 
                 tx.Commit();
+
+                await SyncDueBalanceCollection(request.master, request.details, tenantcode, isUpdate: true);
+
                 return code;
             }
             catch (Exception ex)
@@ -9312,6 +9474,11 @@ AND COALESCE(billed_status, false) = false",
 
             try
             {
+                var reqNo = await db.ExecuteScalarAsync<string>(@"
+            SELECT requestno FROM public.due_collection_master
+            WHERE duecollectioncode = @duecollectioncode AND tenantcode = @tenantcode;",
+                    new { duecollectioncode, tenantcode }, tx);
+
                 int rows = await db.ExecuteAsync(@"
             UPDATE public.due_collection_master
             SET deleted = true, isactive = false, status = 'CANCELLED',
@@ -9336,6 +9503,9 @@ AND COALESCE(billed_status, false) = false",
                     await RefreshSalesPaymentStatus(db, tx, salescode, tenantcode);
 
                 tx.Commit();
+
+                await RemoveDueBalanceCollection(duecollectioncode, reqNo, tenantcode);
+
                 return "Success";
             }
             catch (Exception ex)
@@ -9421,8 +9591,8 @@ AND COALESCE(billed_status, false) = false",
                 sm.patientname,
                 sm.mobileno,
                 sm.netamount                                   AS billamount,
-                COALESCE(c.collected, 0)                       AS paidamount,
-                sm.netamount - COALESCE(c.collected, 0)        AS remainingamount,
+                COALESCE(sm.collectedamount, 0) + COALESCE(c.collected, 0) AS paidamount,
+                GREATEST(0, sm.netamount - (COALESCE(sm.collectedamount, 0) + COALESCE(c.collected, 0))) AS remainingamount,
                 sm.paymentstatus
             FROM public.sales_master sm
             LEFT JOIN
@@ -9443,7 +9613,7 @@ AND COALESCE(billed_status, false) = false",
               AND (@fromdate::date IS NULL OR sm.billdate::date >= @fromdate::date)
               AND (@todate::date   IS NULL OR sm.billdate::date <= @todate::date)
               AND (cardinality(@salescodes) = 0 OR sm.salescode = ANY(@salescodes))
-              AND sm.netamount - COALESCE(c.collected, 0) > 0
+              AND (sm.netamount - (COALESCE(sm.collectedamount, 0) + COALESCE(c.collected, 0))) > 0
         ) x
         WHERE (@salestype IS NULL OR x.salestype = @salestype)
         ORDER BY x.billdate, x.salescode;";
@@ -9557,6 +9727,8 @@ AND COALESCE(billed_status, false) = false",
                         ? a.bill.patientid!.Trim().ToUpperInvariant()
                         : $"~{a.bill.patientname?.Trim().ToUpperInvariant()}|{a.bill.mobileno?.Trim()}");
 
+                var createdRequests = new List<due_collection_request>();
+
                 foreach (var g in groups)
                 {
                     var first = g.First().bill;
@@ -9594,6 +9766,7 @@ AND COALESCE(billed_status, false) = false",
                     };
 
                     long code = await CreateDueCollectionTx(db, tx, creq);
+                    createdRequests.Add(creq);
 
                     results.Add(new due_bulk_collection_result
                     {
@@ -9608,6 +9781,12 @@ AND COALESCE(billed_status, false) = false",
                 }
 
                 tx.Commit();
+
+                foreach (var creq in createdRequests)
+                {
+                    await SyncDueBalanceCollection(creq.master, creq.details, tenantcode);
+                }
+
                 return results;
             }
             catch (Exception ex)
