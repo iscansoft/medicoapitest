@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
@@ -3239,14 +3239,36 @@ namespace medico_backend.Class
                                 COALESCE(SUM(COALESCE(sm.netamount, 0)), 0)::float8 AS net,
                                 COALESCE(SUM(
                                     CASE 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                          OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                        THEN (
+                                            CASE 
+                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                                     AND COALESCE(sm.collectedamount, 0) > 0 
+                                                     AND sm.collectedamount < sm.netamount 
+                                                THEN sm.collectedamount 
+                                                ELSE 0 
+                                            END
+                                        )
                                         WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                         AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                         ELSE 0 
                                     END
                                 ), 0)::float8 AS paid,
                                 COALESCE(SUM(
                                     CASE 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                          OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                        THEN (
+                                            CASE 
+                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                                     AND COALESCE(sm.collectedamount, 0) > 0 
+                                                     AND sm.collectedamount < sm.netamount 
+                                                THEN (sm.netamount - sm.collectedamount) 
+                                                ELSE COALESCE(sm.netamount, 0) 
+                                            END
+                                        )
                                         ELSE 0 
                                     END
                                 ), 0)::float8 AS due
@@ -3428,14 +3450,27 @@ namespace medico_backend.Class
                                         UPPER(COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH')) AS paymode,
                                         COALESCE(SUM(
                                             CASE 
+                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                                  OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                                THEN (
+                                                    CASE 
+                                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                                             AND COALESCE(sm.collectedamount, 0) > 0 
+                                                             AND sm.collectedamount < sm.netamount 
+                                                        THEN sm.collectedamount 
+                                                        ELSE 0 
+                                                    END
+                                                )
                                                 WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                                 AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                                 ELSE 0 
                                             END
                                         ), 0)::float8 AS amount,
                                         COUNT(DISTINCT sm.salescode)::int AS bill_count
                                     FROM public.sales_master sm
                                     WHERE COALESCE(sm.deleted, false) = false
+                                      AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE')
                                       AND (
                                           sm.tenantcode = @t 
                                           OR TRIM(sm.tenantcode) = TRIM(@t) 
@@ -3449,8 +3484,20 @@ namespace medico_backend.Class
                                     GROUP BY 1
                                     HAVING COALESCE(SUM(
                                         CASE 
+                                            WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                              OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                            THEN (
+                                                CASE 
+                                                    WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                                         AND COALESCE(sm.collectedamount, 0) > 0 
+                                                         AND sm.collectedamount < sm.netamount 
+                                                    THEN sm.collectedamount 
+                                                    ELSE 0 
+                                                END
+                                            )
                                             WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                            WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                            WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                             AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                             ELSE 0 
                                         END
                                     ), 0) > 0.004";
@@ -3485,19 +3532,37 @@ namespace medico_backend.Class
                                 double gAmt = Math.Abs((double)(pharmRes?.gross ?? 0));
                                 double dAmt = Math.Abs((double)(pharmRes?.discount ?? 0));
                                 double nAmt = Math.Abs((double)(pharmRes?.net ?? 0));
+                                double todayDue = Math.Abs((double)(pharmRes?.due ?? 0));
                                 double pAmt = (double)(pharmRes?.paid ?? 0);
                                 if (pAmt <= 0.004 && pharmTodayDueCollected > 0.004)
                                 {
                                     pAmt = pharmTodayDueCollected;
                                 }
-                                double dueAmt = pharmOldDueCollected;
+                                double dueAmt = todayDue > 0.004 ? todayDue : pharmOldDueCollected;
 
                                 if (dAmt == 0 && gAmt > nAmt) dAmt = gAmt - nAmt;
                                 if (gAmt < nAmt + dAmt) gAmt = nAmt + dAmt;
                                 dAmt = Math.Abs(dAmt);
 
-                                if (nAmt > 0 && pAmt == 0 && (double)(pharmRes?.due ?? 0) == 0 && pharmTodayDueCollected == 0) pAmt = nAmt;
+                                if (nAmt > 0 && pAmt == 0 && dueAmt == 0 && pharmTodayDueCollected == 0) pAmt = nAmt;
+
+                                // If there is due amount, collected amount CANNOT equal or exceed net amount!
+                                if (dueAmt > 0.004 && pAmt >= nAmt && nAmt > 0)
+                                {
+                                    pAmt = Math.Max(0, nAmt - dueAmt);
+                                }
                                 if (pAmt > nAmt && nAmt > 0) pAmt = nAmt;
+
+                                // Scale paymodes if their sum exceeds pAmt
+                                double paySum = pharmPaymodes.Sum(x => x.amount);
+                                if (paySum > pAmt + 0.01 && paySum > 0 && pAmt > 0)
+                                {
+                                    double scale = pAmt / paySum;
+                                    foreach (var pm in pharmPaymodes)
+                                    {
+                                        pm.amount = R(pm.amount * scale);
+                                    }
+                                }
 
                                 if (!pharmPaymodes.Any() && pAmt > 0.004)
                                 {
@@ -5274,8 +5339,20 @@ namespace medico_backend.Class
                                 COALESCE(SUM(COALESCE(sm.netamount, 0)), 0)::float8 AS net_amount,
                                 COALESCE(SUM(
                                     CASE 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                          OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                        THEN (
+                                            CASE 
+                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                                     AND COALESCE(sm.collectedamount, 0) > 0 
+                                                     AND sm.collectedamount < sm.netamount 
+                                                THEN sm.collectedamount 
+                                                ELSE 0 
+                                            END
+                                        )
                                         WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                         AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                         ELSE 0 
                                     END
                                 ), 0)::float8 AS sales_collected
@@ -5293,14 +5370,27 @@ namespace medico_backend.Class
                                 UPPER(COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH')) AS paymode,
                                 COALESCE(SUM(
                                     CASE 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                          OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                        THEN (
+                                            CASE 
+                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                                     AND COALESCE(sm.collectedamount, 0) > 0 
+                                                     AND sm.collectedamount < sm.netamount 
+                                                THEN sm.collectedamount 
+                                                ELSE 0 
+                                            END
+                                        )
                                         WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                         AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                         ELSE 0 
                                     END
                                 ), 0)::float8 AS amount,
                                 COUNT(DISTINCT sm.salescode)::int AS bill_count
                             FROM public.sales_master sm
                             WHERE COALESCE(sm.deleted, false) = false
+                              AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE')
                               AND (sm.tenantcode = @t OR TRIM(sm.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM @t))
                               AND ((sm.billdate >= @fromdate AND sm.billdate < @todate)
                                    OR (COALESCE(sm.billdate, sm.createddate) >= @fromUtc AND COALESCE(sm.billdate, sm.createddate) < @toUtc))
@@ -5308,8 +5398,20 @@ namespace medico_backend.Class
                             GROUP BY 1, 2
                             HAVING COALESCE(SUM(
                                 CASE 
+                                    WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                      OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                    THEN (
+                                        CASE 
+                                            WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                                 AND COALESCE(sm.collectedamount, 0) > 0 
+                                                 AND sm.collectedamount < sm.netamount 
+                                            THEN sm.collectedamount 
+                                            ELSE 0 
+                                        END
+                                    )
                                     WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                    WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                    WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                     AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                     ELSE 0 
                                 END
                             ), 0) > 0.004;";
@@ -5978,11 +6080,39 @@ namespace medico_backend.Class
                         COALESCE(SUM(COALESCE(sm.netamount, 0)), 0)::float8 AS net_amount,
                         COALESCE(SUM(
                             CASE 
+                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                  OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                THEN (
+                                    CASE 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                             AND COALESCE(sm.collectedamount, 0) > 0 
+                                             AND sm.collectedamount < sm.netamount 
+                                        THEN sm.collectedamount 
+                                        ELSE 0 
+                                    END
+                                )
                                 WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                 AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                 ELSE 0 
                             END
-                        ), 0)::float8 AS paid_amount
+                        ), 0)::float8 AS paid_amount,
+                        COALESCE(SUM(
+                            CASE 
+                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                  OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                THEN (
+                                    CASE 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                             AND COALESCE(sm.collectedamount, 0) > 0 
+                                             AND sm.collectedamount < sm.netamount 
+                                        THEN (sm.netamount - sm.collectedamount) 
+                                        ELSE COALESCE(sm.netamount, 0) 
+                                    END
+                                )
+                                ELSE 0 
+                            END
+                        ), 0)::float8 AS due_amount
                     FROM public.sales_master sm
                     WHERE COALESCE(sm.deleted, false) = false
                       AND (sm.tenantcode = @t OR TRIM(sm.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM @t))
@@ -5998,14 +6128,27 @@ namespace medico_backend.Class
                         UPPER(COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH')) AS paymode,
                         COALESCE(SUM(
                             CASE 
+                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                  OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                                THEN (
+                                    CASE 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                             AND COALESCE(sm.collectedamount, 0) > 0 
+                                             AND sm.collectedamount < sm.netamount 
+                                        THEN sm.collectedamount 
+                                        ELSE 0 
+                                    END
+                                )
                                 WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                 AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                                 ELSE 0 
                             END
                         ), 0)::float8 AS amount,
                         COUNT(DISTINCT sm.salescode)::int AS bill_count
                     FROM public.sales_master sm
                     WHERE COALESCE(sm.deleted, false) = false
+                      AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE')
                       AND (sm.tenantcode = @t OR TRIM(sm.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM @t))
                       AND (
                           (sm.billdate >= @fromdate AND sm.billdate < @todate)
@@ -6015,8 +6158,20 @@ namespace medico_backend.Class
                     GROUP BY 1
                     HAVING COALESCE(SUM(
                         CASE 
+                            WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                              OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
+                            THEN (
+                                CASE 
+                                    WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
+                                         AND COALESCE(sm.collectedamount, 0) > 0 
+                                         AND sm.collectedamount < sm.netamount 
+                                    THEN sm.collectedamount 
+                                    ELSE 0 
+                                END
+                            )
                             WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                            WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') THEN COALESCE(sm.netamount, 0) 
+                            WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                             AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
                             ELSE 0 
                         END
                     ), 0) > 0.004;";
@@ -6211,6 +6366,7 @@ namespace medico_backend.Class
                 double gAmt = R(Convert.ToDouble(salesRes?.gross_amount ?? 0));
                 double dAmt = R(Convert.ToDouble(salesRes?.discount_amount ?? 0));
                 double nAmt = R(Convert.ToDouble(salesRes?.net_amount ?? 0));
+                double todayDue = R(Convert.ToDouble(salesRes?.due_amount ?? 0));
                 double billedPaid = R(Convert.ToDouble(salesRes?.paid_amount ?? 0));
                 double collectedToday = billedPaid;
                 if (collectedToday <= 0.004 && todayDueCollected > 0.004)
@@ -6218,10 +6374,28 @@ namespace medico_backend.Class
                     collectedToday = todayDueCollected;
                 }
 
+                double totalDue = todayDue > 0.004 ? todayDue : R(oldDueCollected);
+
                 if (dAmt == 0 && gAmt > nAmt) dAmt = gAmt - nAmt;
                 if (gAmt < nAmt + dAmt) gAmt = nAmt + dAmt;
-                if (nAmt > 0 && collectedToday == 0 && (salesRes?.net_amount ?? 0) > 0 && (bCount > 0)) collectedToday = nAmt;
+                if (nAmt > 0 && collectedToday == 0 && totalDue == 0 && (bCount > 0)) collectedToday = nAmt;
+
+                if (totalDue > 0.004 && collectedToday >= nAmt && nAmt > 0)
+                {
+                    collectedToday = Math.Max(0, nAmt - totalDue);
+                }
                 if (collectedToday > nAmt && nAmt > 0) collectedToday = nAmt;
+
+                // Scale paymodes if their sum exceeds collectedToday
+                double paySum = salesPaymodes.Sum(x => x.amount);
+                if (paySum > collectedToday + 0.01 && paySum > 0 && collectedToday > 0)
+                {
+                    double scale = collectedToday / paySum;
+                    foreach (var pm in salesPaymodes)
+                    {
+                        pm.amount = R(pm.amount * scale);
+                    }
+                }
 
                 result.bill_count = bCount;
                 result.visit_count = vCount > 0 ? vCount : bCount;
@@ -6229,7 +6403,7 @@ namespace medico_backend.Class
                 result.discount_amount = dAmt;
                 result.net_amount = nAmt;
                 result.collected_amount = collectedToday;
-                result.due_amount = R(oldDueCollected);
+                result.due_amount = totalDue;
                 result.refund_amount = totalReturn;
                 result.paymodes = salesPaymodes;
                 result.due_cleared_bills = oldDueBills;
