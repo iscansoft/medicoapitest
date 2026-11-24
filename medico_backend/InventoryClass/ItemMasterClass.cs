@@ -3041,6 +3041,435 @@ string tenantcode)
 
             return yearPrefix + nextSeq.ToString("D4");   // e.g. 20260001, 20260002 ...
         }
+
+        // ────────────────────────────────────────────────────────────────────────
+        // INVENTORY BILL NO CONFIGURATION & SEQUENCE (Branch, Counter & Warehouse Wise)
+        // ────────────────────────────────────────────────────────────────────────
+
+        private const int INV_FY_START_MONTH = 4;
+        private static int InvFinancialYearOf(DateTime date)
+            => date.Month >= INV_FY_START_MONTH ? date.Year : date.Year - 1;
+
+        private static bool ShouldResetInvSequence(DateTime? lastUsedDate, DateTime today, InvBillNoMaster master)
+        {
+            if (lastUsedDate == null) return false;
+            var last = lastUsedDate.Value.Date;
+
+            if (master.restartdaily == true)
+                return last != today;
+
+            if (master.restartmonthly == true)
+                return last.Year != today.Year || last.Month != today.Month;
+
+            if (master.restartfinancialyear == true)
+                return InvFinancialYearOf(last) != InvFinancialYearOf(today);
+
+            if (master.restartcalendaryear == true)
+                return last.Year != today.Year;
+
+            return false;
+        }
+
+        private static string BuildInvPeriod(InvBillNoMaster cfg, DateTime today)
+        {
+            if (cfg.restartfinancialyear == true)
+            {
+                int fy = InvFinancialYearOf(today);
+                return $"{fy % 100:D2}-{(fy + 1) % 100:D2}";
+            }
+            if (cfg.restartdaily == true) return today.ToString("dd/MM/yyyy");
+            if (cfg.restartmonthly == true) return today.ToString("MM/yyyy");
+            if (cfg.restartcalendaryear == true) return today.Year.ToString();
+            return "";
+        }
+
+        private async Task<InvBillNoMaster?> ResolveInvBillNoConfig(
+            IDbConnection db, IDbTransaction tx, string tenantcode,
+            int? bhcode, int? cntcode, long? warehousecode)
+        {
+            try
+            {
+                string sql = @"
+                    SELECT *
+                    FROM inv_billno_master
+                    WHERE (tenantcode = @tenantcode)
+                      AND COALESCE(deleted, false) = false
+                      AND (
+                          (@bh IS NOT NULL AND @cnt IS NOT NULL AND @wh IS NOT NULL AND bhcode = @bh AND cntcode = @cnt AND warehousecode = @wh)
+                          OR (@bh IS NOT NULL AND @wh IS NOT NULL AND bhcode = @bh AND warehousecode = @wh AND (allcounter = true OR cntcode IS NULL))
+                          OR (@bh IS NOT NULL AND @cnt IS NOT NULL AND bhcode = @bh AND cntcode = @cnt AND (allwarehouse = true OR warehousecode IS NULL))
+                          OR (@wh IS NOT NULL AND warehousecode = @wh AND (allbranch = true OR bhcode IS NULL) AND (allcounter = true OR cntcode IS NULL))
+                          OR (@bh IS NOT NULL AND bhcode = @bh AND (allcounter = true OR cntcode IS NULL) AND (allwarehouse = true OR warehousecode IS NULL))
+                          OR (@cnt IS NOT NULL AND cntcode = @cnt AND (allbranch = true OR bhcode IS NULL) AND (allwarehouse = true OR warehousecode IS NULL))
+                          OR (COALESCE(allbranch, false) = true AND COALESCE(allcounter, false) = true AND COALESCE(allwarehouse, false) = true)
+                          OR COALESCE(isdefault, false) = true
+                      )
+                    ORDER BY
+                        CASE
+                            WHEN @bh IS NOT NULL AND @cnt IS NOT NULL AND @wh IS NOT NULL AND bhcode = @bh AND cntcode = @cnt AND warehousecode = @wh THEN 1
+                            WHEN @bh IS NOT NULL AND @wh IS NOT NULL AND bhcode = @bh AND warehousecode = @wh AND (allcounter = true OR cntcode IS NULL) THEN 2
+                            WHEN @bh IS NOT NULL AND @cnt IS NOT NULL AND bhcode = @bh AND cntcode = @cnt AND (allwarehouse = true OR warehousecode IS NULL) THEN 3
+                            WHEN @wh IS NOT NULL AND warehousecode = @wh AND (allbranch = true OR bhcode IS NULL) AND (allcounter = true OR cntcode IS NULL) THEN 4
+                            WHEN @bh IS NOT NULL AND bhcode = @bh AND (allcounter = true OR cntcode IS NULL) AND (allwarehouse = true OR warehousecode IS NULL) THEN 5
+                            WHEN @cnt IS NOT NULL AND cntcode = @cnt AND (allbranch = true OR bhcode IS NULL) AND (allwarehouse = true OR warehousecode IS NULL) THEN 6
+                            WHEN isdefault = true THEN 7
+                            ELSE 8
+                        END,
+                        bncode ASC
+                    LIMIT 1 FOR UPDATE";
+
+                return await db.QueryFirstOrDefaultAsync<InvBillNoMaster>(
+                    sql,
+                    new { tenantcode, bh = bhcode, cnt = cntcode, wh = warehousecode },
+                    tx);
+            }
+            catch
+            {
+                // If table doesn't exist yet or query fails, return null to fall back cleanly
+                return null;
+            }
+        }
+
+        private async Task<string> GetNextInvSequenceNumber(
+            IDbConnection db, IDbTransaction tx, InvBillNoMaster masterConfig,
+            int? branchReference, int? counterReference, long? warehouseReference,
+            string tenantcode)
+        {
+            int? seqBhKey = masterConfig.allbranch == true ? (int?)null : branchReference;
+            int? seqCntKey = (masterConfig.allbranch == true || masterConfig.allcounter == true) ? (int?)null : counterReference;
+            long? seqWhKey = (masterConfig.allbranch == true || masterConfig.allwarehouse == true) ? (long?)null : warehouseReference;
+
+            // Advisory lock for race-safe concurrency per exact sequence key
+            string lockKey = $"invseq|{tenantcode}|{masterConfig.bncode}|{seqBhKey?.ToString() ?? "ALL"}|{seqCntKey?.ToString() ?? "ALL"}|{seqWhKey?.ToString() ?? "ALL"}";
+            await db.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtext(@lockKey))", new { lockKey }, tx);
+
+            var sequentialRecord = await db.QueryFirstOrDefaultAsync<InvBillNoSequence>(@"
+                SELECT seq_id, bncode, bhcode, cntcode, warehousecode, orderno,
+                       last_used_date::timestamp AS last_used_date,
+                       tenantcode, snoprint
+                FROM inv_billno_sequence
+                WHERE bncode = @bncode AND tenantcode = @tenantcode
+                  AND (bhcode = @seqBh OR (bhcode IS NULL AND @seqBh IS NULL))
+                  AND (cntcode = @seqCnt OR (cntcode IS NULL AND @seqCnt IS NULL))
+                  AND (warehousecode = @seqWh OR (warehousecode IS NULL AND @seqWh IS NULL))
+                FOR UPDATE",
+                new { bncode = masterConfig.bncode, tenantcode, seqBh = seqBhKey, seqCnt = seqCntKey, seqWh = seqWhKey },
+                tx);
+
+            DateTime today = DateTime.UtcNow.Date;
+            int targetedProgressiveOrder;
+
+            if (sequentialRecord == null)
+            {
+                targetedProgressiveOrder = masterConfig.orderno > 0 ? masterConfig.orderno : 1;
+
+                var initialRow = new InvBillNoSequence
+                {
+                    bncode = masterConfig.bncode,
+                    bhcode = seqBhKey,
+                    cntcode = seqCntKey,
+                    warehousecode = seqWhKey,
+                    orderno = targetedProgressiveOrder,
+                    last_used_date = today,
+                    tenantcode = tenantcode
+                };
+                await db.InsertAsync(initialRow, tx);
+            }
+            else
+            {
+                bool shouldReset = ShouldResetInvSequence(sequentialRecord.last_used_date, today, masterConfig);
+
+                targetedProgressiveOrder = shouldReset
+                    ? (masterConfig.orderno > 0 ? masterConfig.orderno : 1)
+                    : sequentialRecord.orderno + 1;
+
+                sequentialRecord.orderno = targetedProgressiveOrder;
+                sequentialRecord.last_used_date = today;
+                await db.UpdateAsync(sequentialRecord, tx);
+            }
+
+            string sn = !string.IsNullOrWhiteSpace(masterConfig.shortname)
+                ? masterConfig.shortname.Trim().ToUpper()
+                : (!string.IsNullOrWhiteSpace(tenantcode) ? tenantcode[..Math.Min(3, tenantcode.Length)].ToUpper() : "INV");
+
+            string period = BuildInvPeriod(masterConfig, today);
+            int pad = masterConfig.digits > 0 ? masterConfig.digits : 4;
+            string orderStr = targetedProgressiveOrder.ToString($"D{pad}");
+
+            string finalBillNo;
+            if (!string.IsNullOrWhiteSpace(masterConfig.prefix_format))
+            {
+                finalBillNo = masterConfig.prefix_format
+                    .Replace("{PREFIX}", sn, StringComparison.OrdinalIgnoreCase)
+                    .Replace("{SHORTNAME}", sn, StringComparison.OrdinalIgnoreCase)
+                    .Replace("{ORDER}", orderStr, StringComparison.OrdinalIgnoreCase)
+                    .Replace("{SNO}", orderStr, StringComparison.OrdinalIgnoreCase)
+                    .Replace("{PERIOD}", period, StringComparison.OrdinalIgnoreCase)
+                    .Replace("{BRANCH}", branchReference?.ToString() ?? "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("{COUNTER}", counterReference?.ToString() ?? "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("{WH}", warehouseReference?.ToString() ?? "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("{WAREHOUSE}", warehouseReference?.ToString() ?? "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("{YEAR}", today.Year.ToString(), StringComparison.OrdinalIgnoreCase);
+            }
+            else
+            {
+                string prefix = sn;
+                if (masterConfig.allbranch != true && branchReference.HasValue)
+                    prefix += $"{branchReference.Value}";
+                if (masterConfig.allcounter != true && counterReference.HasValue)
+                    prefix += $"-{counterReference.Value}";
+                if (masterConfig.allwarehouse != true && warehouseReference.HasValue)
+                    prefix += $"-W{warehouseReference.Value}";
+
+                finalBillNo = !string.IsNullOrEmpty(period)
+                    ? $"{prefix}/{orderStr}/{period}"
+                    : $"{prefix}/{orderStr}";
+            }
+
+            try
+            {
+                await db.ExecuteAsync(
+                    "UPDATE inv_billno_sequence SET snoprint = @finalBillNo WHERE bncode = @bncode AND tenantcode = @tenantcode",
+                    new { finalBillNo, bncode = masterConfig.bncode, tenantcode }, tx);
+            }
+            catch { }
+
+            return finalBillNo;
+        }
+
+        private async Task<(bool useNewSeq, string mode)> GetInventoryBillSeqSetting(string tenantcode, int? bhcode)
+        {
+            try
+            {
+                using var hmsDb = new NpgsqlConnection(_hmsCon);
+                string sql = @"
+                    SELECT use_inventory_billno_sequence, inventory_bill_seq_mode
+                    FROM lab_settings
+                    WHERE tenant_code = @tenantcode AND deleted = false
+                      AND (bh_code = @bhcode OR bh_code = 0 OR bh_code IS NULL)
+                    ORDER BY CASE WHEN bh_code = @bhcode THEN 1 ELSE 2 END
+                    LIMIT 1";
+
+                var res = await hmsDb.QueryFirstOrDefaultAsync<dynamic>(sql, new { tenantcode, bhcode });
+                if (res != null)
+                {
+                    bool? flag = res.use_inventory_billno_sequence != null ? Convert.ToBoolean(res.use_inventory_billno_sequence) : null;
+                    string mode = res.inventory_bill_seq_mode != null ? Convert.ToString(res.inventory_bill_seq_mode).Trim().ToUpper() : "";
+
+                    // If flag is explicitly true OR mode indicates new sequence ("NEW", "NOW", "CONFIG", "CUSTOM", "AS PER NOW")
+                    if (flag == true || mode == "NEW" || mode == "NOW" || mode == "CONFIG" || mode == "CUSTOM" || mode == "AS PER NOW")
+                    {
+                        return (true, string.IsNullOrEmpty(mode) ? "NEW" : mode);
+                    }
+
+                    if (flag == false || mode == "OLD")
+                    {
+                        return (false, "OLD");
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback to false / "OLD" if column or table not present yet
+            }
+
+            return (false, "OLD");
+        }
+
+        private async Task<string> GenerateSalesBillNo(IDbConnection conn, IDbTransaction trans, sales_request request)
+        {
+            string tenantcode = request.master?.tenantcode ?? "";
+
+            int? bhcode = request.master?.bh_code.HasValue == true && request.master.bh_code.Value > 0
+                ? request.master.bh_code.Value
+                : (int.TryParse(request.master?.branchcode, out int bhParsed) && bhParsed > 0 ? bhParsed : (int?)null);
+
+            // Check setting in lab_settings: whether to follow OLD sequence or as per now (NEW/CONFIG)
+            var (useNewSeq, _) = await GetInventoryBillSeqSetting(tenantcode, bhcode);
+            if (!useNewSeq)
+            {
+                // Setting configured to follow OLD sequence
+                return await GetNextSalesBillNo(conn, trans, tenantcode);
+            }
+
+            int? cntcode = request.master?.cntcode.HasValue == true && request.master.cntcode.Value > 0
+                ? (int)request.master.cntcode.Value
+                : (int?)null;
+
+            long? whcode = null;
+            if (request.details != null && request.details.Any(d => d.warehousecode.HasValue && d.warehousecode.Value > 0))
+            {
+                whcode = request.details.First(d => d.warehousecode.HasValue && d.warehousecode.Value > 0).warehousecode;
+            }
+            else if (!string.IsNullOrWhiteSpace(request.master?.warehousefield) && long.TryParse(request.master.warehousefield, out long whParsed) && whParsed > 0)
+            {
+                whcode = whParsed;
+            }
+
+            var npgsqlTx = trans as Npgsql.NpgsqlTransaction;
+            const string savepointName = "sp_inv_billno_probe";
+
+            if (npgsqlTx != null)
+                await npgsqlTx.SaveAsync(savepointName);
+
+            try
+            {
+                var cfg = await ResolveInvBillNoConfig(conn, trans, tenantcode, bhcode, cntcode, whcode);
+                if (cfg != null)
+                {
+                    string seqBillNo = await GetNextInvSequenceNumber(conn, trans, cfg, bhcode, cntcode, whcode, tenantcode);
+                    if (request.master != null)
+                        request.master.bncode = cfg.bncode;
+
+                    if (npgsqlTx != null)
+                        await npgsqlTx.ReleaseAsync(savepointName);
+
+                    return seqBillNo;
+                }
+
+                if (npgsqlTx != null)
+                    await npgsqlTx.ReleaseAsync(savepointName);
+            }
+            catch
+            {
+                if (npgsqlTx != null)
+                    await npgsqlTx.RollbackAsync(savepointName);
+            }
+
+            // Fallback to existing year-based sequential numbering
+            return await GetNextSalesBillNo(conn, trans, tenantcode);
+        }
+
+        public async Task<(string status, InvBillNoMaster? data)> CreateInvBillNoConfig(InvBillNoMaster req, string tenantcode)
+        {
+            using var db = new NpgsqlConnection(con);
+            await db.OpenAsync();
+            using var tx = await db.BeginTransactionAsync();
+            try
+            {
+                req.tenantcode = tenantcode;
+                req.entereddate = DateTime.UtcNow;
+                req.deleted = false;
+
+                await db.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtext(@lockKey))", new { lockKey = $"inv_bn_{tenantcode}" }, tx);
+
+                long nextCode = await db.ExecuteScalarAsync<long>(
+                    "SELECT COALESCE(MAX(bncode), 0) + 1 FROM inv_billno_master WHERE tenantcode = @t",
+                    new { t = tenantcode }, tx);
+
+                req.bncode = nextCode;
+
+                await db.ExecuteAsync(@"
+                    INSERT INTO inv_billno_master
+                    (bncode, name, shortname, prefix_format, orderno, digits, bhcode, cntcode, warehousecode,
+                     allbranch, allcounter, allwarehouse, isdefault,
+                     restartfinancialyear, restartcalendaryear, restartmonthly, restartdaily,
+                     deleted, tenantcode, usercode, entereddate)
+                    VALUES
+                    (@bncode, @name, @shortname, @prefix_format, @orderno, @digits, @bhcode, @cntcode, @warehousecode,
+                     @allbranch, @allcounter, @allwarehouse, @isdefault,
+                     @restartfinancialyear, @restartcalendaryear, @restartmonthly, @restartdaily,
+                     false, @tenantcode, @usercode, @entereddate)",
+                    req, tx);
+
+                await tx.CommitAsync();
+                return ("SUCCESS", req);
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return ($"Error creating inventory bill no config: {ex.Message}", null);
+            }
+        }
+
+        public async Task<(string status, InvBillNoMaster? data)> UpdateInvBillNoConfig(InvBillNoMaster req, string tenantcode)
+        {
+            using var db = new NpgsqlConnection(con);
+            await db.OpenAsync();
+            using var tx = await db.BeginTransactionAsync();
+            try
+            {
+                var existing = await db.QueryFirstOrDefaultAsync<InvBillNoMaster>(
+                    "SELECT * FROM inv_billno_master WHERE bncode = @bncode AND tenantcode = @t AND deleted = false FOR UPDATE",
+                    new { bncode = req.bncode, t = tenantcode }, tx);
+
+                if (existing == null)
+                    return ("Configuration not found.", null);
+
+                req.tenantcode = tenantcode;
+                req.modifieddate = DateTime.UtcNow;
+
+                await db.ExecuteAsync(@"
+                    UPDATE inv_billno_master
+                    SET name = @name,
+                        shortname = @shortname,
+                        prefix_format = @prefix_format,
+                        orderno = @orderno,
+                        digits = @digits,
+                        bhcode = @bhcode,
+                        cntcode = @cntcode,
+                        warehousecode = @warehousecode,
+                        allbranch = @allbranch,
+                        allcounter = @allcounter,
+                        allwarehouse = @allwarehouse,
+                        isdefault = @isdefault,
+                        restartfinancialyear = @restartfinancialyear,
+                        restartcalendaryear = @restartcalendaryear,
+                        restartmonthly = @restartmonthly,
+                        restartdaily = @restartdaily,
+                        modifieddate = @modifieddate
+                    WHERE bncode = @bncode AND tenantcode = @tenantcode",
+                    req, tx);
+
+                await tx.CommitAsync();
+                return ("SUCCESS", req);
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return ($"Error updating inventory bill no config: {ex.Message}", null);
+            }
+        }
+
+        public async Task<IEnumerable<InvBillNoMaster>> GetInvBillNoConfigs(
+            string tenantcode, int? bhcode = null, int? cntcode = null, long? warehousecode = null)
+        {
+            using var db = new NpgsqlConnection(con);
+            return await db.QueryAsync<InvBillNoMaster>(@"
+                SELECT *
+                FROM inv_billno_master
+                WHERE tenantcode = @tenantcode
+                  AND deleted = false
+                  AND (@bhcode IS NULL OR bhcode = @bhcode OR allbranch = true)
+                  AND (@cntcode IS NULL OR cntcode = @cntcode OR allcounter = true)
+                  AND (@warehousecode IS NULL OR warehousecode = @warehousecode OR allwarehouse = true)
+                ORDER BY bncode ASC",
+                new { tenantcode, bhcode, cntcode, warehousecode });
+        }
+
+        public async Task<InvBillNoMaster?> GetInvBillNoConfigByCode(long bncode, string tenantcode)
+        {
+            using var db = new NpgsqlConnection(con);
+            return await db.QueryFirstOrDefaultAsync<InvBillNoMaster>(@"
+                SELECT *
+                FROM inv_billno_master
+                WHERE bncode = @bncode AND tenantcode = @tenantcode AND deleted = false
+                LIMIT 1",
+                new { bncode, tenantcode });
+        }
+
+        public async Task<string> DeleteInvBillNoConfig(long bncode, string tenantcode)
+        {
+            using var db = new NpgsqlConnection(con);
+            int rows = await db.ExecuteAsync(@"
+                UPDATE inv_billno_master
+                SET deleted = true, modifieddate = now()
+                WHERE bncode = @bncode AND tenantcode = @tenantcode",
+                new { bncode, tenantcode });
+
+            return rows > 0 ? "SUCCESS" : "Configuration not found";
+        }
+
         public async Task<string> InsertSales(sales_request request)
         {
             var (shiftError, cnttid) = await ResolveSalesShift(request.master, request.master.tenantcode!);
@@ -3056,10 +3485,10 @@ string tenantcode)
                     try
                     {
                         //========================================
-                        // Generate Bill Number
+                        // Generate Bill Number (Branch, Counter & Warehouse-wise configuration)
                         //========================================
-                        string generatedBillNo = await GetNextSalesBillNo(
-                            conn, trans, request.master.tenantcode);
+                        string generatedBillNo = await GenerateSalesBillNo(
+                            conn, trans, request);
 
                         string billno = generatedBillNo.StartsWith("BILL", StringComparison.OrdinalIgnoreCase)
                             ? generatedBillNo.Substring(4)

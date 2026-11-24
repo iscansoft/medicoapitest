@@ -344,6 +344,33 @@ namespace medico_backend.Controller
             return Ok(result);
         }
 
+        // GET /api/HmsBilling/reports/fast-collection-summary
+        // GET /api/HmsBilling/reports/efficient-collection
+        [HttpGet("reports/fast-collection-summary")]
+        [HttpGet("reports/efficient-collection")]
+        [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(HmsFastCollectionSummaryResponse))]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> GetFastCollectionSummary(
+            [FromQuery] DateTime fromdate,
+            [FromQuery] DateTime todate,
+            [FromQuery] int? bhcode,
+            [FromQuery] int? cntcode,
+            [FromQuery] int? dcode)
+        {
+            var tenant = GetTenantFromHeader() ?? GetTenantCode();
+            if (string.IsNullOrEmpty(tenant))
+                return BadRequest(new { message = "tenant_code header is required." });
+
+            if (fromdate == default || todate == default)
+                return BadRequest(new { message = "fromdate and todate are required." });
+            if (todate.Date < fromdate.Date)
+                return BadRequest(new { message = "todate cannot be earlier than fromdate." });
+
+            var result = await _billingService.GetFastCollectionSummary(
+                fromdate, todate, bhcode, cntcode, dcode, tenant);
+            return Ok(result);
+        }
+
         // GET /api/HmsBilling/reports/accounts-summary
         // GET /api/Billing/reports/accounts-summary
         // GET /api/Billing/reports/accounts-clear-summary

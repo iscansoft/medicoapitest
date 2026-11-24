@@ -1372,4 +1372,74 @@ namespace medico_backend.Model
         // Department-wise summary (OP, IP with advance, Lab, Scan, etc. each with paymodes)
         public List<HmsOpCategoryAmountRow> department_summary { get; set; } = new();
     }
+
+    public class HmsHospitalCollectionSummary
+    {
+        public int bill_count { get; set; }
+        public int visit_count { get; set; }
+        public double gross_amount { get; set; }
+        public double discount_amount { get; set; }
+        public double net_amount { get; set; }
+        public double collected_amount { get; set; }
+        public double due_amount { get; set; }
+        public double advance_adjusted { get; set; }
+        public double advance_collected { get; set; }
+        public double advance_refunded { get; set; }
+        public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();
+        public List<HmsOldDueClearedBillRow> due_cleared_bills { get; set; } = new();
+        public List<HmsAdvanceCollectedDetail> advance_collected_bills { get; set; } = new();
+        public List<HmsAdvanceUsedDetail> advance_used_bills { get; set; } = new();
+        public List<HmsAdvanceRefundedDetail> advance_refunded_bills { get; set; } = new();
+    }
+
+    public class HmsPharmacyCollectionSummary
+    {
+        public int bill_count { get; set; }
+        public int visit_count { get; set; }
+        public double gross_amount { get; set; }
+        public double discount_amount { get; set; }
+        public double net_amount { get; set; }
+        public double collected_amount { get; set; }
+        public double due_amount { get; set; }
+        public double refund_amount { get; set; }
+        public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();
+        public List<HmsOpPaymodeAmount> sales_return_by_paymode { get; set; } = new();
+        public List<HmsOldDueClearedBillRow> due_cleared_bills { get; set; } = new();
+        public List<HmsSalesReturnDetail> sales_return_bills { get; set; } = new();
+    }
+
+    public class HmsFastCollectionSummaryResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public int? bhcode { get; set; }
+        public int? cntcode { get; set; }
+        public int? dcode { get; set; }
+
+        public HmsHospitalCollectionSummary hospital { get; set; } = new();
+        public HmsPharmacyCollectionSummary pharmacy { get; set; } = new();
+
+        public int total_bills { get; set; }
+        public int total_visits { get; set; }
+        public double total_gross { get; set; }
+        public double total_discount { get; set; }
+        public double total_net { get; set; }
+        public double total_collected { get; set; }
+        public double total_due_cleared { get; set; }
+        public double due_cleared_today { get; set; }
+        public double total_advance_collected { get; set; }
+        public double total_advance_used { get; set; }
+        public double total_advance_refunded { get; set; }
+        public double total_sales_return { get; set; }
+        public double net_counter_collection { get; set; }
+
+        public List<HmsOpPaymodeAmount> paymode_totals { get; set; } = new();
+        public List<HmsOpPaymodeAmount> due_cleared_by_paymode { get; set; } = new();
+        public List<HmsOpPaymodeAmount> sales_return_by_paymode { get; set; } = new();
+        public List<HmsOldDueClearedBillRow> due_cleared_bills { get; set; } = new();
+        public List<HmsSalesReturnDetail> sales_return_bills { get; set; } = new();
+        public List<HmsAdvanceCollectedDetail> advance_collected_bills { get; set; } = new();
+        public List<HmsAdvanceUsedDetail> advance_used_bills { get; set; } = new();
+        public List<HmsAdvanceRefundedDetail> advance_refunded_bills { get; set; } = new();
+    }
 }

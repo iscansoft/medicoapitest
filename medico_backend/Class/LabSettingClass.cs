@@ -70,6 +70,9 @@ namespace medico_backend.Class
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS show_dob_address_in_quick_register BOOLEAN DEFAULT false;
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS show_all_status_patients BOOLEAN DEFAULT false;
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS op_status_order_start_with_booking BOOLEAN DEFAULT false;
+                    ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS use_inventory_billno_sequence BOOLEAN DEFAULT false;
+                    ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS inventory_bill_seq_mode VARCHAR(20) DEFAULT 'OLD';
+                    ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS is_pharmacy_payment_required BOOLEAN DEFAULT false;
                     
                 ";
                 await db.ExecuteAsync(sql);

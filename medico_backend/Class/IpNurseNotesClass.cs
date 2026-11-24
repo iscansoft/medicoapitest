@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using medico_backend.Model;
 using Npgsql;
 using System.Data;
@@ -645,21 +645,9 @@ namespace medico_backend.Class
                     data.sno
                 });
 
-            // If notes for this admission are already authorized, immediately push to pharmacy queue
-            bool isAuthorized = await db.ExecuteScalarAsync<bool>(@"
-                SELECT COALESCE(is_authorized, false)
-                FROM ip_nurse_note_authorization
-                WHERE ip_id = @ip_id AND tenant_code = @tenant_code
-                LIMIT 1",
-                new { req.ip_id, tenant_code });
-
-            string pharmacyTag = "";
-            if (isAuthorized)
-            {
-                pharmacyTag = await SendMedicinesToPharmacy(db, req.ip_id, tenant_code);
-            }
-
-            return $"Success|Id:{data.med_id}" + pharmacyTag;
+            // New items stay pending (sent_to_pharmacy = false) until the nurse
+            // clicks Authorize again — no auto-send here.
+            return $"Success|Id:{data.med_id}";
         }
 
         // Save multiple prescription items at once in CaseSheet format
@@ -762,21 +750,8 @@ namespace medico_backend.Class
 
                 tx.Commit();
 
-                // If nurse notes for this admission are already authorized, immediately send to pharmacy
-                bool isAuthorized = await db.ExecuteScalarAsync<bool>(@"
-                    SELECT COALESCE(is_authorized, false)
-                    FROM ip_nurse_note_authorization
-                    WHERE ip_id = @ip_id AND tenant_code = @tenant_code
-                    LIMIT 1",
-                    new { req.ip_id, tenant_code });
-
-                string pharmacyTag = "";
-                if (isAuthorized)
-                {
-                    pharmacyTag = await SendMedicinesToPharmacy(db, req.ip_id, tenant_code);
-                }
-
-                return $"Success|Inserted:{insertedIds.Count}|PrCode:{prCode}" + pharmacyTag;
+                // Items stay pending until Authorize is clicked again — no auto-send.
+                return $"Success|Inserted:{insertedIds.Count}|PrCode:{prCode}";
             }
             catch (Exception ex)
             {
