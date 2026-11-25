@@ -67,13 +67,8 @@ namespace medico_backend.Class
                 if (currentShift == null)
                     return ("Selected billing counter shift session is not open.", null);
 
-                // Fetch Sequential Master Record Configurations 
-                var masterBillConfig = await ResolveBillNoConfig(db, tx, tenantCode, req.enteredbhcode, req.cntcode, isReceipt: false);
-                if (masterBillConfig == null)
-                    return ("Bill Number sequential configuration master rule not found.", null);
-
-                // Generate Bill sequence and barcode numbers
-                var billNumInfo = await GetNextSequenceNumber(db, tx, masterBillConfig.bncode, req.enteredbhcode ?? 0, req.cntcode ?? 0, tenantCode);
+                // Generate Bill sequence and barcode numbers (as per LIMS backend sequence engine)
+                var billNumInfo = await GetNextNumber(db, tx, tenantCode, req.enteredbhcode, req.cntcode, DateTime.UtcNow, isSampleNo: true);
 
                 requestGuid = Guid.NewGuid().ToString();
                 double lineGrossTotal = req.items.Sum(x => (x.amount ?? 0));
@@ -649,179 +644,283 @@ namespace medico_backend.Class
             return totalActuallyUsed;
         }
 
-        private static async Task<HmsBillNoMaster?> ResolveBillNoConfig(
-     IDbConnection db, IDbTransaction tx, string tenantCode,
-     int? bhcode, int? cntcode, bool isReceipt)
+        // ────────────────────────────────────────────────────────────────────────
+        // SEQUENCE ENGINE (as per LIMS Backend)
+        // ────────────────────────────────────────────────────────────────────────
+        private const long ReceiptSeqOffset = 1_000_000_000L;
+
+        private static decimal SeqKey(decimal bncode, bool isSampleNo) =>
+            isSampleNo ? bncode : bncode + ReceiptSeqOffset;
+
+        private static bool? _hasBillNoMappingTable = null;
+
+        private static async Task<bool> CheckBillNoMappingExists(IDbConnection db, IDbTransaction tx)
         {
-            string flagColumn = isReceipt ? "isreceiptno" : "issampleno";
-            HmsBillNoMaster? cfg = null;
-
-            var npgsqlTx = tx as Npgsql.NpgsqlTransaction;
-            const string savepointName = "sp_billno_mapping_probe";
-
-            if (npgsqlTx != null)
-                await npgsqlTx.SaveAsync(savepointName);
+            if (_hasBillNoMappingTable.HasValue)
+                return _hasBillNoMappingTable.Value;
 
             try
             {
-                cfg = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>($@"
-            SELECT bm.*
-            FROM billno_master bm
-            INNER JOIN billno_mapping map
-                    ON map.bncode = bm.bncode AND map.tenant_code = bm.tenant_code
-            WHERE bm.tenant_code = @t
-              AND bm.{flagColumn} = true
-              AND bm.deleted  = false
-              AND map.deleted = false
-              AND map.tenant_code = @t
-              AND (map.bhcode  = @bh OR (map.bhcode  IS NULL AND @bh IS NULL))
-              AND (map.cntcode = @cn OR (map.cntcode IS NULL AND @cn IS NULL))
-            ORDER BY
-                CASE
-                    WHEN map.bhcode IS NOT NULL AND map.cntcode IS NOT NULL THEN 1
-                    WHEN map.bhcode IS NOT NULL AND map.cntcode IS NULL     THEN 2
-                    WHEN map.bhcode IS NULL     AND map.cntcode IS NULL     THEN 3
-                    ELSE 4
-                END, bm.orderno
-            LIMIT 1 FOR UPDATE",
-                    new { t = tenantCode, bh = bhcode, cn = cntcode }, tx);
-
-                if (npgsqlTx != null)
-                    await npgsqlTx.ReleaseAsync(savepointName);
+                bool exists = await db.ExecuteScalarAsync<bool>(
+                    "SELECT (to_regclass('billno_mapping') IS NOT NULL);", transaction: tx);
+                _hasBillNoMappingTable = exists;
+                return exists;
             }
             catch
             {
-                // Roll back ONLY to the savepoint — the outer transaction stays alive and usable.
+                return false;
+            }
+        }
+
+        private static async Task<HmsBillNoMaster> ResolveConfig(
+            IDbConnection db, IDbTransaction tx,
+            string tenantCode, int? bhcode, decimal? cntcode, bool isSampleNo)
+        {
+            string flag = isSampleNo ? "issampleno = true" : "isreceiptno = true";
+            HmsBillNoMaster? cfg = null;
+
+            if (await CheckBillNoMappingExists(db, tx))
+            {
+                var npgsqlTx = tx as Npgsql.NpgsqlTransaction;
+                const string savepointName = "sp_resolve_mapping_probe";
                 if (npgsqlTx != null)
-                    await npgsqlTx.RollbackAsync(savepointName);
-                cfg = null;
+                    await npgsqlTx.SaveAsync(savepointName);
+
+                try
+                {
+                    cfg = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>($@"
+                        SELECT bm.*
+                        FROM billno_master bm
+                        INNER JOIN billno_mapping map
+                                ON map.bncode = bm.bncode AND map.tenant_code = bm.tenant_code
+                        WHERE bm.tenant_code = @t
+                          AND bm.{flag}
+                          AND bm.deleted  = false
+                          AND map.deleted = false
+                          AND map.tenant_code = @t
+                          AND (map.bhcode  = @bh OR (map.bhcode  IS NULL AND @bh IS NULL))
+                          AND (map.cntcode = @cn OR (map.cntcode IS NULL AND @cn IS NULL))
+                        ORDER BY
+                            CASE
+                                WHEN map.bhcode IS NOT NULL AND map.cntcode IS NOT NULL THEN 1
+                                WHEN map.bhcode IS NOT NULL AND map.cntcode IS NULL     THEN 2
+                                WHEN map.bhcode IS NULL     AND map.cntcode IS NULL     THEN 3
+                                ELSE 4
+                            END, bm.orderno
+                        LIMIT 1 FOR UPDATE",
+                        new { t = tenantCode, bh = bhcode, cn = cntcode }, tx);
+
+                    if (npgsqlTx != null)
+                        await npgsqlTx.ReleaseAsync(savepointName);
+                }
+                catch
+                {
+                    if (npgsqlTx != null)
+                        await npgsqlTx.RollbackAsync(savepointName);
+                    cfg = null;
+                }
             }
 
-            cfg ??= await ResolveBillNoConfigLegacy(db, tx, tenantCode, bhcode, cntcode, isReceipt);
+            cfg ??= await ResolveConfigLegacy(db, tx, tenantCode, bhcode, cntcode, isSampleNo);
+
+            if (cfg == null && !isSampleNo)
+            {
+                // Fall back to yearly receipt config if no specific receipt config was mapped/found
+                cfg = await GetOrCreateYearlyReceiptConfig(db, tx, tenantCode, bhcode, (int?)cntcode);
+            }
+
+            if (cfg == null)
+                throw new InvalidOperationException(
+                    $"No billno_master configuration found for " +
+                    $"{(isSampleNo ? "issampleno" : "isreceiptno")}. " +
+                    $"tenant={tenantCode} bhcode={bhcode} cntcode={cntcode}.");
             return cfg;
+        }
+
+        private static async Task<HmsBillNoMaster?> ResolveConfigLegacy(
+            IDbConnection db, IDbTransaction tx,
+            string tenantCode, int? bhcode, decimal? cntcode, bool isSampleNo)
+        {
+            string flag = isSampleNo ? "issampleno=true" : "isreceiptno=true";
+            HmsBillNoMaster? cfg = null;
+
+            if (bhcode.HasValue && cntcode.HasValue)
+                cfg = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
+                    $@"SELECT * FROM billno_master
+                       WHERE tenant_code=@t AND {flag} AND deleted=false
+                         AND (allbranch IS NULL OR allbranch=false)
+                         AND (allcounter IS NULL OR allcounter=false)
+                         AND bhcode=@bh AND cntcode=@cn
+                       LIMIT 1 FOR UPDATE",
+                    new { t = tenantCode, bh = bhcode.Value, cn = cntcode.Value }, tx);
+
+            if (cfg == null && bhcode.HasValue)
+                cfg = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
+                    $@"SELECT * FROM billno_master
+                       WHERE tenant_code=@t AND {flag} AND deleted=false
+                         AND (allbranch IS NULL OR allbranch=false)
+                         AND allcounter=true AND bhcode=@bh
+                       LIMIT 1 FOR UPDATE",
+                    new { t = tenantCode, bh = bhcode.Value }, tx);
+
+            if (cfg == null && bhcode.HasValue)
+                cfg = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
+                    $@"SELECT * FROM billno_master
+                       WHERE tenant_code=@t AND {flag} AND deleted=false
+                         AND (allbranch IS NULL OR allbranch=false)
+                         AND bhcode=@bh
+                       ORDER BY orderno LIMIT 1 FOR UPDATE",
+                    new { t = tenantCode, bh = bhcode.Value }, tx);
+
+            cfg ??= await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
+                $@"SELECT * FROM billno_master
+                   WHERE tenant_code=@t AND {flag} AND deleted=false AND allbranch=true
+                   LIMIT 1 FOR UPDATE",
+                new { t = tenantCode }, tx);
+
+            cfg ??= await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
+                $@"SELECT * FROM billno_master
+                   WHERE tenant_code=@t AND {flag} AND deleted=false
+                   ORDER BY isdefault DESC NULLS LAST, entereddate DESC
+                   LIMIT 1 FOR UPDATE",
+                new { t = tenantCode }, tx);
+
+            return cfg;
+        }
+
+        private static async Task<HmsBillNoSequence> GetOrCreateSeq(
+            IDbConnection db, IDbTransaction tx,
+            decimal bncode, int? bhcode, decimal? cntcode, string tenantCode, bool isSampleNo)
+        {
+            decimal key = SeqKey(bncode, isSampleNo);
+
+            var row = await db.QueryFirstOrDefaultAsync<HmsBillNoSequence>(
+                @"SELECT * FROM billno_sequence
+          WHERE bncode = @bn AND tenant_code = @t
+            AND (bhcode  = @bh  OR (bhcode  IS NULL AND @bh  IS NULL))
+            AND (cntcode = @cn  OR (cntcode IS NULL AND @cn  IS NULL))
+          FOR UPDATE",
+                new { bn = key, t = tenantCode, bh = bhcode, cn = cntcode }, tx);
+
+            if (row != null) return row;
+
+            var newRow = new HmsBillNoSequence
+            {
+                bncode = key,
+                bhcode = bhcode,
+                cntcode = cntcode,
+                orderno = 0,
+                last_used_date = null,
+                tenant_code = tenantCode
+            };
+            newRow.seq_id = await db.InsertAsync(newRow, tx);
+            return newRow;
+        }
+
+        private async Task<HmsNumberResult> GetNextNumber(
+            IDbConnection db, IDbTransaction tx,
+            string tenantCode, int? bhcode, decimal? cntcode,
+            DateTime billingTime, bool isSampleNo)
+        {
+            // 0. Serialize numbering per tenant + kind until COMMIT/ROLLBACK
+            await db.ExecuteAsync(
+                "SELECT pg_advisory_xact_lock(hashtextextended(@k, 0))",
+                new { k = $"{tenantCode}|{(isSampleNo ? "S" : "R")}" }, tx);
+
+            var cfg = await ResolveConfig(db, tx, tenantCode, bhcode, cntcode, isSampleNo);
+            int? seqBh = cfg.allbranch == true ? (int?)null : bhcode;
+            decimal? seqCnt = (cfg.allbranch == true || cfg.allcounter == true) ? (decimal?)null : cntcode;
+
+            var seq = await GetOrCreateSeq(db, tx, cfg.bncode, seqBh, seqCnt, tenantCode, isSampleNo);
+            var today = billingTime.Date;
+            int next = ComputeNext(cfg, seq, today);
+
+            string sn = cfg.shortname ?? tenantCode[..Math.Min(3, tenantCode.Length)].ToUpper();
+            string period = BuildPeriod(cfg, today);
+            string prefix = cfg.allbranch == true ? sn
+                          : cfg.allcounter == true ? $"{sn}{bhcode}"
+                          : $"{sn}{bhcode}-{cntcode}";
+
+            // 1. Never hand out a number that already exists (self-heals if the counter is behind)
+            string snoprint;
+            for (int i = 0; ; i++)
+            {
+                snoprint = $"{prefix}/{next:D3}/{period}";
+
+                bool taken = isSampleNo
+                    ? await db.ExecuteScalarAsync<bool>(
+                        @"SELECT EXISTS(SELECT 1 FROM lab_request_master
+                                WHERE tenant_code=@t AND requestsnoprint=@s)",
+                        new { t = tenantCode, s = snoprint }, tx)
+                    : await db.ExecuteScalarAsync<bool>(
+                        @"SELECT EXISTS(SELECT 1 FROM receipt_master
+                                WHERE tenant_code=@t AND receiptsnoprint=@s)",
+                        new { t = tenantCode, s = snoprint }, tx);
+
+                if (!taken) break;
+                if (i >= 100) throw new InvalidOperationException($"Cannot allocate a unique number for {snoprint}");
+                next++;
+            }
+
+            string barcode = $"{sn}{bhcode}{cntcode}{today:yyyyMMdd}{next:D5}";
+
+            object dateParam = (seq.last_used_date is string) ? (object)today.ToString("dd-MM-yyyy") : today;
+            await db.ExecuteAsync(
+                "UPDATE billno_sequence SET orderno=@o, last_used_date=@d WHERE seq_id=@id",
+                new { o = next, d = dateParam, id = seq.seq_id }, tx);
+
+            return new HmsNumberResult
+            {
+                sno = next,
+                snoprint = snoprint,
+                barcode = barcode,
+                used_bncode = cfg.bncode,
+                cfg = cfg
+            };
+        }
+
+        private static int ComputeNext(HmsBillNoMaster cfg, HmsBillNoSequence seq, DateTime today)
+        {
+            int current = seq.orderno;
+            var last = seq.LastUsedDateTime;
+            if (last == null) return cfg.orderno > 0 ? cfg.orderno : 1;
+            var lastDate = last.Value.Date;
+            if (cfg.restartdaily == true && lastDate < today) current = 0;
+            else if (cfg.restartmonthly == true && (lastDate.Year != today.Year || lastDate.Month != today.Month)) current = 0;
+            else if (cfg.restartfinancialyear == true && FY(lastDate) != FY(today)) current = 0;
+            else if (cfg.restartcalendaryear == true && lastDate.Year != today.Year) current = 0;
+            return current + 1;
+        }
+
+        private static int FY(DateTime d) => d.Month >= 4 ? d.Year : d.Year - 1;
+
+        // Backward compatibility wrappers
+        private static async Task<HmsBillNoMaster?> ResolveBillNoConfig(
+            IDbConnection db, IDbTransaction tx, string tenantCode,
+            int? bhcode, int? cntcode, bool isReceipt)
+        {
+            try
+            {
+                return await ResolveConfig(db, tx, tenantCode, bhcode, cntcode, !isReceipt);
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static async Task<HmsBillNoMaster?> ResolveBillNoConfigLegacy(
             IDbConnection db, IDbTransaction tx, string tenantCode,
             int? bhcode, int? cntcode, bool isReceipt)
         {
-            string flagColumn = isReceipt ? "isreceiptno" : "issampleno";
-            HmsBillNoMaster? cfg = null;
-
-            if (bhcode.HasValue && cntcode.HasValue)
-                cfg = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
-                    $@"SELECT * FROM billno_master
-               WHERE tenant_code=@t AND {flagColumn} = true AND deleted=false
-                 AND (allbranch IS NULL OR allbranch=false)
-                 AND (allcounter IS NULL OR allcounter=false)
-                 AND bhcode=@bh AND cntcode=@cn
-               ORDER BY isdefault DESC NULLS LAST, entereddate DESC
-               LIMIT 1 FOR UPDATE",
-                    new { t = tenantCode, bh = bhcode.Value, cn = cntcode.Value }, tx);
-
-            if (cfg == null && bhcode.HasValue)
-                cfg = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
-                    $@"SELECT * FROM billno_master
-               WHERE tenant_code=@t AND {flagColumn} = true AND deleted=false
-                 AND (allbranch IS NULL OR allbranch=false) AND allcounter=true AND bhcode=@bh
-               ORDER BY isdefault DESC NULLS LAST, entereddate DESC
-               LIMIT 1 FOR UPDATE",
-                    new { t = tenantCode, bh = bhcode.Value }, tx);
-
-            cfg ??= await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
-                $@"SELECT * FROM billno_master
-           WHERE tenant_code=@t AND {flagColumn} = true AND deleted=false
-             AND allbranch=true AND allcounter=true
-           ORDER BY isdefault DESC NULLS LAST, entereddate DESC
-           LIMIT 1 FOR UPDATE",
-                new { t = tenantCode }, tx);
-
-            return cfg;
+            return await ResolveConfigLegacy(db, tx, tenantCode, bhcode, cntcode, !isReceipt);
         }
 
-        // ────────────────────────────────────────────────────────────────────────
-        // GetNextSequenceNumber — locks (or creates) the billno_sequence row and
-        // advances/restarts the running number based on masterConfig's restart*
-        // flag. Standard LIMS period formatting & barcode generation applied.
-        // ────────────────────────────────────────────────────────────────────────
         private async Task<HmsNumberResult> GetNextSequenceNumber(
             IDbConnection db, IDbTransaction tx, decimal engineCode,
             int branchReference, int counterReference, string tenantCode)
         {
-            var masterConfig = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
-                "SELECT * FROM billno_master WHERE bncode = @engineCode AND tenant_code = @tenantCode",
-                new { engineCode, tenantCode }, tx);
-
-            if (masterConfig == null)
-                throw new InvalidOperationException($"Billno master configuration bncode={engineCode} not found.");
-
-            int? seqBhKey = masterConfig.allbranch == true ? (int?)null : branchReference;
-            decimal? seqCntKey = (masterConfig.allbranch == true || masterConfig.allcounter == true)
-                ? (decimal?)null
-                : counterReference;
-
-            // ── Serialize concurrent callers for this EXACT sequence key ──────────
-            string sequenceLockKey = $"seq|{tenantCode}|{engineCode}|{seqBhKey?.ToString() ?? "ALL"}|{seqCntKey?.ToString() ?? "ALL"}";
-            await db.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtext(@lockKey))", new { lockKey = sequenceLockKey }, tx);
-
-            var sequentialRecord = await db.QueryFirstOrDefaultAsync<HmsBillNoSequence>(
-                @"SELECT seq_id, bncode, bhcode, cntcode, orderno,
-                 last_used_date::timestamp AS last_used_date,
-                 tenant_code, snoprint
-          FROM billno_sequence
-          WHERE bncode = @engineCode AND tenant_code = @tenantCode
-            AND (bhcode  = @seqBh  OR (bhcode  IS NULL AND @seqBh  IS NULL))
-            AND (cntcode = @seqCnt OR (cntcode IS NULL AND @seqCnt IS NULL))
-          FOR UPDATE",
-                new { engineCode, tenantCode, seqBh = seqBhKey, seqCnt = seqCntKey }, tx);
-
-            DateTime today = DateTime.UtcNow.Date;
-            int targetedProgressiveOrder;
-
-            if (sequentialRecord == null)
-            {
-                targetedProgressiveOrder = masterConfig.orderno;
-
-                var initialRow = new HmsBillNoSequence
-                {
-                    bncode = engineCode,
-                    bhcode = seqBhKey,
-                    cntcode = seqCntKey,
-                    orderno = targetedProgressiveOrder,
-                    last_used_date = today,
-                    tenant_code = tenantCode
-                };
-                await db.InsertAsync(initialRow, tx);
-            }
-            else
-            {
-                bool shouldReset = ShouldResetSequence(sequentialRecord.last_used_date, today, masterConfig);
-
-                targetedProgressiveOrder = shouldReset
-                    ? masterConfig.orderno          // restart the count
-                    : sequentialRecord.orderno + 1; // continue as before
-
-                sequentialRecord.orderno = targetedProgressiveOrder;
-                sequentialRecord.last_used_date = today;
-                await db.UpdateAsync(sequentialRecord, tx);
-            }
-
-            string sn = masterConfig.shortname ?? tenantCode[..Math.Min(3, tenantCode.Length)].ToUpper();
-            string period = BuildPeriod(masterConfig, today);
-            string prefix = masterConfig.allbranch == true ? sn
-                           : masterConfig.allcounter == true ? $"{sn}{branchReference}"
-                           : $"{sn}{branchReference}-{counterReference}";
-
-            string printRepresentation = $"{prefix}/{targetedProgressiveOrder:D3}/{period}";
-            string trackingBarcode = $"{sn}{branchReference}{counterReference}{today:yyyyMMdd}{targetedProgressiveOrder:D5}";
-
-            return new HmsNumberResult
-            {
-                sno = targetedProgressiveOrder,
-                snoprint = printRepresentation,
-                barcode = trackingBarcode,
-                used_bncode = engineCode
-            };
+            return await GetNextNumber(db, tx, tenantCode, branchReference, counterReference, DateTime.UtcNow, isSampleNo: true);
         }
 
         // ────────────────────────────────────────────────────────────────────────
@@ -830,7 +929,7 @@ namespace medico_backend.Class
         // receipt configuration for receipt numbers when isreceiptno = false or
         // when no custom receipt configuration is found.
         // ────────────────────────────────────────────────────────────────────────
-        private async Task<HmsBillNoMaster> GetOrCreateYearlyReceiptConfig(
+        private static async Task<HmsBillNoMaster> GetOrCreateYearlyReceiptConfig(
             IDbConnection db, IDbTransaction tx, string tenantCode, int? bhcode, int? cntcode)
         {
             // 1. Check if an existing receipt config with yearly restart exists
@@ -940,72 +1039,13 @@ namespace medico_backend.Class
             HmsLabRequestMaster master, double amount,
             string collectionType, string tenantCode)
         {
-            var governingConfig = await db.QueryFirstOrDefaultAsync<HmsBillNoMaster>(
-                "SELECT * FROM billno_master WHERE bncode = @bncode AND tenant_code = @tenantCode",
-                new { bncode = master.bncode, tenantCode }, tx);
-
-            HmsNumberResult receiptNumInfo;
-
-            if (governingConfig?.isreceiptno == true)
-            {
-                var receiptConfig = await ResolveBillNoConfig(
-                    db, tx, tenantCode, master.enteredbhcode, (int?)master.cntcode, isReceipt: true);
-
-                // ── CRITICAL GUARD ─────────────────────────────────────────────
-                // If the resolved "receipt" config is the SAME physical row that
-                // generated the bill/sample number (master.bncode), using it here
-                // would make the receipt draw its next value from the exact same
-                // billno_sequence row as the bill — i.e. bill=1 then receipt=2,
-                // sharing one counter instead of running as two independent series.
-                // This happens whenever a billno_master row has BOTH
-                // issampleno=true AND isreceiptno=true set (bad config data),
-                // and we must never let that leak into the numbering logic —
-                // so we deliberately refuse to use it and fall back to the
-                // separate yearly-restart receipt series instead.
-                if (receiptConfig != null && receiptConfig.bncode != master.bncode)
-                {
-                    receiptNumInfo = await GetNextSequenceNumber(
-                        db, tx, receiptConfig.bncode,
-                        master.enteredbhcode ?? 0, (int)(master.cntcode ?? 0), tenantCode);
-                }
-                else
-                {
-                    if (receiptConfig != null && receiptConfig.bncode == master.bncode)
-                    {
-                        _logger.LogWarning(
-                            "Receipt config resolved to the SAME bncode={bncode} as the bill's own config (tenant={tenant}). " +
-                            "Refusing to reuse it for receipt numbering to avoid sharing one sequence between bill and receipt. " +
-                            "Falling back to the separate yearly restart receipt series.",
-                            master.bncode, tenantCode);
-                    }
-                    else
-                    {
-                        _logger.LogInformation(
-                            "Receipt Number config (isreceiptno=true) not found for bncode={bncode}, tenant={tenant}. Using separate yearly restart receipt series.",
-                            master.bncode, tenantCode);
-                    }
-
-                    var yearlyReceiptConfig = await GetOrCreateYearlyReceiptConfig(
-                        db, tx, tenantCode, master.enteredbhcode, (int?)master.cntcode);
-
-                    receiptNumInfo = await GetNextSequenceNumber(
-                        db, tx, yearlyReceiptConfig.bncode,
-                        master.enteredbhcode ?? 0, (int)(master.cntcode ?? 0), tenantCode);
-                }
-            }
-            else
-            {
-                // isreceiptno = false -> Receipt number follows separate yearly restart series
-                var yearlyReceiptConfig = await GetOrCreateYearlyReceiptConfig(
-                    db, tx, tenantCode, master.enteredbhcode, (int?)master.cntcode);
-
-                receiptNumInfo = await GetNextSequenceNumber(
-                    db, tx, yearlyReceiptConfig.bncode,
-                    master.enteredbhcode ?? 0, (int)(master.cntcode ?? 0), tenantCode);
-            }
+            var now = DateTime.UtcNow;
+            var receiptNumInfo = await GetNextNumber(
+                db, tx, tenantCode,
+                master.enteredbhcode, master.cntcode,
+                now, isSampleNo: false);
 
             string receiptGuid = Guid.NewGuid().ToString();
-            var now = DateTime.UtcNow;
 
             var receiptMaster = new HmsReceiptMaster
             {
@@ -5086,7 +5126,7 @@ namespace medico_backend.Class
             return (await db.QueryAsync<HmsLedgerRow>($@"
                 SELECT {DeptCase} AS dept,
                        CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE_USED'
-                            WHEN lrm.requestdatetime < @fromUtc THEN 'DUE'
+                            WHEN rm.receipttype = 'DUE' OR lrm.requestdatetime < @fromUtc THEN 'DUE'
                             ELSE 'BILL' END AS source,
                        CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE'
                             ELSE UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) END AS paymode,
@@ -5095,6 +5135,8 @@ namespace medico_backend.Class
                   FROM balancecollectionby bcb
                   JOIN lab_request_master lrm
                     ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
+                  LEFT JOIN receipt_master rm
+                    ON rm.receiptguid = bcb.receipt_guid AND rm.tenant_code = bcb.tenant_code AND COALESCE(rm.isdeleted,false) = false
                   LEFT JOIN paymode_master pm
                     ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted,false) = false
                  WHERE bcb.tenant_code = @t
@@ -5135,7 +5177,7 @@ namespace medico_backend.Class
                  GROUP BY 1, 2, 3", p)).ToList();
         }
 
-        // 4) Overall outstanding due (all dates)
+        // 4) Overall outstanding due (from inception up to todate) — matches Due Collection for hospital
         private async Task<List<HmsOutstandingRow>> GetHospitalOutstanding(DynamicParameters p)
         {
             using var db = GetConnection();
@@ -5144,8 +5186,11 @@ namespace medico_backend.Class
                        COUNT(*)::int AS bill_count,
                        COALESCE(SUM(COALESCE(lrm.totalamount,0)-COALESCE(lrm.paidamount,0)),0)::float8 AS amount
                   FROM lab_request_master lrm
-                 WHERE {HospBillWhere}
+                 WHERE lrm.tenant_code = @t
+                   AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
+                   AND (@bh IS NULL OR lrm.enteredbhcode = @bh)
                    AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
+                   AND lrm.requestdatetime < @toUtc
                    AND (COALESCE(lrm.totalamount,0) - COALESCE(lrm.paidamount,0)) > 0.05
                  GROUP BY 1", p)).ToList();
         }
@@ -5254,14 +5299,15 @@ namespace medico_backend.Class
                          GROUP BY 3
                     ) x WHERE x.amount > 0.004", p)).ToList();
 
-                // overall outstanding (all dates, only really-unpaid statuses)
+                // overall outstanding (from inception up to todate, only really-unpaid statuses)
                 var o = await db.QueryFirstOrDefaultAsync<HmsOutstandingRow>($@"
                     SELECT 'PHARMACY' AS dept, COUNT(*)::int AS bill_count,
                            COALESCE(SUM({DueExpr}),0)::float8 AS amount
                       FROM public.sales_master sm
                      WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
                        AND {OpenStatus}
-                       AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)
+                       AND (@bh IS NULL OR sm.bh_code = @bh)
+                       AND sm.billdate < @toLocal
                        AND ({DueExpr}) > 0.05", p);
                 if (o != null) outstanding = o;
             }
@@ -5343,6 +5389,15 @@ namespace medico_backend.Class
             foreach (var d in depts)
             {
                 var l = ledger.Where(x => x.dept == d.dept).ToList();
+                if (d.dept is "OP" or "IP")
+                {
+                    double billCol = Rnd(l.Where(x => x.source == "BILL").Sum(x => x.amount));
+                    if (billCol > 0.004)
+                    {
+                        d.collected_amount = billCol;
+                        d.due_amount = Rnd(Math.Max(d.net_amount - d.collected_amount - d.advance_used, 0));
+                    }
+                }
                 d.due_collected = Rnd(l.Where(x => x.source == "DUE").Sum(x => x.amount));
                 d.sales_return = Rnd(l.Where(x => x.source == "SALES_RETURN").Sum(x => x.amount));
                 d.total_collected = Rnd(d.collected_amount + d.due_collected);
@@ -5394,6 +5449,22 @@ namespace medico_backend.Class
             };
             totals.net_in_hand = Rnd(totals.net_in_hand_by_paymode.Sum(x => x.amount));
 
+            var opRow = depts.FirstOrDefault(x => x.dept == "OP");
+            var ipRow = depts.FirstOrDefault(x => x.dept == "IP");
+            var pharmRow = depts.FirstOrDefault(x => x.dept == "PHARMACY");
+
+            double hospTodayDue = Rnd((opRow?.due_amount ?? 0) + (ipRow?.due_amount ?? 0));
+            double pharmTodayDue = Rnd(pharmRow?.due_amount ?? 0);
+            double totalTodayDue = Rnd(hospTodayDue + pharmTodayDue);
+
+            double hospDueCollected = Rnd((opRow?.due_collected ?? 0) + (ipRow?.due_collected ?? 0));
+            double pharmDueCollected = Rnd(pharmRow?.due_collected ?? 0);
+
+            double hospOutstandingDue = Rnd(outstanding.Where(o => o.dept is "OP" or "IP").Sum(o => o.amount));
+            int hospOutstandingCount = outstanding.Where(o => o.dept is "OP" or "IP").Sum(o => o.bill_count);
+            double pharmOutstandingDue = Rnd(outstanding.Where(o => o.dept == "PHARMACY").Sum(o => o.amount));
+            int pharmOutstandingCount = outstanding.Where(o => o.dept == "PHARMACY").Sum(o => o.bill_count);
+
             var ipDeptRow = depts.FirstOrDefault(x => x.dept == "IP");
             return new HmsFastCollectionReport
             {
@@ -5418,8 +5489,20 @@ namespace medico_backend.Class
                 ip_advance_deposited = ipDeptRow?.advance_deposited ?? 0,
                 ip_advance_used = ipDeptRow?.advance_used ?? 0,
                 ip_advance_refunded = ipDeptRow?.advance_refunded ?? 0,
+                today_due = totalTodayDue,
+                today_due_amount = totalTodayDue,
+                hospital_today_due = hospTodayDue,
+                pharmacy_today_due = pharmTodayDue,
                 outstanding_due = outstanding,
                 outstanding_due_total = Rnd(outstanding.Sum(x => x.amount)),
+                hospital_outstanding_due = hospOutstandingDue,
+                pharmacy_outstanding_due = pharmOutstandingDue,
+                hospital_outstanding_bill_count = hospOutstandingCount,
+                pharmacy_outstanding_bill_count = pharmOutstandingCount,
+                hospital_due_collected = hospDueCollected,
+                pharmacy_due_collected = pharmDueCollected,
+                hospital_due_collection = hospDueCollected,
+                pharmacy_due_collection = pharmDueCollected,
                 cancelled_bill_count = cancelled.Count,
                 cancelled_bill_amount = Rnd(cancelled.Sum(x => x.amount)),
                 cancelled_bills = cancelled,

@@ -260,9 +260,31 @@ namespace medico_backend.Model
         public int? bhcode { get; set; }
         public decimal? cntcode { get; set; }
         public int orderno { get; set; }
-        public DateTime? last_used_date { get; set; }
+        public object? last_used_date { get; set; }
         public string? tenant_code { get; set; }
         public string? snoprint { get; set; }
+
+        [Write(false)]
+        [Computed]
+        public DateTime? LastUsedDateTime => ParseDate(last_used_date);
+
+        public static DateTime? ParseDate(object? val)
+        {
+            if (val == null || val is DBNull) return null;
+            if (val is DateTime dt) return dt;
+            if (val is DateTimeOffset dto) return dto.DateTime;
+            string s = val.ToString()?.Trim() ?? "";
+            if (string.IsNullOrEmpty(s)) return null;
+
+            string[] formats = { "dd-MM-yyyy", "yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy/MM/dd", "dd-MM-yyyy HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss" };
+            if (DateTime.TryParseExact(s, formats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d1))
+                return d1;
+            if (DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d2))
+                return d2;
+            if (DateTime.TryParse(s, out var d3))
+                return d3;
+            return null;
+        }
     }
 
     [Table("counter_timing")]
@@ -547,6 +569,7 @@ namespace medico_backend.Model
         public string snoprint { get; set; } = string.Empty;
         public string barcode { get; set; } = string.Empty;
         public decimal used_bncode { get; set; }
+        public HmsBillNoMaster? cfg { get; set; }
     }
 
     public class HmsReceiptInserted
@@ -1488,6 +1511,22 @@ namespace medico_backend.Model
         public double ip_advance_refunded { get; set; }
         public List<HmsOutstandingRow> outstanding_due { get; set; } = new();
         public double outstanding_due_total { get; set; }
+
+        // ── Today Due (Bills of this period / today) ──
+        public double today_due { get; set; }
+        public double today_due_amount { get; set; }
+        public double hospital_today_due { get; set; }
+        public double pharmacy_today_due { get; set; }
+
+        // ── Separate below: Hospital & Pharmacy Dues (Outstanding & Collections) ──
+        public double hospital_outstanding_due { get; set; }
+        public double pharmacy_outstanding_due { get; set; }
+        public int hospital_outstanding_bill_count { get; set; }
+        public int pharmacy_outstanding_bill_count { get; set; }
+        public double hospital_due_collected { get; set; }
+        public double pharmacy_due_collected { get; set; }
+        public double hospital_due_collection { get; set; }
+        public double pharmacy_due_collection { get; set; }
         public int cancelled_bill_count { get; set; }
         public double cancelled_bill_amount { get; set; }
         public List<HmsCancelledRow> cancelled_bills { get; set; } = new();
