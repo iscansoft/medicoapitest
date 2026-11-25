@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Dapper.Contrib.Extensions;
 
@@ -1201,178 +1201,6 @@ namespace medico_backend.Model
         public double amount { get; set; }
     }
 
-    public class HmsDailyCollectionSummaryResponse
-    {
-        public DateTime fromdate { get; set; }
-        public DateTime todate { get; set; }
-        public int? bhcode { get; set; }
-        public int? cntcode { get; set; }
-        public int? dcode { get; set; }
-
-        // 1. Total bill amount today collected and its paymode
-        public double total_bill_collected { get; set; }
-        public List<HmsOpPaymodeAmount> bill_collected_by_paymode { get; set; } = new();
-
-        // 2. Discount
-        public double total_discount { get; set; }
-        public double hospital_discount { get; set; }
-        public double pharmacy_discount { get; set; }
-
-        // 3. Old dates due today how much collected
-        public double total_old_due_collected { get; set; }
-        public double old_dates_due_collected { get; set; }
-        public double total_due_collected { get; set; }
-        public int due_bills_cleared_count { get; set; }
-        public int bills_cleared_count { get; set; }
-        public List<HmsOpPaymodeAmount> due_collected_by_paymode { get; set; } = new();
-        public List<HmsOldDueClearedDateSummary> due_cleared_by_bill_date { get; set; } = new();
-        public List<HmsOldDueClearedBillRow> due_cleared_bills { get; set; } = new();
-        public double today_bills_due_cleared { get; set; }
-        public int today_bills_due_cleared_count { get; set; }
-        public List<HmsOldDueClearedBillRow> today_due_cleared_bills { get; set; } = new();
-
-        // 4. Patient advance collected
-        public double total_advance_collected { get; set; }
-        public double patient_advance_collected { get; set; }
-        public double patient_advance_deposit { get; set; }
-        public List<HmsOpPaymodeAmount> advance_collected_by_paymode { get; set; } = new();
-        public List<HmsOpPaymodeAmount> advance_deposited_by_paymode { get; set; } = new();
-
-        // 5. Patient advance refunded
-        public double total_advance_refunded { get; set; }
-        public double patient_advance_refunded { get; set; }
-        public double patient_advance_refund { get; set; }
-        public List<HmsOpPaymodeAmount> advance_refunded_by_paymode { get; set; } = new();
-
-        // 6. Pharmacy amount collected
-        public double total_pharmacy_collected { get; set; }
-        public double pharmacy_amount_collected { get; set; }
-        public List<HmsOpPaymodeAmount> pharmacy_collected_by_paymode { get; set; } = new();
-
-        // 7. Sales return amount
-        public double total_sales_return_amount { get; set; }
-        public double sales_return_amount { get; set; }
-        public List<HmsOpPaymodeAmount> sales_return_by_paymode { get; set; } = new();
-
-        // 8. Hospital total collected (OP, IP, Lab, Scan, Due, Advance net)
-        public double total_hospital_collected { get; set; }
-        public double hospital_bill_collected { get; set; }
-        public double todays_hospital_bill_collected { get; set; }
-        public List<HmsOpPaymodeAmount> hospital_bill_collected_by_paymode { get; set; } = new();
-        public List<HmsOpPaymodeAmount> hospital_collected_by_paymode { get; set; } = new();
-
-        // 9. In-Hand Summary
-        public double cash_in_hand { get; set; }
-        public double upi_in_hand { get; set; }
-        public double card_in_hand { get; set; }
-        public double other_in_hand { get; set; }
-        public double final_amount_in_hand { get; set; }
-
-        // 10. User collections (Separate for Hospital and Pharmacy)
-        // Hospital includes all: OP, IP, Lab, Scan, Services, Due collections, Advances
-        public List<HmsHospitalUserCollection> hospital_user_collections { get; set; } = new();
-
-        // Pharmacy includes all: sales, sales returns, paymodes
-        public List<HmsPharmacyUserCollection> pharmacy_user_collections { get; set; } = new();
-
-        // 11. Department Summary
-        public List<HmsOpCategoryAmountRow> department_summary { get; set; } = new();
-    }
-
-    public class HmsHospitalUserCollection
-    {
-        public int? usercode { get; set; }
-        public string user_name { get; set; } = "";
-        public int bill_count { get; set; }
-        public double gross_amount { get; set; }
-        public double discount_amount { get; set; }
-        public double net_amount { get; set; }
-        public double bill_collected { get; set; }
-        public double due_collected { get; set; }
-        public double advance_collected { get; set; }
-        public double advance_refunded { get; set; }
-        public double total_collected { get; set; }
-        public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();
-
-        // Department breakdown for this user:
-        public double op_collected { get; set; }
-        public double ip_collected { get; set; }
-        public double lab_collected { get; set; }
-        public double scan_collected { get; set; }
-        public double other_collected { get; set; }
-    }
-
-    public class HmsPharmacyUserCollection
-    {
-        public long? usercode { get; set; }
-        public string user_name { get; set; } = "";
-        public int bill_count { get; set; }
-        public double gross_amount { get; set; }
-        public double discount_amount { get; set; }
-        public double net_amount { get; set; }
-        public double sales_collected { get; set; }
-        public double sales_return_amount { get; set; }
-        public double total_collected { get; set; }
-        public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();
-    }
-
-    public class HmsAccountsClearSummaryResponse : HmsDailyCollectionSummaryResponse
-    {
-    }
-
-    public class HmsAccountsSummaryResponse
-    {
-        public DateTime fromdate { get; set; }
-        public DateTime todate { get; set; }
-        public int? bhcode { get; set; }
-        public int? cntcode { get; set; }
-        public int? dcode { get; set; }
-
-        // Today's hospital bill amount collected (excluding pharmacy) & paymodes
-        public double hospital_bill_collected { get; set; }
-        public double todays_hospital_bill_collected { get; set; }
-        public List<HmsOpPaymodeAmount> hospital_bill_collected_by_paymode { get; set; } = new();
-
-        // Hospital discount
-        public double hospital_discount { get; set; }
-
-        // Patient advance collected & paymodes
-        public double patient_advance_collected { get; set; }
-        public double total_advance_collected { get; set; }
-        public List<HmsOpPaymodeAmount> advance_collected_by_paymode { get; set; } = new();
-
-        // Patient advance refunded & paymodes
-        public double patient_advance_refunded { get; set; }
-        public double total_advance_refunded { get; set; }
-        public List<HmsOpPaymodeAmount> advance_refunded_by_paymode { get; set; } = new();
-
-        // Due collection from old dates & paymodes
-        public double old_dates_due_collected { get; set; }
-        public double total_due_collected { get; set; }
-        public int due_bills_cleared_count { get; set; }
-        public List<HmsOpPaymodeAmount> due_collected_by_paymode { get; set; } = new();
-
-        // Pharmacy amount collected & paymodes
-        public double pharmacy_amount_collected { get; set; }
-        public double total_pharmacy_collected { get; set; }
-        public List<HmsOpPaymodeAmount> pharmacy_collected_by_paymode { get; set; } = new();
-
-        // Sales return amount & paymodes
-        public double sales_return_amount { get; set; }
-        public double total_sales_return_amount { get; set; }
-        public List<HmsOpPaymodeAmount> sales_return_by_paymode { get; set; } = new();
-
-        // In-hand closing summary
-        public double cash_in_hand { get; set; }
-        public double upi_in_hand { get; set; }
-        public double card_in_hand { get; set; }
-        public double other_in_hand { get; set; }
-        public double final_amount_in_hand { get; set; }
-
-        // Department-wise summary (OP, IP with advance, Lab, Scan, etc. each with paymodes)
-        public List<HmsOpCategoryAmountRow> department_summary { get; set; } = new();
-    }
-
     public class HmsHospitalCollectionSummary
     {
         public int bill_count { get; set; }
@@ -1441,5 +1269,228 @@ namespace medico_backend.Model
         public List<HmsAdvanceCollectedDetail> advance_collected_bills { get; set; } = new();
         public List<HmsAdvanceUsedDetail> advance_used_bills { get; set; } = new();
         public List<HmsAdvanceRefundedDetail> advance_refunded_bills { get; set; } = new();
+    }
+
+    // ───────── Fast collection report (simple version) ─────────
+    public class HmsLedgerRow
+    {
+        public string dept { get; set; } = "";      // OP | IP | LAB | PHARMACY | ADVANCE
+        public string source { get; set; } = "";    // BILL | DUE | ADVANCE_USED | ADVANCE_DEPOSIT | ADVANCE_REFUND | SALES_RETURN
+        public string paymode { get; set; } = "";
+        public string? cnttid { get; set; }
+        public long? collector_usercode { get; set; }
+        public long? biller_usercode { get; set; }
+        public double amount { get; set; }
+        public int bill_count { get; set; }
+    }
+
+    public class HmsVisitRow
+    {
+        public string dept { get; set; } = "";
+        public string visit_id { get; set; } = "";      // op_id / ip_id / (bill guid for LAB)
+        public decimal? custid { get; set; }
+        public string? patient_name { get; set; }
+        public string? mobileno { get; set; }
+        public int bill_count { get; set; }
+        public string? bill_nos { get; set; }
+        public double gross_amount { get; set; }
+        public double discount_amount { get; set; }
+        public double net_amount { get; set; }
+        public double advance_used { get; set; }
+        public double collected_amount { get; set; }    // real money (without advance)
+        public double due_amount { get; set; }
+
+        public double total_bill_amount { get => gross_amount; set => gross_amount = value; }
+        public double discount { get => discount_amount; set => discount_amount = value; }
+        public double net { get => net_amount; set => net_amount = value; }
+        public double collected { get => collected_amount; set => collected_amount = value; }
+        public double due { get => due_amount; set => due_amount = value; }
+    }
+
+    public class HmsDeptSummaryRow
+    {
+        public string dept { get; set; } = "";
+        public int visit_count { get; set; }
+        public int bill_count { get; set; }
+        public double gross_amount { get; set; }
+        public double discount_amount { get; set; }
+        public double net_amount { get; set; }
+        public double collected_amount { get; set; }        // collected on bills of this period
+        public double due_collected { get; set; }           // old-bill dues collected in this period
+        public double total_collected { get; set; }         // collected + due_collected
+        public double advance_used { get; set; }
+        public double advance_deposited { get; set; }       // advance deposited in this period
+        public double advance_refunded { get; set; }        // advance refunded in this period
+        public double sales_return { get; set; }
+        public double due_amount { get; set; }              // still unpaid on bills of this period
+        public double outstanding_due_overall { get; set; } // all dates
+        public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();  // includes ADVANCE row
+        public List<HmsOpPaymodeAmount> advance_deposited_paymodes { get; set; } = new();
+        public List<HmsOpPaymodeAmount> advance_refunded_paymodes { get; set; } = new();
+        public double tally_diff { get; set; }     // net - collected - advance_used - due  (must be 0)
+        public double paymode_diff { get; set; }   // collected + due_collected + advance_used - paymodes (must be 0)
+
+        // Compatibility aliases
+        public double total_bill_amount { get => gross_amount; set => gross_amount = value; }
+        public double bill_amount { get => gross_amount; set => gross_amount = value; }
+        public double discount { get => discount_amount; set => discount_amount = value; }
+        public double net { get => net_amount; set => net_amount = value; }
+        public double collected { get => total_collected; set => total_collected = value; }
+        public double today_collected { get => total_collected; set => total_collected = value; }
+        public double old_date_due_collected { get => due_collected; set => due_collected = value; }
+        public double old_due_collected { get => due_collected; set => due_collected = value; }
+        public double due { get => due_amount; set => due_amount = value; }
+        public double today_due { get => due_amount; set => due_amount = value; }
+        public double overall_outstanding_due { get => outstanding_due_overall; set => outstanding_due_overall = value; }
+        public double advance_collected { get => advance_deposited; set => advance_deposited = value; }
+    }
+
+    public class HmsPaymodeWiseRow
+    {
+        public string dept { get; set; } = "";
+        public string source { get; set; } = "";
+        public string paymode { get; set; } = "";
+        public double amount { get; set; }
+        public int bill_count { get; set; }
+    }
+
+    public class HmsAdvanceSummary
+    {
+        public double deposited { get; set; }
+        public double used { get; set; }
+        public double refunded { get; set; }
+        public List<HmsOpPaymodeAmount> deposited_by_paymode { get; set; } = new();
+        public List<HmsOpPaymodeAmount> used_by_paymode { get; set; } = new();
+        public List<HmsOpPaymodeAmount> refunded_by_paymode { get; set; } = new();
+    }
+
+    public class HmsOutstandingRow
+    {
+        public string dept { get; set; } = "";
+        public int bill_count { get; set; }
+        public double amount { get; set; }
+    }
+
+    public class HmsCancelledRow
+    {
+        public string requestguid { get; set; } = "";
+        public string? bill_no { get; set; }
+        public DateTime? bill_date { get; set; }
+        public string dept { get; set; } = "";
+        public string? patient_name { get; set; }
+        public string? mobileno { get; set; }
+        public double amount { get; set; }
+        public string? reason { get; set; }
+        public long? billed_by_usercode { get; set; }
+        public string? billed_by_name { get; set; }
+    }
+
+    public class HmsBilledByRow
+    {
+        public long? usercode { get; set; }
+        public int bills { get; set; }
+        public double amount { get; set; }
+    }
+
+    public class HmsBillerSplit
+    {
+        public long? biller_usercode { get; set; }
+        public string biller_name { get; set; } = "";
+        public double amount { get; set; }
+    }
+
+    public class HmsUserCollectionRow
+    {
+        public long? usercode { get; set; }
+        public string user_name { get; set; } = "";
+        public int bills_created { get; set; }              // only in overall user_wise
+        public double bills_created_amount { get; set; }    // only in overall user_wise
+        public double bill_collected { get; set; }
+        public double due_collected { get; set; }
+        public double advance_deposited { get; set; }
+        public double refunded { get; set; }                // advance refund + sales return
+        public double total_collected { get; set; }
+        public double net_collected { get; set; }
+        public double of_which_other_users_bills { get; set; } // collected on bills made by someone else
+        public List<HmsBillerSplit> by_biller { get; set; } = new();
+        public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();
+    }
+
+    public class HmsShiftMeta
+    {
+        public string cnttid { get; set; } = "";
+        public int shiftsno { get; set; }
+        public int? bhcode { get; set; }
+        public int? cntcode { get; set; }
+        public string? counter_name { get; set; }
+        public DateTime? counterdate { get; set; }
+        public DateTime? fromdate { get; set; }
+        public DateTime? todate { get; set; }
+    }
+
+    public class HmsShiftReportRow
+    {
+        public string cnttid { get; set; } = "";
+        public int shiftsno { get; set; }
+        public string? counter_name { get; set; }
+        public int? bhcode { get; set; }
+        public int? cntcode { get; set; }
+        public DateTime? counterdate { get; set; }
+        public DateTime? fromdate { get; set; }
+        public DateTime? todate { get; set; }
+        public bool is_open { get; set; }
+        public double total_collected { get; set; }
+        public double total_refunded { get; set; }
+        public double net_collected { get; set; }
+        public List<HmsOpPaymodeAmount> net_by_paymode { get; set; } = new();
+        public List<HmsUserCollectionRow> users { get; set; } = new();
+    }
+
+    public class HmsCollectionTotals
+    {
+        public double gross_amount { get; set; }
+        public double discount_amount { get; set; }
+        public double net_amount { get; set; }
+        public double bill_collected { get; set; }
+        public double due_collected { get; set; }
+        public double total_collected { get; set; }
+        public double due_amount { get; set; }
+        public double outstanding_due_overall { get; set; }
+        public double advance_used { get; set; }
+        public double advance_deposited { get; set; }
+        public double advance_refunded { get; set; }
+        public double sales_return { get; set; }
+        public double net_in_hand { get; set; }  // bill + due + deposit - refund - sales return
+        public List<HmsOpPaymodeAmount> net_in_hand_by_paymode { get; set; } = new();
+
+        public double total_bill_amount { get => gross_amount; set => gross_amount = value; }
+        public double total_due { get => due_amount; set => due_amount = value; }
+        public double overall_outstanding_due { get => outstanding_due_overall; set => outstanding_due_overall = value; }
+    }
+
+    public class HmsFastCollectionReport
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public int? bhcode { get; set; }
+        public int? cntcode { get; set; }
+        public int? dcode { get; set; }
+
+        public HmsCollectionTotals totals { get; set; } = new();
+        public List<HmsDeptSummaryRow> department_summary { get; set; } = new(); // OP, IP, PHARMACY
+        public List<HmsVisitRow> op_visits { get; set; } = new();
+        public List<HmsVisitRow> ip_visits { get; set; } = new();
+        public List<HmsVisitRow> lab_bills { get; set; } = new();
+        public List<HmsPaymodeWiseRow> paymode_wise { get; set; } = new();
+        public HmsAdvanceSummary advance_summary { get; set; } = new();
+        public double ip_advance_deposited { get; set; }
+        public double ip_advance_used { get; set; }
+        public double ip_advance_refunded { get; set; }
+        public List<HmsOutstandingRow> outstanding_due { get; set; } = new();
+        public double outstanding_due_total { get; set; }
+        public int cancelled_bill_count { get; set; }
+        public double cancelled_bill_amount { get; set; }
+        public List<HmsCancelledRow> cancelled_bills { get; set; } = new();
+        public bool all_tallied { get; set; }
     }
 }

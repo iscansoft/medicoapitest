@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
@@ -3243,9 +3243,7 @@ namespace medico_backend.Class
                                           OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
                                         THEN (
                                             CASE 
-                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                                     AND COALESCE(sm.collectedamount, 0) > 0 
-                                                     AND sm.collectedamount < sm.netamount 
+                                                WHEN COALESCE(sm.collectedamount, 0) > 0 AND sm.collectedamount < sm.netamount 
                                                 THEN sm.collectedamount 
                                                 ELSE 0 
                                             END
@@ -3258,17 +3256,12 @@ namespace medico_backend.Class
                                 ), 0)::float8 AS paid,
                                 COALESCE(SUM(
                                     CASE 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PAID' THEN 0
+                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID', 'PARTIAL') 
                                           OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                                        THEN (
-                                            CASE 
-                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                                     AND COALESCE(sm.collectedamount, 0) > 0 
-                                                     AND sm.collectedamount < sm.netamount 
-                                                THEN (sm.netamount - sm.collectedamount) 
-                                                ELSE COALESCE(sm.netamount, 0) 
-                                            END
-                                        )
+                                        THEN GREATEST(COALESCE(sm.netamount, 0) - COALESCE(sm.collectedamount, 0) - COALESCE(sm.paidviarecipt, 0), 0)
+                                        WHEN COALESCE(sm.collectedamount, 0) > 0 AND sm.collectedamount < sm.netamount 
+                                        THEN GREATEST(COALESCE(sm.netamount, 0) - sm.collectedamount - COALESCE(sm.paidviarecipt, 0), 0)
                                         ELSE 0 
                                     END
                                 ), 0)::float8 AS due
@@ -3454,9 +3447,7 @@ namespace medico_backend.Class
                                                   OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
                                                 THEN (
                                                     CASE 
-                                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                                             AND COALESCE(sm.collectedamount, 0) > 0 
-                                                             AND sm.collectedamount < sm.netamount 
+                                                        WHEN COALESCE(sm.collectedamount, 0) > 0 AND sm.collectedamount < sm.netamount 
                                                         THEN sm.collectedamount 
                                                         ELSE 0 
                                                     END
@@ -3488,9 +3479,7 @@ namespace medico_backend.Class
                                               OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
                                             THEN (
                                                 CASE 
-                                                    WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                                         AND COALESCE(sm.collectedamount, 0) > 0 
-                                                         AND sm.collectedamount < sm.netamount 
+                                                    WHEN COALESCE(sm.collectedamount, 0) > 0 AND sm.collectedamount < sm.netamount 
                                                     THEN sm.collectedamount 
                                                     ELSE 0 
                                                 END
@@ -3513,17 +3502,27 @@ namespace medico_backend.Class
 
                                 // If sales_master already returned paymodes, they are the source of truth for today's bill collections.
                                 // Only if pharmPaymodes is empty but todayDuePaymodeMap has entries, use todayDuePaymodeMap.
-                                if (!pharmPaymodes.Any() && todayDuePaymodeMap.Any())
+                                // Merge todayDuePaymodeMap into pharmPaymodes if any
+                                if (todayDuePaymodeMap.Any())
                                 {
                                     foreach (var kvp in todayDuePaymodeMap)
                                     {
-                                        pharmPaymodes.Add(new HmsOpPaymodeAmount
+                                        var existing = pharmPaymodes.FirstOrDefault(x => x.paymode.Equals(kvp.Key, StringComparison.OrdinalIgnoreCase));
+                                        if (existing != null)
                                         {
-                                            paymode = kvp.Key.ToUpper(),
-                                            pmcode = ResolvePmcode(kvp.Key, null),
-                                            amount = R(kvp.Value),
-                                            bill_count = 1
-                                        });
+                                            existing.amount = R(existing.amount + kvp.Value);
+                                            existing.bill_count += 1;
+                                        }
+                                        else
+                                        {
+                                            pharmPaymodes.Add(new HmsOpPaymodeAmount
+                                            {
+                                                paymode = kvp.Key.ToUpper(),
+                                                pmcode = ResolvePmcode(kvp.Key, null),
+                                                amount = R(kvp.Value),
+                                                bill_count = 1
+                                            });
+                                        }
                                     }
                                 }
 
@@ -3534,24 +3533,34 @@ namespace medico_backend.Class
                                 double nAmt = Math.Abs((double)(pharmRes?.net ?? 0));
                                 double todayDue = Math.Abs((double)(pharmRes?.due ?? 0));
                                 double pAmt = (double)(pharmRes?.paid ?? 0);
-                                if (pAmt <= 0.004 && pharmTodayDueCollected > 0.004)
+                                if (pharmTodayDueCollected > 0.004)
                                 {
-                                    pAmt = pharmTodayDueCollected;
+                                    pAmt += pharmTodayDueCollected;
+                                    todayDue = Math.Max(0, todayDue - pharmTodayDueCollected);
                                 }
-                                double dueAmt = todayDue > 0.004 ? todayDue : pharmOldDueCollected;
 
                                 if (dAmt == 0 && gAmt > nAmt) dAmt = gAmt - nAmt;
                                 if (gAmt < nAmt + dAmt) gAmt = nAmt + dAmt;
                                 dAmt = Math.Abs(dAmt);
 
-                                if (nAmt > 0 && pAmt == 0 && dueAmt == 0 && pharmTodayDueCollected == 0) pAmt = nAmt;
+                                if (nAmt > 0 && pAmt == 0 && todayDue == 0 && pharmTodayDueCollected == 0) pAmt = nAmt;
 
-                                // If there is due amount, collected amount CANNOT equal or exceed net amount!
-                                if (dueAmt > 0.004 && pAmt >= nAmt && nAmt > 0)
+                                // Remaining unpaid due on today's bills
+                                double todayUnpaidDue = Math.Max(0, nAmt - pAmt);
+                                if (todayDue > 0.004 && todayDue < todayUnpaidDue)
                                 {
-                                    pAmt = Math.Max(0, nAmt - dueAmt);
+                                    todayUnpaidDue = todayDue;
                                 }
+                                if (todayDue == 0 && pharmTodayDueCollected > 0.004)
+                                {
+                                    todayUnpaidDue = 0;
+                                }
+
                                 if (pAmt > nAmt && nAmt > 0) pAmt = nAmt;
+
+                                // Prompt 5: if today bill was collected today it need to show in bill amount,
+                                // old bills amount if collected today alone show in due amount
+                                double dueAmt = pharmOldDueCollected > 0.004 ? pharmOldDueCollected : todayUnpaidDue;
 
                                 // Scale paymodes if their sum exceeds pAmt
                                 double paySum = pharmPaymodes.Sum(x => x.amount);
@@ -3573,6 +3582,12 @@ namespace medico_backend.Class
                                         amount = R(pAmt),
                                         bill_count = Math.Max(1, bCount)
                                     });
+                                }
+
+                                if (bCount == 0 && pharmOldDueCollected > 0.004)
+                                {
+                                    bCount = oldPharmDueClearedRows.Count;
+                                    vCount = oldPharmDueClearedRows.Count;
                                 }
 
                                 pharmCategoryRow.visit_count = vCount > 0 ? vCount : bCount;
@@ -5008,1516 +5023,407 @@ namespace medico_backend.Class
             };
         }
 
-        public async Task<HmsDailyCollectionSummaryResponse> GetDailyCollectionSummary(
-            DateTime fromdate, DateTime todate, int? bhcode, int? cntcode, int? dcode, string tenantCode)
+        // ═══════════════════════════════════════════════════════════════════════
+        //  12. SIMPLE COLLECTION REPORT  (OP / IP / PHARMACY + shift + user wise)
+        // ═══════════════════════════════════════════════════════════════════════
+
+        private const string DeptCase = @"CASE WHEN lrm.ip_id IS NOT NULL THEN 'IP' ELSE 'OP' END";
+
+        private const string HospBillWhere = @"
+                lrm.tenant_code = @t
+            AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
+            AND (@bh   IS NULL OR lrm.enteredbhcode = @bh)
+            AND (@cnt  IS NULL OR lrm.cntcode = @cnt)
+            AND (@dcode IS NULL OR lrm.dcode = @dcode)";
+
+        private static double Rnd(double v) => Math.Round(v, 2);
+
+        private static DynamicParameters CollParams(DateTime from, DateTime to, int? bh, int? cnt, int? dcode, string t)
         {
-            double R(double v) => Math.Round(v, 2);
-
-            // 1. Compute overall OP/IP/Pharmacy/Due/Advance collection report
-            var opReport = await GetOpCategoryCollectionReport(fromdate, todate, bhcode, cntcode, dcode, tenantCode);
-
-            using var db = GetConnection();
             var p = new DynamicParameters();
-            p.Add("t", tenantCode);
-
-            DateTime fromUtc = fromdate.Date.ToUniversalTime();
-            DateTime toUtc = todate.Date.AddDays(1).ToUniversalTime();
-            DateTime fromLocal = fromdate.Date;
-            DateTime toLocal = todate.Date.AddDays(1);
-            p.Add("fromUtc", fromUtc);
-            p.Add("toUtc", toUtc);
-            p.Add("fromLocal", fromLocal);
-            p.Add("toLocal", toLocal);
-
-            string extraLrm = "";
-            string extraBcb = "";
-            if (bhcode.HasValue)
-            {
-                extraLrm += " AND lrm.enteredbhcode = @bh ";
-                extraBcb += " AND (bcb.bhcode = @bh OR lrm.enteredbhcode = @bh) ";
-                p.Add("bh", bhcode.Value);
-            }
-            if (cntcode.HasValue)
-            {
-                extraLrm += " AND lrm.cntcode = @cnt ";
-                extraBcb += " AND (bcb.cntcode = @cnt OR lrm.cntcode = @cnt) ";
-                p.Add("cnt", cntcode.Value);
-            }
-            if (dcode.HasValue)
-            {
-                extraLrm += " AND lrm.dcode = @dcode ";
-                p.Add("dcode", dcode.Value);
-            }
-
-            // ── 2. Hospital Users Collection (OP + IP + Lab + Scan + Services) ─────────────
-            string sqlHospUserBills = $@"
-                SELECT 
-                    COALESCE(lrm.usercode, 0) AS usercode,
-                    COALESCE(NULLIF(um.name, ''), 'User #' || COALESCE(lrm.usercode, 0)::text) AS user_name,
-                    COUNT(DISTINCT lrm.requestguid)::int AS bill_count,
-                    COALESCE(SUM(COALESCE(lrm.requestamount, lrm.totalamount + ABS(COALESCE(lrm.discountamount, 0)) + ABS(COALESCE(lrm.specialdiscount, 0)) + ABS(COALESCE(lrm.ourdiscount, 0)))), 0)::float8 AS gross_amount,
-                    COALESCE(SUM(COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)), 0)::float8 AS discount_amount,
-                    COALESCE(SUM(lrm.totalamount), 0)::float8 AS net_amount,
-                    COALESCE(SUM(lrm.paidamount), 0)::float8 AS bill_collected
-                FROM lab_request_master lrm
-                LEFT JOIN mastertenant.user_master um ON um.user_code = lrm.usercode
-                WHERE lrm.tenant_code = @t
-                  AND COALESCE(lrm.isdeleted, false) = false
-                  AND COALESCE(lrm.deleted, false) = false
-                  AND (
-                      (lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc)
-                      OR (lrm.requestdatetime >= @fromLocal AND lrm.requestdatetime < @toLocal)
-                  )
-                  {extraLrm}
-                GROUP BY 1, 2;";
-
-            string sqlHospUserPays = $@"
-                SELECT 
-                    COALESCE(bcb.usercode, lrm.usercode, 0) AS usercode,
-                    COALESCE(NULLIF(um.name, ''), 'User #' || COALESCE(bcb.usercode, lrm.usercode, 0)::text) AS user_name,
-                    UPPER(COALESCE(NULLIF(TRIM(pm.name), ''), NULLIF(TRIM(bcb.collection_type), ''), 'CASH')) AS paymode,
-                    bcb.pmcode,
-                    COALESCE(SUM(bcb.collectedamount), 0)::float8 AS amount,
-                    COUNT(DISTINCT bcb.request_guid)::int AS bill_count
-                FROM balancecollectionby bcb
-                LEFT JOIN lab_request_master lrm ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
-                LEFT JOIN mastertenant.user_master um ON um.user_code = COALESCE(bcb.usercode, lrm.usercode)
-                LEFT JOIN paymode_master pm ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted, false) = false
-                WHERE bcb.tenant_code = @t
-                  AND COALESCE(bcb.deleted, false) = false
-                  AND COALESCE(bcb.collectedamount, 0) > 0.004
-                  AND UPPER(COALESCE(bcb.collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
-                  AND ((bcb.collected_date >= @fromUtc AND bcb.collected_date < @toUtc)
-                       OR (bcb.collected_date >= @fromLocal AND bcb.collected_date < @toLocal)
-                       OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromUtc AND bcb.entereddate < @toUtc)
-                       OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromLocal AND bcb.entereddate < @toLocal))
-                  {extraBcb}
-                GROUP BY 1, 2, 3, 4;";
-
-            string sqlHospDeptByUser = $@"
-                SELECT 
-                    COALESCE(lrm.usercode, 0) AS usercode,
-                    CASE 
-                        WHEN (gm.isscan = true OR UPPER(COALESCE(lrd.chargetype, '')) IN ('SCAN', 'X-RAY', 'XRAY') OR LOWER(COALESCE(gm.name, '')) ~ 'scan|x-?ray|radio')
-                             AND LOWER(COALESCE(NULLIF(lrd.item_name, ''), tm.name, '')) NOT LIKE '%consult%'
-                             AND LOWER(COALESCE(NULLIF(lrd.item_name, ''), tm.name, '')) NOT LIKE 'dr.%'
-                             AND LOWER(COALESCE(NULLIF(lrd.item_name, ''), tm.name, '')) NOT LIKE 'dr %' THEN 'SCAN'
-                        WHEN gm.islab = true OR UPPER(COALESCE(lrd.chargetype, '')) = 'LAB' OR lrd.tcode > 0 THEN 'LAB'
-                        WHEN UPPER(COALESCE(lrd.chargetype, '')) IN ('PHYSIO', 'PHYSIOTHERAPY', 'FISHO') OR LOWER(COALESCE(gm.name, '')) ~ 'physio|fisho' THEN 'PHYSIO'
-                        WHEN UPPER(COALESCE(lrd.chargetype, '')) = 'ECG' OR LOWER(COALESCE(gm.name, '')) ~ 'ecg|electrocardio' THEN 'ECG'
-                        WHEN UPPER(COALESCE(lrd.chargetype, '')) LIKE '%ECHO%' OR LOWER(COALESCE(gm.name, '')) ~ 'echo|doppler' THEN 'ECHO'
-                        WHEN lrm.ip_id IS NOT NULL 
-                             OR (lrm.sheet_id IS NOT NULL AND lrm.sheet_id ILIKE '%IP%')
-                             OR (lrm.opvisitid IS NOT NULL AND lrm.opvisitid ILIKE '%IP%')
-                             OR UPPER(COALESCE(lrm.billtype, '')) LIKE '%IP%' 
-                             OR UPPER(COALESCE(lrm.bill_category, '')) = 'IP'
-                             OR EXISTS (
-                                 SELECT 1 FROM ip_registration ipr 
-                                 WHERE (LOWER(ipr.tenant_code) = LOWER(lrm.tenant_code) OR ipr.tenant_code IS NULL OR ipr.tenant_code = '0' OR ipr.tenant_code = '')
-                                   AND COALESCE(ipr.isdeleted, false) = false
-                                   AND (ipr.ip_id::text = lrm.ip_id::text 
-                                        OR ipr.ip_id::text = lrm.sheet_id 
-                                        OR ipr.ip_no = lrm.sheet_id 
-                                        OR ipr.ip_id::text = lrm.opvisitid 
-                                        OR ipr.ip_no = lrm.opvisitid 
-                                        OR (lrm.ip_id IS NOT NULL AND ipr.ip_no = lrm.ip_id::text)
-                                        OR LOWER(TRIM(ipr.ip_no)) = LOWER(TRIM(COALESCE(lrm.sheet_id, ''))) 
-                                        OR LOWER(TRIM(ipr.ip_no)) = LOWER(TRIM(COALESCE(lrm.opvisitid, '')))
-                                        OR (
-                                            lrm.custid IS NOT NULL AND lrm.custid > 0 AND ipr.custid = lrm.custid
-                                            AND DATE(COALESCE(lrm.requestdatetime, lrm.entereddate)) >= (DATE(ipr.admitdate) - 1)
-                                            AND (ipr.dischargedate IS NULL OR DATE(COALESCE(lrm.requestdatetime, lrm.entereddate)) <= (DATE(ipr.dischargedate) + 1))
-                                        )
-                                   )
-                             ) THEN 'IP'
-                        ELSE 'OP'
-                    END AS dept,
-                    COALESCE(SUM(COALESCE(lrd.newamount, lrd.testamount, 0)), 0)::float8 AS amount
-                FROM lab_request_master lrm
-                INNER JOIN lab_request_details lrd ON lrd.requestguid::text = lrm.requestguid::text AND COALESCE(lrd.isdeleted, false) = false
-                LEFT JOIN test_master tm ON tm.tcode = lrd.tcode AND tm.tenant_code = lrm.tenant_code
-                LEFT JOIN group_master gm ON gm.gcode = tm.gcode AND gm.tenant_code = lrm.tenant_code
-                WHERE lrm.tenant_code = @t
-                  AND COALESCE(lrm.isdeleted, false) = false
-                  AND COALESCE(lrm.deleted, false) = false
-                  AND (
-                      (lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc)
-                      OR (lrm.requestdatetime >= @fromLocal AND lrm.requestdatetime < @toLocal)
-                  )
-                  {extraLrm}
-                GROUP BY 1, 2;";
-
-            var hospUserBills = (await db.QueryAsync<dynamic>(sqlHospUserBills, p)).ToList();
-            var hospUserPays = (await db.QueryAsync<dynamic>(sqlHospUserPays, p)).ToList();
-            var hospUserDepts = (await db.QueryAsync<dynamic>(sqlHospDeptByUser, p)).ToList();
-
-            var hospUserDict = new Dictionary<string, HmsHospitalUserCollection>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var b in hospUserBills)
-            {
-                int ucode = Convert.ToInt32(b.usercode ?? 0);
-                string uname = (string)(b.user_name ?? $"User #{ucode}");
-                string key = ucode > 0 ? ucode.ToString() : uname;
-
-                hospUserDict[key] = new HmsHospitalUserCollection
-                {
-                    usercode = ucode > 0 ? ucode : null,
-                    user_name = uname,
-                    bill_count = Convert.ToInt32(b.bill_count ?? 0),
-                    gross_amount = R(Convert.ToDouble(b.gross_amount ?? 0)),
-                    discount_amount = R(Convert.ToDouble(b.discount_amount ?? 0)),
-                    net_amount = R(Convert.ToDouble(b.net_amount ?? 0)),
-                    bill_collected = R(Convert.ToDouble(b.bill_collected ?? 0))
-                };
-            }
-
-            foreach (var py in hospUserPays)
-            {
-                int ucode = Convert.ToInt32(py.usercode ?? 0);
-                string uname = (string)(py.user_name ?? $"User #{ucode}");
-                string key = ucode > 0 ? ucode.ToString() : uname;
-                if (!hospUserDict.TryGetValue(key, out var ucol))
-                {
-                    ucol = new HmsHospitalUserCollection { usercode = ucode > 0 ? ucode : null, user_name = uname };
-                    hospUserDict[key] = ucol;
-                }
-                ucol.paymodes.Add(new HmsOpPaymodeAmount
-                {
-                    paymode = (string)py.paymode,
-                    pmcode = (decimal?)py.pmcode,
-                    amount = R(Convert.ToDouble(py.amount ?? 0)),
-                    bill_count = Convert.ToInt32(py.bill_count ?? 0)
-                });
-            }
-
-            foreach (var dpt in hospUserDepts)
-            {
-                int ucode = Convert.ToInt32(dpt.usercode ?? 0);
-                string key = ucode > 0 ? ucode.ToString() : $"User #{ucode}";
-                if (hospUserDict.TryGetValue(key, out var ucol))
-                {
-                    string d = ((string)(dpt.dept ?? "")).ToUpperInvariant();
-                    double amt = R(Convert.ToDouble(dpt.amount ?? 0));
-                    if (d == "LAB") ucol.lab_collected = R(ucol.lab_collected + amt);
-                    else if (d == "SCAN") ucol.scan_collected = R(ucol.scan_collected + amt);
-                    else if (d == "IP") ucol.ip_collected = R(ucol.ip_collected + amt);
-                    else ucol.op_collected = R(ucol.op_collected + amt);
-                }
-            }
-
-            // Add old due collected to hospital users
-            if (opReport.due_cleared_bills != null)
-            {
-                foreach (var dbill in opReport.due_cleared_bills)
-                {
-                    int ucode = dbill.usercode ?? 0;
-                    string uname = !string.IsNullOrWhiteSpace(dbill.user_name) ? dbill.user_name : (ucode > 0 ? $"User #{ucode}" : "Front Desk");
-                    string key = ucode > 0 ? ucode.ToString() : uname;
-                    if (!hospUserDict.TryGetValue(key, out var ucol))
-                    {
-                        ucol = new HmsHospitalUserCollection { usercode = ucode > 0 ? ucode : null, user_name = uname };
-                        hospUserDict[key] = ucol;
-                    }
-                    ucol.due_collected = R(ucol.due_collected + dbill.amount_cleared);
-                    var pmRow = ucol.paymodes.FirstOrDefault(x => x.paymode.Equals(dbill.paymode, StringComparison.OrdinalIgnoreCase));
-                    if (pmRow != null) pmRow.amount = R(pmRow.amount + dbill.amount_cleared);
-                    else ucol.paymodes.Add(new HmsOpPaymodeAmount { paymode = dbill.paymode, pmcode = dbill.pmcode, amount = dbill.amount_cleared, bill_count = 1 });
-                }
-            }
-
-            // Add patient advance collected to hospital users
-            if (opReport.advance_collected_bills != null)
-            {
-                foreach (var abill in opReport.advance_collected_bills)
-                {
-                    int ucode = abill.usercode ?? 0;
-                    string uname = !string.IsNullOrWhiteSpace(abill.user_name) ? abill.user_name : (ucode > 0 ? $"User #{ucode}" : "Front Desk");
-                    string key = ucode > 0 ? ucode.ToString() : uname;
-                    if (!hospUserDict.TryGetValue(key, out var ucol))
-                    {
-                        ucol = new HmsHospitalUserCollection { usercode = ucode > 0 ? ucode : null, user_name = uname };
-                        hospUserDict[key] = ucol;
-                    }
-                    ucol.advance_collected = R(ucol.advance_collected + abill.amount);
-                    var pmRow = ucol.paymodes.FirstOrDefault(x => x.paymode.Equals(abill.paymode, StringComparison.OrdinalIgnoreCase));
-                    if (pmRow != null) pmRow.amount = R(pmRow.amount + abill.amount);
-                    else ucol.paymodes.Add(new HmsOpPaymodeAmount { paymode = abill.paymode, pmcode = abill.pmcode, amount = abill.amount, bill_count = 1 });
-                }
-            }
-
-            // Add patient advance refunded to hospital users
-            if (opReport.advance_refunded_bills != null)
-            {
-                foreach (var rbill in opReport.advance_refunded_bills)
-                {
-                    int ucode = rbill.usercode ?? 0;
-                    string uname = !string.IsNullOrWhiteSpace(rbill.user_name) ? rbill.user_name : (ucode > 0 ? $"User #{ucode}" : "Front Desk");
-                    string key = ucode > 0 ? ucode.ToString() : uname;
-                    if (!hospUserDict.TryGetValue(key, out var ucol))
-                    {
-                        ucol = new HmsHospitalUserCollection { usercode = ucode > 0 ? ucode : null, user_name = uname };
-                        hospUserDict[key] = ucol;
-                    }
-                    ucol.advance_refunded = R(ucol.advance_refunded + rbill.amount);
-                }
-            }
-
-            foreach (var u in hospUserDict.Values)
-            {
-                if (u.bill_collected == 0 && u.paymodes.Any())
-                {
-                    u.bill_collected = R(Math.Max(u.paymodes.Sum(x => x.amount) - u.due_collected - u.advance_collected, 0));
-                }
-                u.total_collected = R(u.bill_collected + u.due_collected + u.advance_collected - u.advance_refunded);
-            }
-
-            // ── 3. Pharmacy Users Collection ─────────────────────────────────────────
-            var pharmUserDict = new Dictionary<long, HmsPharmacyUserCollection>();
-            var salesReturnByPaymode = new List<HmsOpPaymodeAmount>();
-            double totalSalesReturn = 0;
-
-            var connStringsToTry = new List<string>();
-            if (!string.IsNullOrEmpty(_inventoryConn))
-            {
-                try
-                {
-                    var b = new NpgsqlConnectionStringBuilder(_inventoryConn) { Timeout = 2, CommandTimeout = 3 };
-                    connStringsToTry.Add(b.ConnectionString);
-                }
-                catch { connStringsToTry.Add(_inventoryConn); }
-            }
-            if (!string.IsNullOrEmpty(_conn) && !connStringsToTry.Contains(_conn))
-            {
-                connStringsToTry.Add(_conn);
-            }
-
-            var userRows = await db.QueryAsync<(int user_code, string name)>(
-                "SELECT user_code, name FROM mastertenant.user_master WHERE tenant_code = @t AND COALESCE(deleted, false) = false",
-                new { t = tenantCode });
-            var userMap = userRows.ToDictionary(u => (long)u.user_code, u => u.name);
-
-            foreach (var cStr in connStringsToTry)
-            {
-                try
-                {
-                    IDbConnection invDb = (cStr == _conn) ? db : new NpgsqlConnection(cStr);
-                    bool invCreated = (cStr != _conn);
-                    try
-                    {
-                        if (invCreated) invDb.Open();
-
-                        bool hasSm = await invDb.ExecuteScalarAsync<bool>(@"
-                            SELECT EXISTS (
-                                SELECT 1 FROM information_schema.tables 
-                                WHERE table_schema = 'public' AND table_name = 'sales_master'
-                            )");
-                        if (!hasSm) continue;
-
-                        var pharmParams = new DynamicParameters();
-                        pharmParams.Add("t", tenantCode);
-                        pharmParams.Add("fromdate", DateTime.SpecifyKind(fromdate.Date, DateTimeKind.Unspecified));
-                        pharmParams.Add("todate", DateTime.SpecifyKind(todate.Date.AddDays(1), DateTimeKind.Unspecified));
-                        pharmParams.Add("fromDateOnly", DateTime.SpecifyKind(fromdate.Date, DateTimeKind.Unspecified));
-                        pharmParams.Add("toDateOnly", DateTime.SpecifyKind(todate.Date, DateTimeKind.Unspecified));
-                        pharmParams.Add("fromUtc", DateTime.SpecifyKind(fromUtc, DateTimeKind.Unspecified));
-                        pharmParams.Add("toUtc", DateTime.SpecifyKind(toUtc, DateTimeKind.Unspecified));
-
-                        string pharmExtra = "";
-                        if (bhcode.HasValue)
-                        {
-                            pharmExtra += " AND (sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
-                            pharmParams.Add("bh", bhcode.Value);
-                            pharmParams.Add("bhStr", bhcode.Value.ToString());
-                        }
-
-                        string sqlPharmUserSales = $@"
-                            SELECT 
-                                COALESCE(sm.usercode, 0) AS usercode,
-                                COUNT(DISTINCT sm.salescode)::int AS bill_count,
-                                COALESCE(SUM(COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount, 0)))), 0)::float8 AS gross_amount,
-                                COALESCE(SUM(ABS(COALESCE(sm.discountamount, 0))), 0)::float8 AS discount_amount,
-                                COALESCE(SUM(COALESCE(sm.netamount, 0)), 0)::float8 AS net_amount,
-                                COALESCE(SUM(
-                                    CASE 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                          OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                                        THEN (
-                                            CASE 
-                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                                     AND COALESCE(sm.collectedamount, 0) > 0 
-                                                     AND sm.collectedamount < sm.netamount 
-                                                THEN sm.collectedamount 
-                                                ELSE 0 
-                                            END
-                                        )
-                                        WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                         AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
-                                        ELSE 0 
-                                    END
-                                ), 0)::float8 AS sales_collected
-                            FROM public.sales_master sm
-                            WHERE COALESCE(sm.deleted, false) = false
-                              AND (sm.tenantcode = @t OR TRIM(sm.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM @t))
-                              AND ((sm.billdate >= @fromdate AND sm.billdate < @todate)
-                                   OR (COALESCE(sm.billdate, sm.createddate) >= @fromUtc AND COALESCE(sm.billdate, sm.createddate) < @toUtc))
-                              {pharmExtra}
-                            GROUP BY 1;";
-
-                        string sqlPharmUserPays = $@"
-                            SELECT 
-                                COALESCE(sm.usercode, 0) AS usercode,
-                                UPPER(COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH')) AS paymode,
-                                COALESCE(SUM(
-                                    CASE 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                          OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                                        THEN (
-                                            CASE 
-                                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                                     AND COALESCE(sm.collectedamount, 0) > 0 
-                                                     AND sm.collectedamount < sm.netamount 
-                                                THEN sm.collectedamount 
-                                                ELSE 0 
-                                            END
-                                        )
-                                        WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                         AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
-                                        ELSE 0 
-                                    END
-                                ), 0)::float8 AS amount,
-                                COUNT(DISTINCT sm.salescode)::int AS bill_count
-                            FROM public.sales_master sm
-                            WHERE COALESCE(sm.deleted, false) = false
-                              AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE')
-                              AND (sm.tenantcode = @t OR TRIM(sm.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM @t))
-                              AND ((sm.billdate >= @fromdate AND sm.billdate < @todate)
-                                   OR (COALESCE(sm.billdate, sm.createddate) >= @fromUtc AND COALESCE(sm.billdate, sm.createddate) < @toUtc))
-                              {pharmExtra}
-                            GROUP BY 1, 2
-                            HAVING COALESCE(SUM(
-                                CASE 
-                                    WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                      OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                                    THEN (
-                                        CASE 
-                                            WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                                 AND COALESCE(sm.collectedamount, 0) > 0 
-                                                 AND sm.collectedamount < sm.netamount 
-                                            THEN sm.collectedamount 
-                                            ELSE 0 
-                                        END
-                                    )
-                                    WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                    WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                     AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
-                                    ELSE 0 
-                                END
-                            ), 0) > 0.004;";
-
-                        string sqlPharmUserReturns = $@"
-                            SELECT 
-                                COALESCE(r.usercode, 0) AS usercode,
-                                UPPER(COALESCE(NULLIF(TRIM(r.paymentmode), ''), 'CASH')) AS paymode,
-                                COALESCE(SUM(COALESCE(NULLIF(r.refundamount, 0), r.amount, 0)), 0)::float8 AS refund_amount,
-                                COUNT(DISTINCT r.salesreturncode)::int AS return_count
-                            FROM public.sales_return_master r
-                            WHERE COALESCE(r.deleted, false) = false
-                              AND (r.tenantcode = @t OR TRIM(r.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM r.tenantcode) = TRIM(LEADING '0' FROM @t))
-                              AND r.createddate::date >= @fromDateOnly::date
-                              AND r.createddate::date <= @toDateOnly::date
-                            GROUP BY 1, 2;";
-
-                        var salesRows = (await invDb.QueryAsync<dynamic>(sqlPharmUserSales, pharmParams)).ToList();
-                        var payRows = (await invDb.QueryAsync<dynamic>(sqlPharmUserPays, pharmParams)).ToList();
-                        var retRows = (await invDb.QueryAsync<dynamic>(sqlPharmUserReturns, pharmParams)).ToList();
-
-                        foreach (var s in salesRows)
-                        {
-                            long ucode = Convert.ToInt64(s.usercode ?? 0);
-                            string uname = userMap.TryGetValue(ucode, out var nm) ? nm : (ucode > 0 ? $"User #{ucode}" : "Pharmacy Counter");
-                            pharmUserDict[ucode] = new HmsPharmacyUserCollection
-                            {
-                                usercode = ucode > 0 ? ucode : null,
-                                user_name = uname,
-                                bill_count = Convert.ToInt32(s.bill_count ?? 0),
-                                gross_amount = R(Convert.ToDouble(s.gross_amount ?? 0)),
-                                discount_amount = R(Convert.ToDouble(s.discount_amount ?? 0)),
-                                net_amount = R(Convert.ToDouble(s.net_amount ?? 0)),
-                                sales_collected = R(Convert.ToDouble(s.sales_collected ?? 0))
-                            };
-                        }
-
-                        foreach (var py in payRows)
-                        {
-                            long ucode = Convert.ToInt64(py.usercode ?? 0);
-                            if (!pharmUserDict.TryGetValue(ucode, out var pcol))
-                            {
-                                string uname = userMap.TryGetValue(ucode, out var nm) ? nm : (ucode > 0 ? $"User #{ucode}" : "Pharmacy Counter");
-                                pcol = new HmsPharmacyUserCollection { usercode = ucode > 0 ? ucode : null, user_name = uname };
-                                pharmUserDict[ucode] = pcol;
-                            }
-                            pcol.paymodes.Add(new HmsOpPaymodeAmount
-                            {
-                                paymode = (string)py.paymode,
-                                amount = R(Convert.ToDouble(py.amount ?? 0)),
-                                bill_count = Convert.ToInt32(py.bill_count ?? 0)
-                            });
-                        }
-
-                        foreach (var rt in retRows)
-                        {
-                            long ucode = Convert.ToInt64(rt.usercode ?? 0);
-                            if (!pharmUserDict.TryGetValue(ucode, out var pcol))
-                            {
-                                string uname = userMap.TryGetValue(ucode, out var nm) ? nm : (ucode > 0 ? $"User #{ucode}" : "Pharmacy Counter");
-                                pcol = new HmsPharmacyUserCollection { usercode = ucode > 0 ? ucode : null, user_name = uname };
-                                pharmUserDict[ucode] = pcol;
-                            }
-                            pcol.sales_return_amount = R(pcol.sales_return_amount + Convert.ToDouble(rt.refund_amount ?? 0));
-                        }
-
-                        salesReturnByPaymode = retRows
-                            .GroupBy(r => (string)(r.paymode ?? "CASH"), StringComparer.OrdinalIgnoreCase)
-                            .Select(g => new HmsOpPaymodeAmount
-                            {
-                                paymode = g.Key,
-                                amount = R(g.Sum(x => Convert.ToDouble(x.refund_amount ?? 0))),
-                                bill_count = g.Sum(x => Convert.ToInt32(x.return_count ?? 0))
-                            })
-                            .OrderByDescending(x => x.amount)
-                            .ToList();
-                        totalSalesReturn = R(salesReturnByPaymode.Sum(x => x.amount));
-
-                        break; // Successfully queried pharmacy tables
-                    }
-                    finally
-                    {
-                        if (invCreated) invDb.Dispose();
-                    }
-                }
-                catch { }
-            }
-
-            if (salesReturnByPaymode.Count == 0 && opReport.sales_return_by_paymode.Count > 0)
-            {
-                salesReturnByPaymode = opReport.sales_return_by_paymode;
-                totalSalesReturn = opReport.total_sales_return_amount;
-            }
-
-            foreach (var pcol in pharmUserDict.Values)
-            {
-                pcol.total_collected = R(pcol.sales_collected - pcol.sales_return_amount);
-            }
-
-            // ── 4. Overall Totals Calculation ─────────────────────────────────────────
-            var pharmRow = opReport.categories.FirstOrDefault(c => c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase));
-            double pharmCollected = pharmRow?.collected_amount ?? (pharmUserDict.Any() ? R(pharmUserDict.Values.Sum(p => p.sales_collected)) : 0);
-            double pharmDiscount = pharmRow?.discount_amount ?? (pharmUserDict.Any() ? R(pharmUserDict.Values.Sum(p => p.discount_amount)) : 0);
-            var pharmPaymodes = pharmRow?.paymodes ?? new List<HmsOpPaymodeAmount>();
-
-            double hospBillCollected = R(opReport.categories.Where(c => !c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase) && !c.category.Equals(HmsOpCategories.SalesReturn, StringComparison.OrdinalIgnoreCase)).Sum(c => c.collected_amount));
-            double hospDiscount = R(opReport.categories.Where(c => !c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase) && !c.category.Equals(HmsOpCategories.SalesReturn, StringComparison.OrdinalIgnoreCase)).Sum(c => c.discount_amount));
-
-            double totalHospitalCollected = R(hospBillCollected + opReport.total_due_cleared + opReport.advance_collected - opReport.advance_refunded);
-            double totalBillCollected = R(hospBillCollected + pharmCollected);
-
-            var allPaymodesDict = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pm in opReport.paymode_totals)
-                allPaymodesDict[pm.paymode] = (allPaymodesDict.TryGetValue(pm.paymode, out var v) ? v : 0) + pm.amount;
-            foreach (var pm in opReport.due_cleared_by_paymode)
-                allPaymodesDict[pm.paymode] = (allPaymodesDict.TryGetValue(pm.paymode, out var v) ? v : 0) + pm.amount;
-            foreach (var pm in opReport.advance_collected_by_paymode)
-                allPaymodesDict[pm.paymode] = (allPaymodesDict.TryGetValue(pm.paymode, out var v) ? v : 0) + pm.amount;
-            foreach (var pm in opReport.advance_refunded_by_paymode)
-                allPaymodesDict[pm.paymode] = (allPaymodesDict.TryGetValue(pm.paymode, out var v) ? v : 0) - pm.amount;
-            foreach (var pm in salesReturnByPaymode)
-                allPaymodesDict[pm.paymode] = (allPaymodesDict.TryGetValue(pm.paymode, out var v) ? v : 0) - pm.amount;
-
-            double cashInHand = R(allPaymodesDict.TryGetValue("CASH", out var cVal) ? cVal : 0);
-            double upiInHand = R(allPaymodesDict.Where(p => p.Key.Contains("UPI") || p.Key.Contains("GPAY") || p.Key.Contains("PHONEPE") || p.Key.Contains("PAYTM")).Sum(p => p.Value));
-            double cardInHand = R(allPaymodesDict.Where(p => p.Key.Contains("CARD")).Sum(p => p.Value));
-            double finalInHand = R(allPaymodesDict.Sum(p => p.Value));
-            double otherInHand = R(finalInHand - cashInHand - upiInHand - cardInHand);
-
-            int dueBillsCleared = opReport.due_cleared_bills?
-                .Select(x => !string.IsNullOrEmpty(x.requestguid) ? x.requestguid : x.receipt_no)
-                .Where(x => !string.IsNullOrEmpty(x))
-                .Distinct()
-                .Count() ?? 0;
-            if (dueBillsCleared == 0 && opReport.due_cleared_by_paymode != null && opReport.due_cleared_by_paymode.Any())
-            {
-                dueBillsCleared = opReport.due_cleared_by_paymode.Sum(x => x.bill_count);
-            }
-
-            var hospBillCollectedPaymodes = opReport.categories
-                .Where(c => !c.category.Equals("PHARMACY", StringComparison.OrdinalIgnoreCase))
-                .SelectMany(c => c.paymodes)
-                .GroupBy(x => x.paymode, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new HmsOpPaymodeAmount
-                {
-                    paymode = g.Key.ToUpper(),
-                    pmcode = g.Select(x => x.pmcode).FirstOrDefault(x => x.HasValue),
-                    amount = R(g.Sum(x => x.amount)),
-                    bill_count = g.Sum(x => x.bill_count)
-                })
-                .OrderByDescending(x => x.amount)
-                .ToList();
-
-            var hospitalPaymodes = hospUserDict.Values.SelectMany(u => u.paymodes)
-                .GroupBy(x => x.paymode, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new HmsOpPaymodeAmount
-                {
-                    paymode = g.Key,
-                    pmcode = g.Select(x => x.pmcode).FirstOrDefault(x => x.HasValue),
-                    amount = R(g.Sum(x => x.amount)),
-                    bill_count = g.Sum(x => x.bill_count)
-                })
-                .OrderByDescending(x => x.amount)
-                .ToList();
-
-            return new HmsDailyCollectionSummaryResponse
-            {
-                fromdate = fromdate.Date,
-                todate = todate.Date,
-                bhcode = bhcode,
-                cntcode = cntcode,
-                dcode = dcode,
-
-                total_bill_collected = totalBillCollected,
-                bill_collected_by_paymode = opReport.paymode_totals,
-
-                total_discount = R(hospDiscount + pharmDiscount),
-                hospital_discount = hospDiscount,
-                pharmacy_discount = pharmDiscount,
-
-                total_old_due_collected = opReport.total_due_cleared,
-                old_dates_due_collected = opReport.total_due_cleared,
-                total_due_collected = opReport.total_due_cleared,
-                due_bills_cleared_count = dueBillsCleared,
-                bills_cleared_count = dueBillsCleared,
-                due_collected_by_paymode = opReport.due_cleared_by_paymode,
-                due_cleared_by_bill_date = opReport.due_cleared_by_bill_date,
-                due_cleared_bills = opReport.due_cleared_bills,
-                today_bills_due_cleared = opReport.today_bills_due_cleared,
-                today_bills_due_cleared_count = opReport.today_bills_due_cleared_count,
-                today_due_cleared_bills = opReport.today_due_cleared_bills,
-
-                total_advance_collected = opReport.advance_collected,
-                patient_advance_collected = opReport.advance_collected,
-                patient_advance_deposit = opReport.advance_collected,
-                advance_collected_by_paymode = opReport.advance_collected_by_paymode,
-                advance_deposited_by_paymode = opReport.advance_collected_by_paymode,
-
-                total_advance_refunded = opReport.advance_refunded,
-                patient_advance_refunded = opReport.advance_refunded,
-                patient_advance_refund = opReport.advance_refunded,
-                advance_refunded_by_paymode = opReport.advance_refunded_by_paymode,
-
-                total_pharmacy_collected = pharmCollected,
-                pharmacy_amount_collected = pharmCollected,
-                pharmacy_collected_by_paymode = pharmPaymodes,
-
-                total_sales_return_amount = totalSalesReturn,
-                sales_return_amount = totalSalesReturn,
-                sales_return_by_paymode = salesReturnByPaymode,
-
-                total_hospital_collected = totalHospitalCollected,
-                hospital_bill_collected = hospBillCollected,
-                todays_hospital_bill_collected = hospBillCollected,
-                hospital_bill_collected_by_paymode = hospBillCollectedPaymodes,
-                hospital_collected_by_paymode = hospitalPaymodes,
-
-                cash_in_hand = cashInHand,
-                upi_in_hand = upiInHand,
-                card_in_hand = cardInHand,
-                other_in_hand = otherInHand,
-                final_amount_in_hand = finalInHand,
-
-                hospital_user_collections = hospUserDict.Values.OrderByDescending(u => u.total_collected).ToList(),
-                pharmacy_user_collections = pharmUserDict.Values.OrderByDescending(u => u.total_collected).ToList(),
-                department_summary = opReport.categories
-            };
+            p.Add("t", t, DbType.String);
+            p.Add("fromUtc", TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(from.Date, DateTimeKind.Unspecified), Tz));
+            p.Add("toUtc", TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(to.Date.AddDays(1), DateTimeKind.Unspecified), Tz));
+            p.Add("fromLocal", DateTime.SpecifyKind(from.Date, DateTimeKind.Unspecified));
+            p.Add("toLocal", DateTime.SpecifyKind(to.Date.AddDays(1), DateTimeKind.Unspecified));
+            p.Add("bh", bh, DbType.Int32);
+            p.Add("bhStr", bh?.ToString(), DbType.String);
+            p.Add("cnt", cnt, DbType.Int32);
+            p.Add("dcode", dcode, DbType.Int32);
+            return p;
         }
 
-        public async Task<HmsAccountsSummaryResponse> GetAccountsSummary(
-            DateTime fromdate, DateTime todate, int? bhcode, int? cntcode, int? dcode, string tenantCode)
+        // 1) OP / IP / LAB: one row per op_id / ip_id.  net = collected + advance_used + due  (always)
+        private async Task<List<HmsVisitRow>> GetHospitalVisits(DynamicParameters p)
         {
-            var daily = await GetDailyCollectionSummary(fromdate, todate, bhcode, cntcode, dcode, tenantCode);
-
-            return new HmsAccountsSummaryResponse
-            {
-                fromdate = daily.fromdate,
-                todate = daily.todate,
-                bhcode = daily.bhcode,
-                cntcode = daily.cntcode,
-                dcode = daily.dcode,
-
-                hospital_bill_collected = daily.hospital_bill_collected,
-                todays_hospital_bill_collected = daily.hospital_bill_collected,
-                hospital_bill_collected_by_paymode = daily.hospital_bill_collected_by_paymode,
-
-                hospital_discount = daily.hospital_discount,
-
-                patient_advance_collected = daily.patient_advance_collected,
-                total_advance_collected = daily.total_advance_collected,
-                advance_collected_by_paymode = daily.advance_collected_by_paymode,
-
-                patient_advance_refunded = daily.patient_advance_refunded,
-                total_advance_refunded = daily.total_advance_refunded,
-                advance_refunded_by_paymode = daily.advance_refunded_by_paymode,
-
-                old_dates_due_collected = daily.old_dates_due_collected,
-                total_due_collected = daily.total_due_collected,
-                due_bills_cleared_count = daily.due_bills_cleared_count,
-                due_collected_by_paymode = daily.due_collected_by_paymode,
-
-                pharmacy_amount_collected = daily.pharmacy_amount_collected,
-                total_pharmacy_collected = daily.total_pharmacy_collected,
-                pharmacy_collected_by_paymode = daily.pharmacy_collected_by_paymode,
-
-                sales_return_amount = daily.sales_return_amount,
-                total_sales_return_amount = daily.total_sales_return_amount,
-                sales_return_by_paymode = daily.sales_return_by_paymode,
-
-                cash_in_hand = daily.cash_in_hand,
-                upi_in_hand = daily.upi_in_hand,
-                card_in_hand = daily.card_in_hand,
-                other_in_hand = daily.other_in_hand,
-                final_amount_in_hand = daily.final_amount_in_hand,
-
-                department_summary = daily.department_summary
-            };
-        }
-
-        // =========================================================================
-        // EFFICIENT FAST COLLECTION FUNCTIONS (SEPARATE FROM PAST CODE)
-        // =========================================================================
-
-        public async Task<HmsHospitalCollectionSummary> GetHospitalCollectionSummary(
-            DateTime fromdate, DateTime todate, int? bhcode, int? cntcode, int? dcode, string tenantCode)
-        {
-            double R(double v) => Math.Round(v, 2);
-            var result = new HmsHospitalCollectionSummary();
-
             using var db = GetConnection();
-            var p = new DynamicParameters();
-            p.Add("t", tenantCode);
-
-            DateTime fromUtc = fromdate.Date.ToUniversalTime();
-            DateTime toUtc = todate.Date.AddDays(1).ToUniversalTime();
-            DateTime fromLocal = fromdate.Date;
-            DateTime toLocal = todate.Date.AddDays(1);
-            p.Add("fromUtc", fromUtc);
-            p.Add("toUtc", toUtc);
-            p.Add("fromLocal", fromLocal);
-            p.Add("toLocal", toLocal);
-
-            string lrmExtra = "";
-            string bcbExtra = "";
-            string rmExtra = "";
-            if (bhcode.HasValue)
-            {
-                lrmExtra += " AND lrm.enteredbhcode = @bh ";
-                bcbExtra += " AND (bcb.bhcode = @bh OR lrm.enteredbhcode = @bh) ";
-                rmExtra += " AND rm.enteredbhcode = @bh ";
-                p.Add("bh", bhcode.Value);
-            }
-            if (cntcode.HasValue)
-            {
-                lrmExtra += " AND lrm.cntcode = @cnt ";
-                bcbExtra += " AND (bcb.cntcode = @cnt OR lrm.cntcode = @cnt) ";
-                rmExtra += " AND (rm.cntcode = @cnt OR rm.cntcode IS NULL) ";
-                p.Add("cnt", cntcode.Value);
-            }
-            if (dcode.HasValue)
-            {
-                lrmExtra += " AND lrm.dcode = @dcode ";
-                p.Add("dcode", dcode.Value);
-            }
-
-            string sql = $@"
-                -- 1. Hospital Bill Totals
-                SELECT
-                    COUNT(DISTINCT lrm.requestguid)::int AS bill_count,
-                    COUNT(DISTINCT COALESCE(NULLIF(lrm.custid::text, ''), NULLIF(lrm.mobileno, ''), lrm.requestguid::text))::int AS visit_count,
-                    COALESCE(SUM(COALESCE(lrm.requestamount, lrm.totalamount + ABS(COALESCE(lrm.discountamount, 0)) + ABS(COALESCE(lrm.specialdiscount, 0)) + ABS(COALESCE(lrm.ourdiscount, 0)))), 0)::float8 AS gross_amount,
-                    COALESCE(SUM(ABS(COALESCE(lrm.discountamount, 0)) + ABS(COALESCE(lrm.specialdiscount, 0)) + ABS(COALESCE(lrm.ourdiscount, 0))), 0)::float8 AS discount_amount,
-                    COALESCE(SUM(COALESCE(lrm.totalamount, 0)), 0)::float8 AS net_amount,
-                    COALESCE(SUM(COALESCE(lrm.paidamount, 0)), 0)::float8 AS paid_amount,
-                    COALESCE(SUM(COALESCE(lrm.advanceamount, 0)), 0)::float8 AS advance_adjusted
-                FROM public.lab_request_master lrm
-                WHERE lrm.tenant_code = @t
-                  AND COALESCE(lrm.isdeleted, false) = false
-                  AND COALESCE(lrm.deleted, false) = false
-                  AND (
-                      (lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc)
-                      OR (lrm.requestdatetime >= @fromLocal AND lrm.requestdatetime < @toLocal)
-                      OR (COALESCE(lrm.requestdatetime, lrm.entereddate) >= @fromUtc AND COALESCE(lrm.requestdatetime, lrm.entereddate) < @toUtc)
-                      OR (COALESCE(lrm.requestdatetime, lrm.entereddate) >= @fromLocal AND COALESCE(lrm.requestdatetime, lrm.entereddate) < @toLocal)
-                  )
-                  {lrmExtra};
-
-                -- 2. Today's Collections by Paymode (balancecollectionby INNER JOIN lab_request_master)
-                SELECT 
-                    UPPER(COALESCE(NULLIF(TRIM(pm.name), ''), NULLIF(TRIM(bcb.collection_type), ''), 'CASH')) AS paymode,
-                    MAX(bcb.pmcode) AS pmcode,
-                    COALESCE(SUM(bcb.collectedamount), 0)::float8 AS amount,
-                    COUNT(DISTINCT bcb.request_guid)::int AS bill_count
-                FROM public.balancecollectionby bcb
-                INNER JOIN public.lab_request_master lrm 
-                        ON lrm.requestguid::text = bcb.request_guid 
-                       AND lrm.tenant_code = bcb.tenant_code
-                       AND COALESCE(lrm.isdeleted, false) = false
-                       AND COALESCE(lrm.deleted, false) = false
-                       AND (
-                           (lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc)
-                           OR (lrm.requestdatetime >= @fromLocal AND lrm.requestdatetime < @toLocal)
-                           OR (COALESCE(lrm.requestdatetime, lrm.entereddate) >= @fromUtc AND COALESCE(lrm.requestdatetime, lrm.entereddate) < @toUtc)
-                           OR (COALESCE(lrm.requestdatetime, lrm.entereddate) >= @fromLocal AND COALESCE(lrm.requestdatetime, lrm.entereddate) < @toLocal)
-                       )
-                LEFT JOIN public.paymode_master pm 
-                       ON pm.pmcode = bcb.pmcode 
-                      AND pm.tenant_code = bcb.tenant_code 
-                      AND COALESCE(pm.deleted, false) = false
-                WHERE bcb.tenant_code = @t
-                  AND COALESCE(bcb.deleted, false) = false
-                  AND COALESCE(bcb.collectedamount, 0) > 0.004
-                  AND UPPER(COALESCE(bcb.collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
-                  AND (
-                      (bcb.collected_date >= @fromUtc AND bcb.collected_date < @toUtc)
-                      OR (bcb.collected_date >= @fromLocal AND bcb.collected_date < @toLocal)
-                      OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromUtc AND bcb.entereddate < @toUtc)
-                      OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromLocal AND bcb.entereddate < @toLocal)
-                  )
-                  {bcbExtra}
-                GROUP BY 1
-                ORDER BY amount DESC;
-
-                -- 3. Old Due Cleared Today (receipt_master & balancecollectionby)
-                SELECT * FROM (
-                    SELECT
-                        rm.receiptguid,
-                        rm.receiptsnoprint AS receipt_no,
-                        rm.receiptdate,
-                        rm.receiptdate AS cleared_date,
-                        rm.receiptdate AS due_cleared_date,
-                        COALESCE(lrm.requestguid, rd.requestguid, '') AS requestguid,
-                        lrm.requestsnoprint AS bill_no,
-                        COALESCE(lrm.requestdatetime, lrm.entereddate) AS bill_date,
-                        COALESCE(lrm.requestdatetime, lrm.entereddate) AS billed_date,
-                        COALESCE(lrm.custid, rm.custid) AS custid,
-                        COALESCE(lrm.name, '') AS patient_name,
-                        lrm.mobileno,
-                        COALESCE(lrm.totalamount, 0)::float8 AS bill_total,
-                        COALESCE(rd.receiptamount, rm.amountpaid, 0)::float8 AS amount_cleared,
-                        UPPER(COALESCE(NULLIF(TRIM(pm.name), ''), 'CASH')) AS paymode,
-                        rm.pmcode,
-                        rm.paymentreference AS reference_no,
-                        dm.name AS doctor_name,
-                        cnt.name AS counter_name,
-                        um.name AS user_name,
-                        rm.usercode
-                    FROM public.receipt_master rm
-                    LEFT JOIN public.receipt_details rd ON rd.receiptguid = rm.receiptguid AND rd.tenant_code = rm.tenant_code AND COALESCE(rd.deleted, false) = false
-                    LEFT JOIN public.lab_request_master lrm ON lrm.requestguid::text = rd.requestguid::text AND lrm.tenant_code = rm.tenant_code
-                    LEFT JOIN public.paymode_master pm ON pm.pmcode = rm.pmcode AND pm.tenant_code = rm.tenant_code AND COALESCE(pm.deleted, false) = false
-                    LEFT JOIN public.doctor_master dm ON dm.dcode = lrm.dcode AND dm.tenant_code = lrm.tenant_code
-                    LEFT JOIN public.counter_master cnt ON cnt.cntcode = rm.cntcode AND cnt.tenant_code = rm.tenant_code
-                    LEFT JOIN mastertenant.user_master um ON um.user_code = rm.usercode
-                    WHERE rm.tenant_code = @t
-                      AND rm.receipttype = 'DUE'
-                      AND COALESCE(rm.isdeleted, false) = false
-                      AND COALESCE(rm.deleted, false) = false
-                      AND (
-                          (rm.receiptdate >= @fromUtc AND rm.receiptdate < @toUtc)
-                          OR (rm.receiptdate >= @fromLocal AND rm.receiptdate < @toLocal)
-                      )
-                      AND COALESCE(rd.receiptamount, rm.amountpaid, 0) > 0.004
-                      AND (
-                          COALESCE(lrm.requestdatetime, lrm.entereddate) IS NULL 
-                          OR (
-                              COALESCE(lrm.requestdatetime, lrm.entereddate) < @fromUtc 
-                              AND COALESCE(lrm.requestdatetime, lrm.entereddate) < @fromLocal
-                          )
-                      )
-                      {rmExtra}
-
-                    UNION ALL
-
-                    SELECT
-                        COALESCE(rm.receiptguid, bcb.receipt_guid, '') AS receiptguid,
-                        COALESCE(rm.receiptsnoprint, '') AS receipt_no,
-                        COALESCE(rm.receiptdate, bcb.collected_date, bcb.entereddate) AS receipt_date,
-                        COALESCE(bcb.collected_date, bcb.entereddate, rm.receiptdate) AS cleared_date,
-                        COALESCE(bcb.collected_date, bcb.entereddate, rm.receiptdate) AS due_cleared_date,
-                        lrm.requestguid::text AS requestguid,
-                        lrm.requestsnoprint AS bill_no,
-                        COALESCE(lrm.requestdatetime, lrm.entereddate) AS bill_date,
-                        COALESCE(lrm.requestdatetime, lrm.entereddate) AS billed_date,
-                        COALESCE(lrm.custid, rm.custid) AS custid,
-                        COALESCE(lrm.name, '') AS patient_name,
-                        lrm.mobileno,
-                        COALESCE(lrm.totalamount, 0)::float8 AS bill_total,
-                        bcb.collectedamount::float8 AS amount_cleared,
-                        UPPER(COALESCE(NULLIF(TRIM(pm.name), ''), NULLIF(TRIM(bcb.collection_type), ''), 'CASH')) AS paymode,
-                        COALESCE(bcb.pmcode, rm.pmcode) AS pmcode,
-                        rm.paymentreference AS reference_no,
-                        dm.name AS doctor_name,
-                        cnt.name AS counter_name,
-                        um.name AS user_name,
-                        COALESCE(bcb.usercode, rm.usercode) AS usercode
-                    FROM public.balancecollectionby bcb
-                    INNER JOIN public.lab_request_master lrm ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
-                    LEFT JOIN public.receipt_master rm ON rm.receiptguid = bcb.receipt_guid AND rm.tenant_code = bcb.tenant_code AND COALESCE(rm.isdeleted, false) = false AND COALESCE(rm.deleted, false) = false
-                    LEFT JOIN public.paymode_master pm ON pm.pmcode = COALESCE(bcb.pmcode, rm.pmcode) AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted, false) = false
-                    LEFT JOIN public.doctor_master dm ON dm.dcode = lrm.dcode AND dm.tenant_code = lrm.tenant_code
-                    LEFT JOIN public.counter_master cnt ON cnt.cntcode = COALESCE(bcb.cntcode, rm.cntcode) AND cnt.tenant_code = bcb.tenant_code
-                    LEFT JOIN mastertenant.user_master um ON um.user_code = COALESCE(bcb.usercode, rm.usercode)
-                    WHERE bcb.tenant_code = @t
-                      AND COALESCE(bcb.deleted, false) = false
-                      AND COALESCE(bcb.collectedamount, 0) > 0.004
-                      AND (UPPER(COALESCE(bcb.collection_type, '')) = 'DUE' OR UPPER(COALESCE(rm.receipttype, '')) = 'DUE')
-                      AND NOT EXISTS (
-                          SELECT 1 FROM public.receipt_master rm_ref
-                          WHERE (rm_ref.receiptguid = bcb.receipt_guid OR rm_ref.receiptguid::text = bcb.request_guid)
-                            AND (rm_ref.receipttype = 'ADVANCE_REFUND' OR COALESCE(rm_ref.isrefund, false) = true)
-                      )
-                      AND (
-                          (bcb.collected_date >= @fromUtc AND bcb.collected_date < @toUtc)
-                          OR (bcb.collected_date >= @fromLocal AND bcb.collected_date < @toLocal)
-                          OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromUtc AND bcb.entereddate < @toUtc)
-                          OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromLocal AND bcb.entereddate < @toLocal)
-                      )
-                      AND (
-                          COALESCE(lrm.requestdatetime, lrm.entereddate) < @fromUtc 
-                          AND COALESCE(lrm.requestdatetime, lrm.entereddate) < @fromLocal
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM public.receipt_details rd2
-                          INNER JOIN public.receipt_master rm2 ON rm2.receiptguid = rd2.receiptguid AND rm2.tenant_code = rd2.tenant_code
-                          WHERE rd2.requestguid::text = lrm.requestguid::text
-                            AND rm2.receipttype = 'DUE'
-                            AND (
-                                (rm2.receiptdate >= @fromUtc AND rm2.receiptdate < @toUtc)
-                                OR (rm2.receiptdate >= @fromLocal AND rm2.receiptdate < @toLocal)
-                            )
-                      )
-                      {bcbExtra}
-                ) u
-                ORDER BY cleared_date DESC;
-
-                -- 4. Advance Collected Today
-                SELECT 
-                    rm.receiptguid,
-                    rm.receiptsnoprint AS receipt_no,
-                    rm.receiptdate,
-                    rm.custid,
-                    COALESCE(pm_cust.name, '') AS patient_name,
-                    rm.mobileno,
-                    COALESCE(rm.amountpaid, 0)::float8 AS amount,
-                    UPPER(COALESCE(NULLIF(TRIM(pm.name), ''), 'CASH')) AS paymode,
-                    rm.pmcode,
-                    rm.paymentreference AS reference_no,
-                    cnt.name AS counter_name,
-                    um.name AS user_name,
-                    rm.usercode
-                FROM public.receipt_master rm
-                LEFT JOIN public.patient_master pm_cust ON pm_cust.custid = rm.custid AND pm_cust.tenant_code = rm.tenant_code
-                LEFT JOIN public.paymode_master pm ON pm.pmcode = rm.pmcode AND pm.tenant_code = rm.tenant_code AND COALESCE(pm.deleted, false) = false
-                LEFT JOIN public.counter_master cnt ON cnt.cntcode = rm.cntcode AND cnt.tenant_code = rm.tenant_code
-                LEFT JOIN mastertenant.user_master um ON um.user_code = rm.usercode
-                WHERE rm.tenant_code = @t
-                  AND rm.receipttype = 'ADVANCE'
-                  AND COALESCE(rm.isdeleted, false) = false
-                  AND COALESCE(rm.deleted, false) = false
-                  AND (
-                      (rm.receiptdate >= @fromUtc AND rm.receiptdate < @toUtc)
-                      OR (rm.receiptdate >= @fromLocal AND rm.receiptdate < @toLocal)
-                  )
-                  {rmExtra}
-                ORDER BY rm.receiptdate DESC;
-
-                -- 5. Advance Used Today (across all bills)
-                SELECT COALESCE(SUM(bcb.collectedamount), 0)::float8
-                FROM public.balancecollectionby bcb
-                WHERE bcb.tenant_code = @t
-                  AND COALESCE(bcb.deleted, false) = false
-                  AND UPPER(COALESCE(bcb.collection_type, '')) IN ('ADVANCE', 'ADVANCE ADJUSTED')
-                  AND (
-                      (bcb.collected_date >= @fromUtc AND bcb.collected_date < @toUtc)
-                      OR (bcb.collected_date >= @fromLocal AND bcb.collected_date < @toLocal)
-                      OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromUtc AND bcb.entereddate < @toUtc)
-                      OR (bcb.collected_date IS NULL AND bcb.entereddate >= @fromLocal AND bcb.entereddate < @toLocal)
-                  )
-                  {bcbExtra};
-
-                -- 6. Advance Refunded Today
-                SELECT COALESCE(SUM(rm.amountpaid), 0)::float8
-                FROM public.receipt_master rm
-                WHERE rm.tenant_code = @t
-                  AND (rm.receipttype = 'ADVANCE_REFUND' OR COALESCE(rm.isrefund, false) = true)
-                  AND COALESCE(rm.isdeleted, false) = false
-                  AND COALESCE(rm.deleted, false) = false
-                  AND (
-                      (rm.receiptdate >= @fromUtc AND rm.receiptdate < @toUtc)
-                      OR (rm.receiptdate >= @fromLocal AND rm.receiptdate < @toLocal)
-                  )
-                  {rmExtra};
-            ";
-
-            using var multi = await db.QueryMultipleAsync(sql, p);
-            var totals = await multi.ReadFirstOrDefaultAsync<dynamic>();
-            var paymodes = (await multi.ReadAsync<HmsOpPaymodeAmount>()).ToList();
-            var dueClearedBills = (await multi.ReadAsync<HmsOldDueClearedBillRow>()).ToList();
-            var advCollectedBills = (await multi.ReadAsync<HmsAdvanceCollectedDetail>()).ToList();
-            double advUsed = R(await multi.ReadFirstOrDefaultAsync<double>());
-            double advRefunded = R(await multi.ReadFirstOrDefaultAsync<double>());
-
-            foreach (var b in dueClearedBills)
-            {
-                if (!b.billed_date.HasValue && b.bill_date.HasValue) b.billed_date = b.bill_date;
-                if (!b.bill_date.HasValue && b.billed_date.HasValue) b.bill_date = b.billed_date;
-                if (!b.due_cleared_date.HasValue && b.cleared_date.HasValue) b.due_cleared_date = b.cleared_date;
-                if (!b.cleared_date.HasValue && b.due_cleared_date.HasValue) b.cleared_date = b.due_cleared_date;
-                b.bill_date_str = b.bill_date?.ToString("yyyy-MM-dd HH:mm:ss");
-                b.billed_date_str = b.billed_date?.ToString("yyyy-MM-dd HH:mm:ss");
-                b.cleared_date_str = b.cleared_date?.ToString("yyyy-MM-dd HH:mm:ss");
-                b.due_cleared_date_str = b.due_cleared_date?.ToString("yyyy-MM-dd HH:mm:ss");
-                b.receipt_date_str = b.receipt_date?.ToString("yyyy-MM-dd HH:mm:ss");
-            }
-
-            foreach (var a in advCollectedBills)
-            {
-                a.receipt_date_str = a.receipt_date?.ToString("yyyy-MM-dd HH:mm:ss");
-            }
-
-            int bCount = Convert.ToInt32(totals?.bill_count ?? 0);
-            int vCount = Convert.ToInt32(totals?.visit_count ?? 0);
-            double gAmt = R(Convert.ToDouble(totals?.gross_amount ?? 0));
-            double dAmt = R(Convert.ToDouble(totals?.discount_amount ?? 0));
-            double nAmt = R(Convert.ToDouble(totals?.net_amount ?? 0));
-            double paidAmt = R(Convert.ToDouble(totals?.paid_amount ?? 0));
-            double billedAdv = R(Convert.ToDouble(totals?.advance_adjusted ?? 0));
-            double paymodesSum = R(paymodes.Sum(x => x.amount));
-            double collectedAmt = paymodesSum > 0 ? paymodesSum : paidAmt;
-
-            if (paymodes.Count == 0 && collectedAmt > 0)
-            {
-                paymodes.Add(new HmsOpPaymodeAmount { paymode = "CASH", amount = collectedAmt, bill_count = Math.Max(1, bCount) });
-            }
-
-            double totalDueCleared = R(dueClearedBills.Sum(x => x.amount_cleared));
-            double totalAdvCollected = R(advCollectedBills.Sum(x => x.amount));
-
-            result.bill_count = bCount;
-            result.visit_count = vCount > 0 ? vCount : bCount;
-            result.gross_amount = gAmt;
-            result.discount_amount = dAmt;
-            result.net_amount = nAmt;
-            result.collected_amount = collectedAmt;
-            result.due_amount = totalDueCleared;
-            result.advance_adjusted = advUsed > 0 ? advUsed : billedAdv;
-            result.advance_collected = totalAdvCollected;
-            result.advance_refunded = advRefunded;
-            result.paymodes = paymodes;
-            result.due_cleared_bills = dueClearedBills;
-            result.advance_collected_bills = advCollectedBills;
-
-            return result;
+            return (await db.QueryAsync<HmsVisitRow>($@"
+                SELECT {DeptCase} AS dept,
+                       COALESCE(lrm.ip_id::text, NULLIF(lrm.opvisitid,''), lrm.requestguid::text) AS visit_id,
+                       MAX(lrm.custid)   AS custid,
+                       MAX(lrm.name)     AS patient_name,
+                       MAX(lrm.mobileno) AS mobileno,
+                       COUNT(*)::int     AS bill_count,
+                       string_agg(lrm.requestsnoprint, ', ') AS bill_nos,
+                       COALESCE(SUM(lrm.requestamount),0)::float8 AS gross_amount,
+                       COALESCE(SUM(COALESCE(lrm.discountamount,0)+COALESCE(lrm.specialdiscount,0)+COALESCE(lrm.ourdiscount,0)),0)::float8 AS discount_amount,
+                       COALESCE(SUM(lrm.totalamount),0)::float8   AS net_amount,
+                       COALESCE(SUM(LEAST(COALESCE(lrm.advanceamount,0), LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)))),0)::float8 AS advance_used,
+                       COALESCE(SUM(GREATEST(LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - COALESCE(lrm.advanceamount,0), 0)),0)::float8 AS collected_amount,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount,0) - COALESCE(lrm.paidamount,0), 0)),0)::float8 AS due_amount
+                  FROM lab_request_master lrm
+                 WHERE {HospBillWhere}
+                   AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
+                   AND lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc
+                 GROUP BY 1, 2
+                 ORDER BY 1, MIN(lrm.requestdatetime)", p)).ToList();
         }
 
-        public async Task<HmsPharmacyCollectionSummary> GetPharmacyCollectionSummary(
-            DateTime fromdate, DateTime todate, int? bhcode, int? cntcode, string tenantCode)
+        // 2) Hospital money ledger (paymode wise): bill collection, old-due collection, advance used
+        private async Task<List<HmsLedgerRow>> GetHospitalLedger(DynamicParameters p)
         {
-            double R(double v) => Math.Round(v, 2);
-            var result = new HmsPharmacyCollectionSummary();
+            using var db = GetConnection();
+            return (await db.QueryAsync<HmsLedgerRow>($@"
+                SELECT {DeptCase} AS dept,
+                       CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE_USED'
+                            WHEN lrm.requestdatetime < @fromUtc THEN 'DUE'
+                            ELSE 'BILL' END AS source,
+                       CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE'
+                            ELSE UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) END AS paymode,
+                       COALESCE(SUM(bcb.collectedamount),0)::float8 AS amount,
+                       COUNT(DISTINCT bcb.request_guid)::int        AS bill_count
+                  FROM balancecollectionby bcb
+                  JOIN lab_request_master lrm
+                    ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
+                  LEFT JOIN paymode_master pm
+                    ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted,false) = false
+                 WHERE bcb.tenant_code = @t
+                   AND COALESCE(bcb.deleted,false) = false
+                   AND COALESCE(bcb.collectedamount,0) > 0.004
+                   AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
+                   AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
+                   AND COALESCE(bcb.collected_date, bcb.entereddate) >= @fromUtc
+                   AND COALESCE(bcb.collected_date, bcb.entereddate) <  @toUtc
+                   AND (@bh    IS NULL OR bcb.bhcode  = @bh)
+                   AND (@cnt   IS NULL OR bcb.cntcode = @cnt)
+                   AND (@dcode IS NULL OR lrm.dcode   = @dcode)
+                 GROUP BY 1, 2, 3", p)).ToList();
+        }
 
-            string connStr = !string.IsNullOrWhiteSpace(_inventoryConn) ? _inventoryConn : _conn;
-            if (string.IsNullOrWhiteSpace(connStr)) return result;
+        // 3) Advance deposits and refunds
+        private async Task<List<HmsLedgerRow>> GetAdvanceLedger(DynamicParameters p)
+        {
+            using var db = GetConnection();
+            return (await db.QueryAsync<HmsLedgerRow>(@"
+                SELECT CASE WHEN COALESCE(rm.opvisitid,'') ILIKE '%OP%' THEN 'OP' ELSE 'IP' END AS dept,
+                       CASE WHEN rm.receipttype = 'ADVANCE' THEN 'ADVANCE_DEPOSIT' ELSE 'ADVANCE_REFUND' END AS source,
+                       UPPER(COALESCE(NULLIF(TRIM(pm.name),''), bcb.collection_type, 'CASH')) AS paymode,
+                       COALESCE(SUM(rm.amountpaid),0)::float8 AS amount,
+                       COUNT(*)::int AS bill_count
+                  FROM receipt_master rm
+                  LEFT JOIN paymode_master pm
+                    ON pm.pmcode = rm.pmcode AND pm.tenant_code = rm.tenant_code AND COALESCE(pm.deleted,false) = false
+                  LEFT JOIN LATERAL (
+                        SELECT b.collection_type FROM balancecollectionby b
+                         WHERE b.receipt_guid = rm.receiptguid AND COALESCE(b.deleted,false) = false LIMIT 1) bcb ON true
+                 WHERE rm.tenant_code = @t
+                   AND rm.receipttype IN ('ADVANCE','ADVANCE_REFUND')
+                   AND COALESCE(rm.isdeleted,false) = false AND COALESCE(rm.deleted,false) = false
+                   AND rm.receiptdate >= @fromUtc AND rm.receiptdate < @toUtc
+                   AND (@bh  IS NULL OR rm.enteredbhcode = @bh)
+                   AND (@cnt IS NULL OR rm.cntcode = @cnt)
+                 GROUP BY 1, 2, 3", p)).ToList();
+        }
 
+        // 4) Overall outstanding due (all dates)
+        private async Task<List<HmsOutstandingRow>> GetHospitalOutstanding(DynamicParameters p)
+        {
+            using var db = GetConnection();
+            return (await db.QueryAsync<HmsOutstandingRow>($@"
+                SELECT {DeptCase} AS dept,
+                       COUNT(*)::int AS bill_count,
+                       COALESCE(SUM(COALESCE(lrm.totalamount,0)-COALESCE(lrm.paidamount,0)),0)::float8 AS amount
+                  FROM lab_request_master lrm
+                 WHERE {HospBillWhere}
+                   AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
+                   AND (COALESCE(lrm.totalamount,0) - COALESCE(lrm.paidamount,0)) > 0.05
+                 GROUP BY 1", p)).ToList();
+        }
+
+        // 5) Cancelled bills
+        private async Task<List<HmsCancelledRow>> GetCancelledBills(DynamicParameters p)
+        {
+            using var db = GetConnection();
+            return (await db.QueryAsync<HmsCancelledRow>($@"
+                SELECT lrm.requestguid::text AS requestguid, lrm.requestsnoprint AS bill_no,
+                       lrm.requestdatetime AS bill_date, {DeptCase} AS dept,
+                       lrm.name AS patient_name, lrm.mobileno,
+                       COALESCE(lrm.totalamount, lrm.requestamount, 0)::float8 AS amount,
+                       lrm.concessionreason AS reason,
+                       lrm.usercode::bigint AS billed_by_usercode
+                  FROM lab_request_master lrm
+                 WHERE {HospBillWhere}
+                   AND (COALESCE(lrm.isdeleted,false) = true OR COALESCE(lrm.deleted,false) = true)
+                   AND lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc
+                 ORDER BY lrm.requestdatetime DESC", p)).ToList();
+        }
+
+        // 6) Pharmacy.  ONE rule per bill:  paid + due = net  (paid is capped at net)
+        //    - bills of the period       -> paid / due from the bill itself (sales_master)
+        //    - due_collection            -> only for bills dated BEFORE fromdate (old due)
+        //    - sales_return              -> in the period
+        private async Task<(HmsDeptSummaryRow summary, List<HmsLedgerRow> ledger, HmsOutstandingRow outstanding)>
+            GetPharmacyData(DynamicParameters p)
+        {
+            var summary = new HmsDeptSummaryRow { dept = "PHARMACY" };
+            var ledger = new List<HmsLedgerRow>();
+            var outstanding = new HmsOutstandingRow { dept = "PHARMACY" };
+
+            string connStr = !string.IsNullOrWhiteSpace(_inventoryConn) ? _inventoryConn! : _conn;
             try
             {
-                using var invDb = new NpgsqlConnection(connStr);
-                await invDb.OpenAsync();
+                using var db = new NpgsqlConnection(connStr);
+                await db.OpenAsync();
 
-                bool hasSm = await invDb.ExecuteScalarAsync<bool>(@"
-                    SELECT EXISTS (
-                        SELECT 1 FROM information_schema.tables 
-                        WHERE table_schema = 'public' AND table_name = 'sales_master'
-                    )");
-                if (!hasSm) return result;
+                if (!await db.ExecuteScalarAsync<bool>(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='sales_master')"))
+                    return (summary, ledger, outstanding);
 
-                var p = new DynamicParameters();
-                p.Add("t", tenantCode);
-                p.Add("fromdate", DateTime.SpecifyKind(fromdate.Date, DateTimeKind.Unspecified));
-                p.Add("todate", DateTime.SpecifyKind(todate.Date.AddDays(1), DateTimeKind.Unspecified));
-                p.Add("fromDateOnly", DateTime.SpecifyKind(fromdate.Date, DateTimeKind.Unspecified));
-                p.Add("toDateOnly", DateTime.SpecifyKind(todate.Date.AddDays(1), DateTimeKind.Unspecified));
-                p.Add("fromUtc", DateTime.SpecifyKind(fromdate.Date.ToUniversalTime(), DateTimeKind.Unspecified));
-                p.Add("toUtc", DateTime.SpecifyKind(todate.Date.AddDays(1).ToUniversalTime(), DateTimeKind.Unspecified));
+                // only these statuses are really "unpaid"; any other status = fully paid
+                const string OpenStatus = "UPPER(COALESCE(sm.paymentstatus,'')) IN ('DUE','PARTIAL','PENDING','UNPAID','CREDIT')";
+                const string PaidExpr = @"(CASE WHEN UPPER(COALESCE(sm.paymentstatus,'')) IN ('DUE','PARTIAL','PENDING','UNPAID','CREDIT')
+                                                THEN LEAST(COALESCE(sm.netamount,0), COALESCE(sm.collectedamount,0) + COALESCE(sm.paidviarecipt,0))
+                                                ELSE COALESCE(sm.netamount,0) END)";
+                const string DueExpr = "(COALESCE(sm.netamount,0) - " + PaidExpr + ")";
 
-                string pharmExtra = "";
-                string returnExtra = "";
-                string dueExtra = "";
-                if (bhcode.HasValue)
-                {
-                    pharmExtra += " AND (sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
-                    returnExtra += " AND (r.bh_code = @bh OR sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
-                    dueExtra += " AND (m.bh_code = @bh OR m.branchcode = @bh::text OR m.branchcode = @bhStr OR sm.bh_code = @bh OR sm.branchcode = @bh::text OR sm.branchcode = @bhStr) ";
-                    p.Add("bh", bhcode.Value);
-                    p.Add("bhStr", bhcode.Value.ToString());
-                }
+                // summary (bills of the period)
+                var s = await db.QueryFirstOrDefaultAsync<HmsDeptSummaryRow>($@"
+                    SELECT COUNT(*)::int AS bill_count,
+                           COUNT(DISTINCT COALESCE(NULLIF(sm.patientid,''), sm.salescode::text))::int AS visit_count,
+                           COALESCE(SUM(COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)))),0)::float8 AS gross_amount,
+                           COALESCE(SUM(ABS(COALESCE(sm.discountamount,0))),0)::float8 AS discount_amount,
+                           COALESCE(SUM(sm.netamount),0)::float8 AS net_amount,
+                           COALESCE(SUM({PaidExpr}),0)::float8   AS collected_amount,
+                           COALESCE(SUM({DueExpr}),0)::float8    AS due_amount
+                      FROM public.sales_master sm
+                     WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
+                       AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
+                       AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)", p);
+                if (s != null) { s.dept = "PHARMACY"; summary = s; }
 
-                // 1. Today's Sales Master Totals
-                string sqlSales = $@"
-                    SELECT 
-                        COUNT(DISTINCT sm.salescode)::int AS bill_count,
-                        COUNT(DISTINCT COALESCE(NULLIF(sm.patientid, ''), NULLIF(sm.customercode::text, ''), sm.salescode::text))::int AS visit_count,
-                        COALESCE(SUM(COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount, 0)))), 0)::float8 AS gross_amount,
-                        COALESCE(SUM(ABS(COALESCE(sm.discountamount, 0))), 0)::float8 AS discount_amount,
-                        COALESCE(SUM(COALESCE(sm.netamount, 0)), 0)::float8 AS net_amount,
-                        COALESCE(SUM(
-                            CASE 
-                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                  OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                                THEN (
-                                    CASE 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                             AND COALESCE(sm.collectedamount, 0) > 0 
-                                             AND sm.collectedamount < sm.netamount 
-                                        THEN sm.collectedamount 
-                                        ELSE 0 
-                                    END
-                                )
-                                WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                 AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
-                                ELSE 0 
-                            END
-                        ), 0)::float8 AS paid_amount,
-                        COALESCE(SUM(
-                            CASE 
-                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                  OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                                THEN (
-                                    CASE 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                             AND COALESCE(sm.collectedamount, 0) > 0 
-                                             AND sm.collectedamount < sm.netamount 
-                                        THEN (sm.netamount - sm.collectedamount) 
-                                        ELSE COALESCE(sm.netamount, 0) 
-                                    END
-                                )
-                                ELSE 0 
-                            END
-                        ), 0)::float8 AS due_amount
-                    FROM public.sales_master sm
-                    WHERE COALESCE(sm.deleted, false) = false
-                      AND (sm.tenantcode = @t OR TRIM(sm.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM @t))
-                      AND (
-                          (sm.billdate >= @fromdate AND sm.billdate < @todate)
-                          OR (COALESCE(sm.billdate, sm.createddate) >= @fromUtc AND COALESCE(sm.billdate, sm.createddate) < @toUtc)
-                      )
-                      {pharmExtra};";
+                ledger = (await db.QueryAsync<HmsLedgerRow>($@"
+                    SELECT * FROM (
+                        -- bills of the period, paymode wise (sum of these = collected_amount)
+                        SELECT 'PHARMACY' AS dept, 'BILL' AS source,
+                               CASE WHEN UPPER(COALESCE(sm.paymentmode,'')) IN ('','CREDIT','DUE') THEN 'CASH'
+                                    ELSE UPPER(TRIM(sm.paymentmode)) END AS paymode,
+                               COALESCE(SUM({PaidExpr}),0)::float8 AS amount, COUNT(*)::int AS bill_count
+                          FROM public.sales_master sm
+                         WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
+                           AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
+                           AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)
+                         GROUP BY 3
 
-                // 2. Today's Sales Paymodes
-                string sqlSalesPay = $@"
-                    SELECT 
-                        UPPER(COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH')) AS paymode,
-                        COALESCE(SUM(
-                            CASE 
-                                WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                  OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                                THEN (
-                                    CASE 
-                                        WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                             AND COALESCE(sm.collectedamount, 0) > 0 
-                                             AND sm.collectedamount < sm.netamount 
-                                        THEN sm.collectedamount 
-                                        ELSE 0 
-                                    END
-                                )
-                                WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                                WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                                 AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
-                                ELSE 0 
-                            END
-                        ), 0)::float8 AS amount,
-                        COUNT(DISTINCT sm.salescode)::int AS bill_count
-                    FROM public.sales_master sm
-                    WHERE COALESCE(sm.deleted, false) = false
-                      AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE')
-                      AND (sm.tenantcode = @t OR TRIM(sm.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM @t))
-                      AND (
-                          (sm.billdate >= @fromdate AND sm.billdate < @todate)
-                          OR (COALESCE(sm.billdate, sm.createddate) >= @fromUtc AND COALESCE(sm.billdate, sm.createddate) < @toUtc)
-                      )
-                      {pharmExtra}
-                    GROUP BY 1
-                    HAVING COALESCE(SUM(
-                        CASE 
-                            WHEN UPPER(COALESCE(sm.paymentstatus, '')) IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                              OR UPPER(COALESCE(sm.paymentmode, '')) IN ('CREDIT', 'DUE') 
-                            THEN (
-                                CASE 
-                                    WHEN UPPER(COALESCE(sm.paymentstatus, '')) = 'PARTIAL' 
-                                         AND COALESCE(sm.collectedamount, 0) > 0 
-                                         AND sm.collectedamount < sm.netamount 
-                                    THEN sm.collectedamount 
-                                    ELSE 0 
-                                END
-                            )
-                            WHEN COALESCE(sm.collectedamount, 0) > 0 THEN sm.collectedamount 
-                            WHEN UPPER(COALESCE(sm.paymentstatus, 'PAID')) NOT IN ('CREDIT', 'DUE', 'PENDING', 'UNPAID') 
-                             AND UPPER(COALESCE(sm.paymentmode, '')) NOT IN ('CREDIT', 'DUE') THEN COALESCE(sm.netamount, 0) 
-                            ELSE 0 
-                        END
-                    ), 0) > 0.004;";
+                        UNION ALL
 
-                var salesRes = await invDb.QueryFirstOrDefaultAsync<dynamic>(sqlSales, p);
-                var salesPaymodes = (await invDb.QueryAsync<HmsOpPaymodeAmount>(sqlSalesPay, p)).ToList();
+                        -- OLD dues collected in the period (bill dated before fromdate)
+                        SELECT 'PHARMACY', 'DUE',
+                               UPPER(COALESCE(NULLIF(TRIM(m.paymentmode),''),'CASH')),
+                               COALESCE(SUM(d.collectedamount),0)::float8, COUNT(DISTINCT d.salescode)::int
+                          FROM public.due_collection_detail d
+                          JOIN public.due_collection_master m ON m.duecollectioncode = d.duecollectioncode
+                          JOIN public.sales_master sm ON sm.salescode = d.salescode AND sm.tenantcode = d.tenantcode
+                         WHERE COALESCE(m.deleted,false) = false AND m.tenantcode = @t
+                           AND m.requestdate >= @fromLocal AND m.requestdate < @toLocal
+                           AND sm.billdate < @fromLocal
+                           AND (@bh IS NULL OR m.bh_code = @bh) AND (@cnt IS NULL OR m.cntcode = @cnt)
+                         GROUP BY 3
 
-                // 3. Pharmacy Due Collections (due_collection_master / due_collection_detail)
-                double todayDueCollected = 0;
-                double oldDueCollected = 0;
-                var todayDuePaymodeMap = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-                var oldDueBills = new List<HmsOldDueClearedBillRow>();
+                        UNION ALL
 
-                bool hasDueTables = await invDb.ExecuteScalarAsync<bool>(@"
-                    SELECT EXISTS (
-                        SELECT 1 FROM information_schema.tables 
-                        WHERE table_schema = 'public' AND table_name = 'due_collection_master'
-                    ) AND EXISTS (
-                        SELECT 1 FROM information_schema.tables 
-                        WHERE table_schema = 'public' AND table_name = 'due_collection_detail'
-                    )");
+                        SELECT 'PHARMACY', 'SALES_RETURN',
+                               UPPER(COALESCE(NULLIF(TRIM(r.paymentmode),''),'CASH')),
+                               COALESCE(SUM(COALESCE(NULLIF(r.refundamount,0), r.amount, 0)),0)::float8,
+                               COUNT(DISTINCT r.salescode)::int
+                          FROM public.sales_return_master r
+                          LEFT JOIN public.sales_master sm ON sm.salescode = r.salescode AND sm.tenantcode = r.tenantcode
+                         WHERE COALESCE(r.deleted,false) = false AND r.tenantcode = @t
+                           AND r.createddate >= @fromLocal AND r.createddate < @toLocal
+                           AND (@bh  IS NULL OR r.bh_code = @bh OR sm.bh_code = @bh)
+                           AND (@cnt IS NULL OR r.cntcode = @cnt)
+                         GROUP BY 3
+                    ) x WHERE x.amount > 0.004", p)).ToList();
 
-                if (hasDueTables)
-                {
-                    string sqlDue = $@"
-                        SELECT 
-                            d.duecollectiondetailcode,
-                            d.duecollectioncode,
-                            d.salescode,
-                            COALESCE(NULLIF(d.billno, ''), sm.billno, sm.invoiceno, d.salescode::text) AS bill_no,
-                            COALESCE(d.billdate, sm.billdate, sm.createddate) AS bill_date,
-                            COALESCE(d.billamount, sm.netamount, 0)::float8 AS bill_total,
-                            COALESCE(d.collectedamount, 0)::float8 AS amount_cleared,
-                            UPPER(COALESCE(NULLIF(TRIM(m.paymentmode), ''), 'CASH')) AS paymode,
-                            m.requestno,
-                            m.requestdate AS cleared_date,
-                            COALESCE(NULLIF(m.patientid, ''), sm.patientid, '') AS patientid,
-                            COALESCE(NULLIF(m.patientname, ''), sm.patientname, '') AS patient_name,
-                            COALESCE(NULLIF(m.mobileno, ''), sm.mobileno, '') AS mobileno,
-                            m.referenceno AS reference_no,
-                            m.usercode
-                        FROM public.due_collection_detail d
-                        JOIN public.due_collection_master m ON m.duecollectioncode = d.duecollectioncode
-                        LEFT JOIN public.sales_master sm ON sm.salescode = d.salescode 
-                             AND (sm.tenantcode = d.tenantcode OR TRIM(sm.tenantcode) = TRIM(d.tenantcode) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM d.tenantcode))
-                        WHERE COALESCE(m.deleted, false) = false
-                          AND (m.tenantcode = @t OR TRIM(m.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM m.tenantcode) = TRIM(LEADING '0' FROM @t))
-                          AND (
-                              (m.requestdate >= @fromdate AND m.requestdate < @todate)
-                              OR (COALESCE(m.requestdate, m.createddate) >= @fromUtc AND COALESCE(m.requestdate, m.createddate) < @toUtc)
-                              OR (m.requestdate::date >= @fromDateOnly::date AND m.requestdate::date <= @toDateOnly::date)
-                          )
-                          AND COALESCE(d.collectedamount, 0) > 0.004
-                          {dueExtra}
-                        ORDER BY m.requestdate DESC;";
-
-                    var dueRows = (await invDb.QueryAsync<dynamic>(sqlDue, p)).ToList();
-                    foreach (var r in dueRows)
-                    {
-                        DateTime? bDate = r.bill_date;
-                        double amt = Convert.ToDouble(r.amount_cleared ?? 0);
-                        if (amt <= 0.004) continue;
-                        string pm = ((string)(r.paymode ?? "CASH")).Trim().ToUpper();
-
-                        bool isTodayBill = bDate.HasValue && (
-                            bDate.Value.Date >= fromdate.Date 
-                            || (bDate.Value >= p.Get<DateTime>("fromUtc") && bDate.Value < p.Get<DateTime>("toUtc"))
-                        );
-
-                        if (isTodayBill)
-                        {
-                            todayDueCollected += amt;
-                            if (!todayDuePaymodeMap.ContainsKey(pm)) todayDuePaymodeMap[pm] = 0;
-                            todayDuePaymodeMap[pm] += amt;
-                        }
-                        else
-                        {
-                            oldDueCollected += amt;
-                            DateTime? clrDate = r.cleared_date;
-                            oldDueBills.Add(new HmsOldDueClearedBillRow
-                            {
-                                receipt_guid = r.duecollectioncode?.ToString() ?? "",
-                                receipt_no = r.requestno?.ToString() ?? $"DUE-{r.duecollectioncode}",
-                                receipt_date = clrDate,
-                                cleared_date = clrDate,
-                                due_cleared_date = clrDate,
-                                receipt_date_str = clrDate?.ToString("yyyy-MM-dd HH:mm:ss"),
-                                cleared_date_str = clrDate?.ToString("yyyy-MM-dd HH:mm:ss"),
-                                due_cleared_date_str = clrDate?.ToString("yyyy-MM-dd HH:mm:ss"),
-                                requestguid = r.salescode?.ToString() ?? "",
-                                bill_no = r.bill_no?.ToString(),
-                                bill_date = bDate,
-                                billed_date = bDate,
-                                bill_date_str = bDate?.ToString("yyyy-MM-dd HH:mm:ss"),
-                                billed_date_str = bDate?.ToString("yyyy-MM-dd HH:mm:ss"),
-                                patient_name = r.patient_name?.ToString(),
-                                mobileno = r.mobileno?.ToString(),
-                                bill_total = R(Convert.ToDouble(r.bill_total ?? 0)),
-                                amount_cleared = R(amt),
-                                paymode = pm,
-                                reference_no = r.reference_no?.ToString(),
-                                usercode = r.usercode != null ? (int?)Convert.ToInt32(r.usercode) : null
-                            });
-                        }
-                    }
-                }
-
-                // If sales_master already returned paymodes, they are the source of truth for today's bill collections.
-                // Only if salesPaymodes is empty but todayDuePaymodeMap has entries, use todayDuePaymodeMap.
-                if (!salesPaymodes.Any() && todayDuePaymodeMap.Any())
-                {
-                    foreach (var kvp in todayDuePaymodeMap)
-                    {
-                        salesPaymodes.Add(new HmsOpPaymodeAmount { paymode = kvp.Key.ToUpper(), amount = R(kvp.Value), bill_count = 1 });
-                    }
-                }
-
-                // 4. Sales Returns (sales_return_master)
-                var returnBills = new List<HmsSalesReturnDetail>();
-                var returnPaymodes = new List<HmsOpPaymodeAmount>();
-                double totalReturn = 0;
-
-                bool hasRet = await invDb.ExecuteScalarAsync<bool>(@"
-                    SELECT EXISTS (
-                        SELECT 1 FROM information_schema.tables 
-                        WHERE table_schema = 'public' AND table_name = 'sales_return_master'
-                    )");
-
-                if (hasRet)
-                {
-                    string sqlRet = $@"
-                        SELECT 
-                            r.salesreturncode,
-                            r.salescode,
-                            COALESCE(sm.billno, sm.invoiceno, r.salescode::text) AS bill_no,
-                            r.createddate AS return_date,
-                            COALESCE(sm.patientid, sm.customercode::text, r.customercode::text) AS patient_id,
-                            COALESCE(sm.patientname, '') AS patient_name,
-                            sm.mobileno,
-                            COALESCE(NULLIF(r.refundamount, 0), r.amount, 0)::float8 AS refund_amount,
-                            UPPER(COALESCE(NULLIF(TRIM(r.paymentmode), ''), 'CASH')) AS paymode,
-                            r.referenceno AS reference_no,
-                            r.remarks,
-                            r.usercode
-                        FROM public.sales_return_master r
-                        LEFT JOIN public.sales_master sm ON sm.salescode = r.salescode 
-                             AND (sm.tenantcode = r.tenantcode OR TRIM(sm.tenantcode) = TRIM(r.tenantcode) OR TRIM(LEADING '0' FROM sm.tenantcode) = TRIM(LEADING '0' FROM r.tenantcode))
-                        WHERE COALESCE(r.deleted, false) = false
-                          AND (r.tenantcode = @t OR TRIM(r.tenantcode) = TRIM(@t) OR TRIM(LEADING '0' FROM r.tenantcode) = TRIM(LEADING '0' FROM @t))
-                          AND r.createddate::date >= @fromDateOnly::date
-                          AND r.createddate::date <= @toDateOnly::date
-                          {returnExtra}
-                        ORDER BY r.createddate DESC;";
-
-                    var retRows = (await invDb.QueryAsync<dynamic>(sqlRet, p)).ToList();
-                    foreach (var r in retRows)
-                    {
-                        DateTime? retDate = r.return_date;
-                        double refAmt = Convert.ToDouble(r.refund_amount ?? 0);
-                        string pm = ((string)(r.paymode ?? "CASH")).Trim().ToUpper();
-
-                        returnBills.Add(new HmsSalesReturnDetail
-                        {
-                            salesreturncode = Convert.ToInt64(r.salesreturncode ?? 0),
-                            return_no = $"SR-{r.salesreturncode}",
-                            bill_no = r.bill_no?.ToString(),
-                            salescode = r.salescode != null ? (long?)Convert.ToInt64(r.salescode) : null,
-                            return_date = retDate,
-                            return_date_str = retDate?.ToString("yyyy-MM-dd HH:mm:ss"),
-                            patient_id = r.patient_id?.ToString(),
-                            patient_name = r.patient_name?.ToString(),
-                            mobileno = r.mobileno?.ToString(),
-                            amount = R(refAmt),
-                            refund_amount = R(refAmt),
-                            paymode = pm,
-                            reference_no = r.reference_no?.ToString(),
-                            remarks = r.remarks?.ToString(),
-                            usercode = r.usercode != null ? (int?)Convert.ToInt32(r.usercode) : null
-                        });
-                    }
-
-                    returnPaymodes = returnBills
-                        .GroupBy(x => x.paymode, StringComparer.OrdinalIgnoreCase)
-                        .Select(g => new HmsOpPaymodeAmount { paymode = g.Key.ToUpper(), amount = R(g.Sum(x => x.refund_amount)), bill_count = g.Count() })
-                        .OrderByDescending(x => x.amount)
-                        .ToList();
-                    totalReturn = R(returnPaymodes.Sum(x => x.amount));
-                }
-
-                int bCount = Convert.ToInt32(salesRes?.bill_count ?? 0);
-                int vCount = Convert.ToInt32(salesRes?.visit_count ?? 0);
-                double gAmt = R(Convert.ToDouble(salesRes?.gross_amount ?? 0));
-                double dAmt = R(Convert.ToDouble(salesRes?.discount_amount ?? 0));
-                double nAmt = R(Convert.ToDouble(salesRes?.net_amount ?? 0));
-                double todayDue = R(Convert.ToDouble(salesRes?.due_amount ?? 0));
-                double billedPaid = R(Convert.ToDouble(salesRes?.paid_amount ?? 0));
-                double collectedToday = billedPaid;
-                if (collectedToday <= 0.004 && todayDueCollected > 0.004)
-                {
-                    collectedToday = todayDueCollected;
-                }
-
-                double totalDue = todayDue > 0.004 ? todayDue : R(oldDueCollected);
-
-                if (dAmt == 0 && gAmt > nAmt) dAmt = gAmt - nAmt;
-                if (gAmt < nAmt + dAmt) gAmt = nAmt + dAmt;
-                if (nAmt > 0 && collectedToday == 0 && totalDue == 0 && (bCount > 0)) collectedToday = nAmt;
-
-                if (totalDue > 0.004 && collectedToday >= nAmt && nAmt > 0)
-                {
-                    collectedToday = Math.Max(0, nAmt - totalDue);
-                }
-                if (collectedToday > nAmt && nAmt > 0) collectedToday = nAmt;
-
-                // Scale paymodes if their sum exceeds collectedToday
-                double paySum = salesPaymodes.Sum(x => x.amount);
-                if (paySum > collectedToday + 0.01 && paySum > 0 && collectedToday > 0)
-                {
-                    double scale = collectedToday / paySum;
-                    foreach (var pm in salesPaymodes)
-                    {
-                        pm.amount = R(pm.amount * scale);
-                    }
-                }
-
-                result.bill_count = bCount;
-                result.visit_count = vCount > 0 ? vCount : bCount;
-                result.gross_amount = gAmt;
-                result.discount_amount = dAmt;
-                result.net_amount = nAmt;
-                result.collected_amount = collectedToday;
-                result.due_amount = totalDue;
-                result.refund_amount = totalReturn;
-                result.paymodes = salesPaymodes;
-                result.due_cleared_bills = oldDueBills;
-                result.sales_return_bills = returnBills;
-                result.sales_return_by_paymode = returnPaymodes;
+                // overall outstanding (all dates, only really-unpaid statuses)
+                var o = await db.QueryFirstOrDefaultAsync<HmsOutstandingRow>($@"
+                    SELECT 'PHARMACY' AS dept, COUNT(*)::int AS bill_count,
+                           COALESCE(SUM({DueExpr}),0)::float8 AS amount
+                      FROM public.sales_master sm
+                     WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
+                       AND {OpenStatus}
+                       AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)
+                       AND ({DueExpr}) > 0.05", p);
+                if (o != null) outstanding = o;
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to get pharmacy collection summary: {Msg}", ex.Message);
+                _logger.LogWarning(ex, "Pharmacy collection data failed: {Msg}", ex.Message);
             }
-
-            return result;
+            return (summary, ledger, outstanding);
         }
 
-        public async Task<HmsFastCollectionSummaryResponse> GetFastCollectionSummary(
+        // ── helpers that turn ledger rows into user rows ──
+        private static bool IsMoneyIn(string s) => s is "BILL" or "DUE" or "ADVANCE_DEPOSIT";
+        private static bool IsMoneyOut(string s) => s is "ADVANCE_REFUND" or "SALES_RETURN";
+
+        private static List<HmsOpPaymodeAmount> PaymodeSum(IEnumerable<HmsLedgerRow> rows, bool signed)
+            => rows.GroupBy(x => x.paymode)
+                   .Select(g => new HmsOpPaymodeAmount
+                   {
+                       paymode = g.Key,
+                       amount = Rnd(g.Sum(x => signed && IsMoneyOut(x.source) ? -x.amount : x.amount)),
+                       bill_count = g.Sum(x => x.bill_count)
+                   })
+                   .Where(x => Math.Abs(x.amount) > 0.004)
+                   .OrderByDescending(x => x.amount).ToList();
+
+        // ═══════════════════════════════════════════════════════════════════════
+        //  MAIN: GET /reports/fast-collection-summary
+        // ═══════════════════════════════════════════════════════════════════════
+        public async Task<HmsFastCollectionReport> GetFastCollectionReport(
             DateTime fromdate, DateTime todate, int? bhcode, int? cntcode, int? dcode, string tenantCode)
         {
-            double R(double v) => Math.Round(v, 2);
+            DynamicParameters P() => CollParams(fromdate, todate, bhcode, cntcode, dcode, tenantCode);
 
-            // Execute both functions concurrently using Dapper for maximum efficiency
-            var hospTask = GetHospitalCollectionSummary(fromdate, todate, bhcode, cntcode, dcode, tenantCode);
-            var pharmTask = GetPharmacyCollectionSummary(fromdate, todate, bhcode, cntcode, tenantCode);
+            var tVisits = GetHospitalVisits(P());
+            var tLedger = GetHospitalLedger(P());
+            var tAdv = GetAdvanceLedger(P());
+            var tOut = GetHospitalOutstanding(P());
+            var tCancel = GetCancelledBills(P());
+            var tPharm = GetPharmacyData(P());
+            await Task.WhenAll(tVisits, tLedger, tAdv, tOut, tCancel, tPharm);
 
-            await Task.WhenAll(hospTask, pharmTask);
+            var visits = tVisits.Result;
+            var pharm = tPharm.Result;
+            var ledger = tLedger.Result.Concat(tAdv.Result).Concat(pharm.ledger).ToList();
+            var outstanding = tOut.Result.Concat(new[] { pharm.outstanding }).Where(x => x.amount > 0.004).ToList();
+            var cancelled = tCancel.Result;
 
-            var hosp = hospTask.Result;
-            var pharm = pharmTask.Result;
-
-            // Combine paymode totals (Hospital + Pharmacy)
-            var allPaymodes = hosp.paymodes
-                .Where(x => !x.paymode.Equals("ADVANCE", StringComparison.OrdinalIgnoreCase))
-                .Concat(pharm.paymodes.Where(x => !x.paymode.Equals("ADVANCE", StringComparison.OrdinalIgnoreCase)))
-                .GroupBy(p => p.paymode, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new HmsOpPaymodeAmount
-                {
-                    paymode = g.Key.ToUpper(),
-                    amount = R(g.Sum(x => x.amount)),
-                    bill_count = g.Sum(x => x.bill_count)
-                })
-                .Where(x => x.amount > 0.004)
-                .OrderByDescending(x => x.amount)
-                .ToList();
-
-            // Combine due cleared bills (Hospital + Pharmacy)
-            var combinedDueBills = new List<HmsOldDueClearedBillRow>(hosp.due_cleared_bills);
-            if (pharm.due_cleared_bills.Count > 0)
+            // ── department summary: OP / IP from bills, PHARMACY from sales ──
+            var depts = new List<HmsDeptSummaryRow>();
+            foreach (var d in new[] { "OP", "IP" })
             {
-                var existingKeys = new HashSet<string>(combinedDueBills.Select(x => $"{x.receipt_no}_{x.bill_no}_{x.amount_cleared}"), StringComparer.OrdinalIgnoreCase);
-                foreach (var pDue in pharm.due_cleared_bills)
+                var v = visits.Where(x => x.dept == d).ToList();
+                depts.Add(new HmsDeptSummaryRow
                 {
-                    string key = $"{pDue.receipt_no}_{pDue.bill_no}_{pDue.amount_cleared}";
-                    if (!existingKeys.Contains(key))
-                    {
-                        existingKeys.Add(key);
-                        combinedDueBills.Add(pDue);
-                    }
+                    dept = d,
+                    visit_count = v.Count,
+                    bill_count = v.Sum(x => x.bill_count),
+                    gross_amount = Rnd(v.Sum(x => x.gross_amount)),
+                    discount_amount = Rnd(v.Sum(x => x.discount_amount)),
+                    net_amount = Rnd(v.Sum(x => x.net_amount)),
+                    collected_amount = Rnd(v.Sum(x => x.collected_amount)),
+                    advance_used = Rnd(v.Sum(x => x.advance_used)),
+                    due_amount = Rnd(v.Sum(x => x.due_amount))
+                });
+            }
+            depts.Add(pharm.summary);
+
+            // ── advance summary ──
+            var adv = new HmsAdvanceSummary
+            {
+                deposited = Rnd(ledger.Where(x => x.source == "ADVANCE_DEPOSIT").Sum(x => x.amount)),
+                used = Rnd(ledger.Where(x => x.source == "ADVANCE_USED").Sum(x => x.amount)),
+                refunded = Rnd(ledger.Where(x => x.source == "ADVANCE_REFUND").Sum(x => x.amount)),
+                deposited_by_paymode = PaymodeSum(ledger.Where(x => x.source == "ADVANCE_DEPOSIT"), false),
+                used_by_paymode = PaymodeSum(ledger.Where(x => x.source == "ADVANCE_USED"), false),
+                refunded_by_paymode = PaymodeSum(ledger.Where(x => x.source == "ADVANCE_REFUND"), false)
+            };
+
+            foreach (var d in depts)
+            {
+                var l = ledger.Where(x => x.dept == d.dept).ToList();
+                d.due_collected = Rnd(l.Where(x => x.source == "DUE").Sum(x => x.amount));
+                d.sales_return = Rnd(l.Where(x => x.source == "SALES_RETURN").Sum(x => x.amount));
+                d.total_collected = Rnd(d.collected_amount + d.due_collected);
+                d.outstanding_due_overall = Rnd(outstanding.Where(o => o.dept == d.dept).Sum(o => o.amount));
+                d.paymodes = PaymodeSum(l.Where(x => x.source is "BILL" or "DUE" or "ADVANCE_USED"), false);
+
+                // Advance deposited / refunded per department (IP & OP)
+                if (d.dept == "IP")
+                {
+                    d.advance_deposited = Rnd(l.Where(x => x.source == "ADVANCE_DEPOSIT").Sum(x => x.amount));
+                    d.advance_refunded = Rnd(l.Where(x => x.source == "ADVANCE_REFUND").Sum(x => x.amount));
+                    if (d.advance_deposited < 0.01 && adv.deposited > 0.01 && !ledger.Any(x => x.dept == "OP" && x.source == "ADVANCE_DEPOSIT"))
+                        d.advance_deposited = adv.deposited;
+                    if (d.advance_refunded < 0.01 && adv.refunded > 0.01 && !ledger.Any(x => x.dept == "OP" && x.source == "ADVANCE_REFUND"))
+                        d.advance_refunded = adv.refunded;
+                    d.advance_deposited_paymodes = PaymodeSum(l.Where(x => x.source == "ADVANCE_DEPOSIT"), false);
+                    d.advance_refunded_paymodes = PaymodeSum(l.Where(x => x.source == "ADVANCE_REFUND"), false);
                 }
+                else if (d.dept == "OP")
+                {
+                    d.advance_deposited = Rnd(l.Where(x => x.source == "ADVANCE_DEPOSIT").Sum(x => x.amount));
+                    d.advance_refunded = Rnd(l.Where(x => x.source == "ADVANCE_REFUND").Sum(x => x.amount));
+                    d.advance_deposited_paymodes = PaymodeSum(l.Where(x => x.source == "ADVANCE_DEPOSIT"), false);
+                    d.advance_refunded_paymodes = PaymodeSum(l.Where(x => x.source == "ADVANCE_REFUND"), false);
+                }
+
+                // ── the checks ──
+                d.tally_diff = Rnd(d.net_amount - d.collected_amount - d.advance_used - d.due_amount);
+                d.paymode_diff = Rnd(d.collected_amount + d.due_collected + d.advance_used - d.paymodes.Sum(x => x.amount));
             }
 
-            var dueClearedByPaymode = combinedDueBills
-                .GroupBy(x => x.paymode, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new HmsOpPaymodeAmount
-                {
-                    paymode = g.Key.ToUpper(),
-                    amount = R(g.Sum(x => x.amount_cleared)),
-                    bill_count = g.Count()
-                })
-                .OrderByDescending(x => x.amount)
-                .ToList();
+            // ── totals / money in hand (real money only; advance used is not cash) ──
+            var real = ledger.Where(x => x.source != "ADVANCE_USED").ToList();
+            var totals = new HmsCollectionTotals
+            {
+                gross_amount = Rnd(depts.Sum(x => x.gross_amount)),
+                discount_amount = Rnd(depts.Sum(x => x.discount_amount)),
+                net_amount = Rnd(depts.Sum(x => x.net_amount)),
+                bill_collected = Rnd(depts.Sum(x => x.collected_amount)),
+                due_collected = Rnd(depts.Sum(x => x.due_collected)),
+                total_collected = Rnd(depts.Sum(x => x.total_collected)),
+                due_amount = Rnd(depts.Sum(x => x.due_amount)),
+                outstanding_due_overall = Rnd(depts.Sum(x => x.outstanding_due_overall)),
+                advance_used = Rnd(depts.Sum(x => x.advance_used)),
+                advance_deposited = adv.deposited,
+                advance_refunded = adv.refunded,
+                sales_return = Rnd(ledger.Where(x => x.source == "SALES_RETURN").Sum(x => x.amount)),
+                net_in_hand_by_paymode = PaymodeSum(real, true)
+            };
+            totals.net_in_hand = Rnd(totals.net_in_hand_by_paymode.Sum(x => x.amount));
 
-            double totalDueCleared = R(combinedDueBills.Sum(x => x.amount_cleared));
-            double realDueCleared = R(combinedDueBills.Where(x => !x.paymode.Equals("ADVANCE", StringComparison.OrdinalIgnoreCase)).Sum(x => x.amount_cleared));
-
-            double totalGross = R(hosp.gross_amount + pharm.gross_amount);
-            double totalDiscount = R(hosp.discount_amount + pharm.discount_amount);
-            double totalNet = R(hosp.net_amount + pharm.net_amount);
-            double totalCollected = R(hosp.collected_amount + pharm.collected_amount);
-            double totalSalesReturn = pharm.refund_amount;
-            double advanceCollected = hosp.advance_collected;
-            double advanceUsed = hosp.advance_adjusted;
-            double advanceRefunded = hosp.advance_refunded;
-
-            double netCounterCollection = R(totalCollected - advanceUsed + realDueCleared + advanceCollected - advanceRefunded - totalSalesReturn);
-
-            return new HmsFastCollectionSummaryResponse
+            var ipDeptRow = depts.FirstOrDefault(x => x.dept == "IP");
+            return new HmsFastCollectionReport
             {
                 fromdate = fromdate.Date,
                 todate = todate.Date,
                 bhcode = bhcode,
                 cntcode = cntcode,
                 dcode = dcode,
-                hospital = hosp,
-                pharmacy = pharm,
-                total_bills = hosp.bill_count + pharm.bill_count,
-                total_visits = hosp.visit_count + pharm.visit_count,
-                total_gross = totalGross,
-                total_discount = totalDiscount,
-                total_net = totalNet,
-                total_collected = totalCollected,
-                total_due_cleared = totalDueCleared,
-                due_cleared_today = totalDueCleared,
-                total_advance_collected = advanceCollected,
-                total_advance_used = advanceUsed,
-                total_advance_refunded = advanceRefunded,
-                total_sales_return = totalSalesReturn,
-                net_counter_collection = netCounterCollection,
-                paymode_totals = allPaymodes,
-                due_cleared_by_paymode = dueClearedByPaymode,
-                due_cleared_bills = combinedDueBills,
-                sales_return_bills = pharm.sales_return_bills,
-                sales_return_by_paymode = pharm.sales_return_by_paymode,
-                advance_collected_bills = hosp.advance_collected_bills,
-                advance_used_bills = hosp.advance_used_bills,
-                advance_refunded_bills = hosp.advance_refunded_bills
+                totals = totals,
+                department_summary = depts,
+                op_visits = visits.Where(x => x.dept == "OP").ToList(),
+                ip_visits = visits.Where(x => x.dept == "IP").ToList(),
+                lab_bills = visits.Where(x => x.dept == "LAB").ToList(),
+                paymode_wise = ledger.GroupBy(x => new { x.dept, x.source, x.paymode })
+                    .Select(g => new HmsPaymodeWiseRow
+                    {
+                        dept = g.Key.dept, source = g.Key.source, paymode = g.Key.paymode,
+                        amount = Rnd(g.Sum(x => x.amount)), bill_count = g.Sum(x => x.bill_count)
+                    })
+                    .OrderBy(x => x.dept).ThenBy(x => x.source).ThenByDescending(x => x.amount).ToList(),
+                advance_summary = adv,
+                ip_advance_deposited = ipDeptRow?.advance_deposited ?? 0,
+                ip_advance_used = ipDeptRow?.advance_used ?? 0,
+                ip_advance_refunded = ipDeptRow?.advance_refunded ?? 0,
+                outstanding_due = outstanding,
+                outstanding_due_total = Rnd(outstanding.Sum(x => x.amount)),
+                cancelled_bill_count = cancelled.Count,
+                cancelled_bill_amount = Rnd(cancelled.Sum(x => x.amount)),
+                cancelled_bills = cancelled,
+                all_tallied = depts.All(d => Math.Abs(d.tally_diff) < 0.05 && Math.Abs(d.paymode_diff) < 0.05)
             };
         }
     }
