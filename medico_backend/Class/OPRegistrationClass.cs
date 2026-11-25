@@ -2885,6 +2885,69 @@ AND b.tenant_code = @tenant_code
           AND LOWER(status_name) = LOWER(@walkin_time) LIMIT 1",
                 new { tenant_code, walkin_time = walkin_time.Trim() });
         }
+        // ─────────────────────────────────────────
+        // GET SERVICES ADDED TO AN OP VISIT
+        // Reads SERVICE / DRESSING rows from unbilledcharges for the op_id
+        // (the rows AddServicesToOp / Combo / ServiceRegistration create).
+        // ─────────────────────────────────────────
+        public async Task<(string status, OpServicesResponse? data)> GetServicesByOpId(
+            Guid op_id, string tenant_code, bool includeBilled = true)
+        {
+            try
+            {
+                using IDbConnection db = new NpgsqlConnection(_db_conn);
+                db.Open();
+
+                var op = await db.QueryFirstOrDefaultAsync<OpRegistrationModel>(
+                    @"SELECT * FROM op_registration
+              WHERE op_id       = @op_id
+              AND   tenant_code = @tenant_code
+              AND   isdeleted   = false",
+                    new { op_id, tenant_code });
+
+                if (op == null)
+                    return ("OP Registration not found", null);
+
+                var items = (await db.QueryAsync<OpServiceItemModel>(
+                    @"SELECT
+                  u.unbilledid::text              AS unbilledid,
+                  u.opvisitid                     AS op_id,
+                  u.entrytype,
+                  u.tcode,
+                  COALESCE(NULLIF(u.particulars, ''), tm.name) AS service_name,
+                  u.rate,
+                  u.amount,
+                  u.quantity,
+                  COALESCE(u.billedstatus, false) AS billed_status,
+                  u.billid::text                  AS billid,
+                  u.chargedate
+              FROM unbilledcharges u
+              LEFT JOIN test_master tm
+                     ON tm.tcode = u.tcode
+                    AND TRIM(tm.tenant_code) = TRIM(u.tenant_code)
+                    AND tm.deleted = false
+              WHERE u.opvisitid   = @opIdText
+              AND   u.tenant_code = @tenant_code
+              AND   u.entrytype IN ('SERVICE', 'DRESSING')
+              AND   (@includeBilled = true OR COALESCE(u.billedstatus, false) = false)
+              ORDER BY u.chargedate",
+                    new { opIdText = op_id.ToString(), tenant_code, includeBilled })).ToList();
+
+                var result = new OpServicesResponse
+                {
+                    op_id = op.op_id,
+                    op_no = op.op_no,
+                    visit_status = op.visit_status,
+                    total_items = items.Count,
+                    total_amount = items.Sum(i => i.amount ?? 0),
+                    unbilled_amount = items.Where(i => !i.billed_status).Sum(i => i.amount ?? 0),
+                    items = items
+                };
+
+                return ("Success", result);
+            }
+            catch (Exception ex) { return (ex.Message, null); }
+        }
     }
 }
 

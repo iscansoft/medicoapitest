@@ -270,6 +270,26 @@ namespace medico_backend.Controllers
 
             return Ok(new { Status = "Error", Message = res });
         }
+        // GET api/OpRegistration/op-services?op_id=...&include_billed=true
+        // Lists SERVICE / DRESSING charges attached to an op visit
+        // (what add-services / combo-registration / service-registration created).
+        [HttpGet("op-services")]
+        public async Task<IActionResult> GetServicesByOpId(Guid op_id, bool include_billed = true)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
 
+            if (op_id == Guid.Empty)
+                return BadRequest(new { message = "op_id is required" });
+
+            var (status, data) = await cls.GetServicesByOpId(op_id, tenant, include_billed);
+
+            if (status == "OP Registration not found")
+                return NotFound(new { message = status });
+
+            if (status != "Success")
+                return BadRequest(new { message = status });
+
+            return Ok(data);
+        }
     }
 }
