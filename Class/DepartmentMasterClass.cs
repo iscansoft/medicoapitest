@@ -9,6 +9,17 @@ namespace Medico_Backend.Class
     {
         private readonly string db_conn;
 
+        private static readonly TimeZoneInfo Tz = GetIndianTimeZone();
+
+        private static TimeZoneInfo GetIndianTimeZone()
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); }
+            catch { }
+            try { return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+            catch { }
+            return TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "India Standard Time");
+        }
+
         public DepartmentMasterClass(IConfiguration configuration)
         {
             db_conn = configuration.GetConnectionString("conn");
@@ -223,7 +234,7 @@ namespace Medico_Backend.Class
 
         // ─────────────────────────────────────────
         // DEPARTMENT COLLECTION SUMMARY REPORT
-        // (Includes Department, Group, Test, Paymode, Branch & Counter Breakdown)
+        // (Aligned with OP Category and Fast Summary calculation logic)
         // ─────────────────────────────────────────
         public async Task<DepartmentCollectionSummaryResponse> GetDepartmentCollectionSummary(
             string tenant_code,
@@ -235,58 +246,304 @@ namespace Medico_Backend.Class
         {
             using IDbConnection db = new NpgsqlConnection(db_conn);
 
-            // 1. Fetch all master departments (deduplicated by dptcode)
-            string deptSql = @"
-                SELECT dptcode, name
-                FROM department_master
-                WHERE deleted = false
-                  AND (tenant_code = @tenant_code OR tenant_code IS NULL OR tenant_code = '')
-                ORDER BY CASE WHEN tenant_code = @tenant_code THEN 0 ELSE 1 END, orderno, name";
+            // 1. Timezone-aligned date range (IST day boundaries converted to UTC, identical to BillingClass)
+            var fromUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(from_date.Date, DateTimeKind.Unspecified), Tz);
+            var toUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(to_date.Date.AddDays(1), DateTimeKind.Unspecified), Tz);
+            var fromLocal = from_date.Date;
+            var toLocal = to_date.Date.AddDays(1);
 
-            var rawMasterDepts = (await db.QueryAsync<(decimal dptcode, string name)>(deptSql, new { tenant_code })).ToList();
-            if (dptcode.HasValue && dptcode.Value > 0)
-            {
-                rawMasterDepts = rawMasterDepts.Where(d => d.dptcode == dptcode.Value).ToList();
-            }
-
-            var masterDepts = rawMasterDepts
-                .GroupBy(d => d.dptcode)
-                .Select(g => (dptcode: g.Key, name: g.First().name))
-                .ToList();
-
-            // 2. Fetch bill line items within the date range, with branch & counter joins (using LATERAL LIMIT 1 to prevent row multiplication)
+            // 2. Filters
             string deptFilter = dptcode.HasValue && dptcode.Value > 0 ? " AND dm.dptcode = @dptcode " : "";
             string branchFilter = bhcode.HasValue && bhcode.Value > 0 ? " AND lrm.enteredbhcode = @bhcode " : "";
             string counterFilter = cntcode.HasValue && cntcode.Value > 0 ? " AND lrm.cntcode = @cntcode " : "";
 
+            // 3. Query billed lines for tests that belong to groups under departments present in department_master.
+            //    Note: bill_lines_gross_sum is computed over ALL lines on the bill so that bill discount distribution is 100% accurate.
             string linesSql = $@"
+                WITH all_bill_lines AS (
+                    SELECT
+                        lrd.requestguid,
+                        SUM(GREATEST(
+                            COALESCE(lrd.testamount, 0),
+                            COALESCE(lrd.newamount, 0) + COALESCE(lrd.discount, 0),
+                            (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))
+                        )::float8) AS bill_lines_gross_sum,
+                        SUM(COALESCE(lrd.newamount, lrd.testamount, 0)::float8) AS bill_lines_total,
+                        SUM(COALESCE(lrd.discount, 0)::float8) AS bill_lines_discount_sum
+                    FROM lab_request_details lrd
+                    WHERE lrd.tenant_code = @t
+                      AND COALESCE(lrd.isdeleted, false) = false
+                    GROUP BY lrd.requestguid
+                ),
+                dept_lines AS (
+                    SELECT
+                        dm.dptcode,
+                        dm.name AS department_name,
+                        gm.gcode,
+                        gm.name AS group_name,
+                        tm.tcode,
+                        COALESCE(NULLIF(TRIM(tm.name), ''), NULLIF(TRIM(lrd.item_name), ''), 'General Service') AS test_name,
+                        COALESCE(lrm.enteredbhcode, 0) AS bhcode,
+                        COALESCE(bm.name, CASE WHEN lrm.enteredbhcode IS NOT NULL AND lrm.enteredbhcode > 0 THEN 'Branch ' || lrm.enteredbhcode::text ELSE 'Main Branch' END) AS branch_name,
+                        COALESCE(lrm.cntcode, 0) AS cntcode,
+                        COALESCE(cnt.name, CASE WHEN lrm.cntcode IS NOT NULL AND lrm.cntcode > 0 THEN 'Counter ' || lrm.cntcode::text ELSE 'Main Counter' END) AS counter_name,
+                        lrd.requestguid,
+                        lrm.requestsnoprint AS bill_no,
+                        COALESCE(lrm.totalamount, 0)::float8 AS bill_total,
+                        COALESCE(lrm.paidamount, 0)::float8 AS bill_paid,
+                        COALESCE(lrm.advanceamount, 0)::float8 AS bill_advance,
+                        COALESCE(lrm.requestamount, 0)::float8 AS bill_gross,
+                        (COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0))::float8 AS bill_discount,
+                        COALESCE(lrd.discount, 0)::float8 AS line_discount_raw,
+                        GREATEST(
+                            COALESCE(lrd.testamount, 0),
+                            COALESCE(lrd.newamount, 0) + COALESCE(lrd.discount, 0),
+                            (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))
+                        )::float8 AS line_gross,
+                        COALESCE(lrd.newamount, lrd.testamount, 0)::float8 AS line_net_raw,
+                        COALESCE(abl.bill_lines_gross_sum, 0) AS bill_lines_gross_sum,
+                        COALESCE(abl.bill_lines_total, 0) AS bill_lines_total,
+                        COALESCE(pm.name, 'CASH') AS bill_paymode,
+                        lrm.requestdatetime
+                    FROM lab_request_details lrd
+                    INNER JOIN lab_request_master lrm
+                        ON lrm.requestguid = lrd.requestguid
+                        AND lrm.tenant_code = lrd.tenant_code
+                        AND COALESCE(lrm.isdeleted, false) = false
+                        AND COALESCE(lrm.deleted, false) = false
+                    LEFT JOIN all_bill_lines abl
+                        ON abl.requestguid = lrd.requestguid
+                    INNER JOIN LATERAL (
+                        SELECT tm.tcode, tm.name, tm.gcode
+                        FROM test_master tm
+                        WHERE tm.tcode = lrd.tcode
+                          AND (tm.tenant_code = lrd.tenant_code OR tm.tenant_code IS NULL OR tm.tenant_code = '')
+                          AND COALESCE(tm.deleted, false) = false
+                        ORDER BY CASE WHEN tm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
+                        LIMIT 1
+                    ) tm ON true
+                    INNER JOIN LATERAL (
+                        SELECT gm.gcode, gm.name, COALESCE(gm.dptcode, gm.departmentcode) AS dptcode
+                        FROM group_master gm
+                        WHERE gm.gcode = tm.gcode
+                          AND (gm.tenant_code = lrd.tenant_code OR gm.tenant_code IS NULL OR gm.tenant_code = '')
+                          AND COALESCE(gm.deleted, false) = false
+                        ORDER BY CASE WHEN gm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
+                        LIMIT 1
+                    ) gm ON true
+                    INNER JOIN LATERAL (
+                        SELECT dm.dptcode, dm.name
+                        FROM department_master dm
+                        WHERE dm.dptcode = gm.dptcode
+                          AND (dm.tenant_code = lrd.tenant_code OR dm.tenant_code IS NULL OR dm.tenant_code = '')
+                          AND COALESCE(dm.deleted, false) = false
+                        ORDER BY CASE WHEN dm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
+                        LIMIT 1
+                    ) dm ON true
+                    LEFT JOIN LATERAL (
+                        SELECT pm.name
+                        FROM paymode_master pm
+                        WHERE pm.pmcode = lrm.pmcode
+                          AND (pm.tenant_code = lrd.tenant_code OR pm.tenant_code IS NULL OR pm.tenant_code = '')
+                          AND COALESCE(pm.deleted, false) = false
+                        ORDER BY CASE WHEN pm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
+                        LIMIT 1
+                    ) pm ON true
+                    LEFT JOIN LATERAL (
+                        SELECT bm.name
+                        FROM mastertenant.branch_master bm
+                        WHERE bm.bh_code = lrm.enteredbhcode
+                          AND (bm.tenant_code = lrm.tenant_code OR bm.tenant_code IS NULL OR bm.tenant_code = '')
+                          AND COALESCE(bm.deleted, false) = false
+                        ORDER BY CASE WHEN bm.tenant_code = lrm.tenant_code THEN 0 ELSE 1 END
+                        LIMIT 1
+                    ) bm ON true
+                    LEFT JOIN LATERAL (
+                        SELECT cnt.name
+                        FROM counter_master cnt
+                        WHERE cnt.cntcode = lrm.cntcode
+                          AND (cnt.tenant_code = lrm.tenant_code OR cnt.tenant_code IS NULL OR cnt.tenant_code = '')
+                          AND COALESCE(cnt.deleted, false) = false
+                        ORDER BY CASE WHEN cnt.tenant_code = lrm.tenant_code THEN 0 ELSE 1 END
+                        LIMIT 1
+                    ) cnt ON true
+                    WHERE lrd.tenant_code = @t
+                      AND COALESCE(lrd.isdeleted, false) = false
+                      AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP') OR lrm.ip_id IS NOT NULL OR lrm.sheet_id ILIKE '%IP%' OR lrm.opvisitid ILIKE '%IP%')
+                      AND ((lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc)
+                           OR (lrm.requestdatetime >= @fromLocal AND lrm.requestdatetime < @toLocal))
+                      {deptFilter}
+                      {branchFilter}
+                      {counterFilter}
+                )
                 SELECT
-                    COALESCE(dm.dptcode, 0) AS dptcode,
-                    COALESCE(dm.name, 'Unassigned Department') AS department_name,
-                    COALESCE(gm.gcode, 0) AS gcode,
-                    COALESCE(gm.name, 'Unassigned Group') AS group_name,
-                    COALESCE(tm.tcode, lrd.tcode, 0) AS tcode,
-                    COALESCE(NULLIF(TRIM(tm.name), ''), NULLIF(TRIM(lrd.item_name), ''), 'General Service') AS test_name,
-                    COALESCE(lrm.enteredbhcode, 0) AS bhcode,
-                    COALESCE(bm.name, CASE WHEN lrm.enteredbhcode IS NOT NULL AND lrm.enteredbhcode > 0 THEN 'Branch ' || lrm.enteredbhcode::text ELSE 'Main Branch' END) AS branch_name,
-                    COALESCE(lrm.cntcode, 0) AS cntcode,
-                    COALESCE(cnt.name, CASE WHEN lrm.cntcode IS NOT NULL AND lrm.cntcode > 0 THEN 'Counter ' || lrm.cntcode::text ELSE 'Main Counter' END) AS counter_name,
-                    lrd.requestguid,
-                    COALESCE(lrd.testamount, (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))) AS line_gross,
-                    (COALESCE(lrd.discount, 0) + COALESCE(lrd.specialdiscount, 0)) AS line_discount,
-                    COALESCE(lrd.newamount, lrd.testamount, (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))) AS line_net,
-                    COALESCE(lrm.totalamount, 0) AS bill_total,
-                    COALESCE(lrm.paidamount, 0) AS bill_paid,
-                    COALESCE(pm.name, 'CASH') AS bill_paymode,
-                    lrm.requestdatetime
+                    dptcode,
+                    department_name,
+                    gcode,
+                    group_name,
+                    tcode,
+                    test_name,
+                    bhcode,
+                    branch_name,
+                    cntcode,
+                    counter_name,
+                    requestguid,
+                    bill_no,
+                    bill_total,
+                    bill_paid,
+                    bill_advance,
+                    bill_paymode,
+                    requestdatetime,
+                    line_gross AS gross,
+                    CASE
+                        WHEN bill_discount > 0 AND bill_lines_gross_sum > 0
+                            THEN bill_discount * (line_gross / bill_lines_gross_sum)
+                        WHEN bill_discount > 0 AND bill_lines_total > 0
+                            THEN bill_discount * (line_net_raw / bill_lines_total)
+                        ELSE line_discount_raw
+                    END AS discount,
+                    CASE
+                        WHEN bill_discount > 0 AND bill_lines_gross_sum > 0
+                            THEN line_gross - (bill_discount * (line_gross / bill_lines_gross_sum))
+                        WHEN bill_discount > 0 AND bill_lines_total > 0
+                            THEN line_net_raw - (bill_discount * (line_net_raw / bill_lines_total))
+                        ELSE line_net_raw
+                    END AS net,
+                    CASE
+                        WHEN bill_total > 0 AND bill_lines_gross_sum > 0
+                            THEN (line_gross - (bill_discount * (line_gross / bill_lines_gross_sum))) / bill_total
+                        WHEN bill_total > 0 AND bill_lines_total > 0
+                            THEN (line_net_raw - (bill_discount * (line_net_raw / bill_lines_total))) / bill_total
+                        WHEN bill_total > 0
+                            THEN line_net_raw / bill_total
+                        ELSE 0
+                    END AS ratio
+                FROM dept_lines
+                ORDER BY dptcode, gcode, tcode";
+
+            var lines = (await db.QueryAsync<BilledLineRow>(linesSql, new { t = tenant_code, fromUtc, toUtc, fromLocal, toLocal, dptcode, bhcode, cntcode })).ToList();
+
+            // 4. Fetch paymodes for these bills from balancecollectionby
+            var billGuids = lines.Select(l => l.requestguid).Where(g => !string.IsNullOrEmpty(g)).Distinct().ToArray();
+            var payRows = billGuids.Length == 0
+                ? new List<BcbPaymodeRow>()
+                : (await db.QueryAsync<BcbPaymodeRow>(@"
+                    SELECT
+                        bcb.request_guid,
+                        CASE WHEN UPPER(COALESCE(bcb.collection_type, '')) IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                             THEN 'ADVANCE ADJUSTED'
+                             ELSE UPPER(COALESCE(NULLIF(TRIM(pm.name), ''),
+                                                 NULLIF(TRIM(bcb.collection_type), ''),
+                                                 'UNSPECIFIED')) END AS paymode_name,
+                        MAX(CASE WHEN UPPER(COALESCE(bcb.collection_type, '')) IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                                 THEN NULL ELSE bcb.pmcode END) AS pmcode,
+                        COALESCE(SUM(bcb.collectedamount), 0)::float8 AS amount
+                    FROM balancecollectionby bcb
+                    LEFT JOIN paymode_master pm
+                           ON pm.pmcode = bcb.pmcode
+                          AND pm.tenant_code = bcb.tenant_code
+                          AND COALESCE(pm.deleted, false) = false
+                    WHERE bcb.tenant_code = @t
+                      AND COALESCE(bcb.deleted, false) = false
+                      AND bcb.request_guid = ANY(@guids)
+                    GROUP BY 1, 2",
+                    new { t = tenant_code, guids = billGuids })).ToList();
+
+            // Real-money payments vs Advance usage separation (identical to OP Category)
+            var realPayRows = payRows.Where(x => x.paymode_name != "ADVANCE ADJUSTED").ToList();
+            var advPayRows = payRows.Where(x => x.paymode_name == "ADVANCE ADJUSTED").ToList();
+
+            var payByBillReal = realPayRows.ToLookup(x => x.request_guid);
+            var advByBill = advPayRows.GroupBy(x => x.request_guid).ToDictionary(g => g.Key, g => g.Sum(x => x.amount));
+            var billKnownReal = realPayRows.GroupBy(x => x.request_guid).ToDictionary(g => g.Key, g => g.Sum(x => x.amount));
+
+            var billMasterInfo = lines
+                .GroupBy(l => l.requestguid)
+                .ToDictionary(g => g.Key!, g => (advanceamount: g.First().bill_advance, paidamount: g.First().bill_paid));
+
+            var billRealPaid = new Dictionary<string, double>();
+            var billAdvAdjusted = new Dictionary<string, double>();
+
+            foreach (var guid in billGuids)
+            {
+                double advFromBcb = advByBill.TryGetValue(guid, out var aBcb) ? aBcb : 0;
+                double paidFromMaster = billMasterInfo.TryGetValue(guid, out var m) ? m.paidamount : 0;
+                double advFromMaster = billMasterInfo.TryGetValue(guid, out var m2) ? m2.advanceamount : 0;
+
+                double totalAdv = advFromBcb > 0.01 ? advFromBcb : Math.Min(advFromMaster, paidFromMaster);
+                if (advFromMaster > totalAdv)
+                    totalAdv = advFromMaster;
+
+                double realPaid = Math.Max(paidFromMaster - totalAdv, 0);
+                double knownReal = billKnownReal.TryGetValue(guid, out var kr) ? kr : 0;
+
+                if (paidFromMaster > 0 || advFromMaster > 0)
+                {
+                    if (totalAdv >= paidFromMaster && paidFromMaster > 0)
+                    {
+                        realPaid = 0;
+                    }
+                    else if (paidFromMaster > totalAdv)
+                    {
+                        realPaid = paidFromMaster - totalAdv;
+                    }
+                }
+                else
+                {
+                    if (knownReal > realPaid)
+                    {
+                        realPaid = knownReal;
+                    }
+                }
+
+                billRealPaid[guid] = realPaid;
+                billAdvAdjusted[guid] = totalAdv;
+            }
+
+            // 5. Fetch overall due up to toUtc per department (matches fast summary / GetHospitalOutstanding)
+            string overallDueSql = $@"
+                WITH all_bill_lines_due AS (
+                    SELECT
+                        lrd.requestguid,
+                        SUM(GREATEST(
+                            COALESCE(lrd.testamount, 0),
+                            COALESCE(lrd.newamount, 0) + COALESCE(lrd.discount, 0),
+                            (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))
+                        )::float8) AS bill_lines_gross_sum,
+                        SUM(COALESCE(lrd.newamount, lrd.testamount, 0)::float8) AS bill_lines_total
+                    FROM lab_request_details lrd
+                    WHERE lrd.tenant_code = @t
+                      AND COALESCE(lrd.isdeleted, false) = false
+                    GROUP BY lrd.requestguid
+                )
+                SELECT
+                    dm.dptcode,
+                    COALESCE(SUM(
+                        ROUND(
+                            (
+                                (CASE
+                                    WHEN (COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) > 0 AND abl.bill_lines_gross_sum > 0
+                                        THEN line_gross - ((COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) * (line_gross / abl.bill_lines_gross_sum))
+                                    WHEN (COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) > 0 AND abl.bill_lines_total > 0
+                                        THEN line_net_raw - ((COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) * (line_net_raw / abl.bill_lines_total))
+                                    ELSE line_net_raw
+                                END)
+                                / NULLIF(lrm.totalamount, 0)
+                            )::numeric * GREATEST(0, (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)))::numeric
+                        , 2)
+                    ), 0) AS overall_due
                 FROM lab_request_details lrd
                 INNER JOIN lab_request_master lrm
                     ON lrm.requestguid = lrd.requestguid
                     AND lrm.tenant_code = lrd.tenant_code
                     AND COALESCE(lrm.isdeleted, false) = false
                     AND COALESCE(lrm.deleted, false) = false
-                LEFT JOIN LATERAL (
-                    SELECT tm.tcode, tm.name, tm.gcode
+                LEFT JOIN all_bill_lines_due abl
+                    ON abl.requestguid = lrd.requestguid
+                INNER JOIN LATERAL (
+                    SELECT tm.tcode, tm.gcode
                     FROM test_master tm
                     WHERE tm.tcode = lrd.tcode
                       AND (tm.tenant_code = lrd.tenant_code OR tm.tenant_code IS NULL OR tm.tenant_code = '')
@@ -294,8 +551,8 @@ namespace Medico_Backend.Class
                     ORDER BY CASE WHEN tm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
                     LIMIT 1
                 ) tm ON true
-                LEFT JOIN LATERAL (
-                    SELECT gm.gcode, gm.name, gm.dptcode
+                INNER JOIN LATERAL (
+                    SELECT gm.gcode, COALESCE(gm.dptcode, gm.departmentcode) AS dptcode
                     FROM group_master gm
                     WHERE gm.gcode = tm.gcode
                       AND (gm.tenant_code = lrd.tenant_code OR gm.tenant_code IS NULL OR gm.tenant_code = '')
@@ -303,8 +560,8 @@ namespace Medico_Backend.Class
                     ORDER BY CASE WHEN gm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
                     LIMIT 1
                 ) gm ON true
-                LEFT JOIN LATERAL (
-                    SELECT dm.dptcode, dm.name
+                INNER JOIN LATERAL (
+                    SELECT dm.dptcode
                     FROM department_master dm
                     WHERE dm.dptcode = gm.dptcode
                       AND (dm.tenant_code = lrd.tenant_code OR dm.tenant_code IS NULL OR dm.tenant_code = '')
@@ -312,137 +569,57 @@ namespace Medico_Backend.Class
                     ORDER BY CASE WHEN dm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
                     LIMIT 1
                 ) dm ON true
-                LEFT JOIN LATERAL (
-                    SELECT pm.name
-                    FROM paymode_master pm
-                    WHERE pm.pmcode = lrm.pmcode
-                      AND (pm.tenant_code = lrd.tenant_code OR pm.tenant_code IS NULL OR pm.tenant_code = '')
-                      AND COALESCE(pm.deleted, false) = false
-                    ORDER BY CASE WHEN pm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
-                    LIMIT 1
-                ) pm ON true
-                LEFT JOIN LATERAL (
-                    SELECT bm.name
-                    FROM mastertenant.branch_master bm
-                    WHERE bm.bh_code = lrm.enteredbhcode
-                      AND (bm.tenant_code = lrm.tenant_code OR bm.tenant_code IS NULL OR bm.tenant_code = '')
-                      AND COALESCE(bm.deleted, false) = false
-                    ORDER BY CASE WHEN bm.tenant_code = lrm.tenant_code THEN 0 ELSE 1 END
-                    LIMIT 1
-                ) bm ON true
-                LEFT JOIN LATERAL (
-                    SELECT cnt.name
-                    FROM counter_master cnt
-                    WHERE cnt.cntcode = lrm.cntcode
-                      AND (cnt.tenant_code = lrm.tenant_code OR cnt.tenant_code IS NULL OR cnt.tenant_code = '')
-                      AND COALESCE(cnt.deleted, false) = false
-                    ORDER BY CASE WHEN cnt.tenant_code = lrm.tenant_code THEN 0 ELSE 1 END
-                    LIMIT 1
-                ) cnt ON true
-                WHERE lrd.tenant_code = @tenant_code
-                  AND COALESCE(lrd.isdeleted, false) = false
-                  AND lrm.requestdatetime >= @from_date
-                  AND lrm.requestdatetime <= @to_date
-                  {deptFilter}
-                  {branchFilter}
-                  {counterFilter}
-                ORDER BY dm.dptcode, gm.gcode, tm.tcode";
-
-            var lines = (await db.QueryAsync<BilledLineRow>(linesSql, new { tenant_code, from_date, to_date, dptcode, bhcode, cntcode })).ToList();
-
-            // 3. Fetch paymodes for these bills from balancecollectionby
-            var billGuids = lines.Select(l => l.requestguid).Where(g => !string.IsNullOrEmpty(g)).Distinct().ToArray();
-            var bcbList = new List<BcbPaymodeRow>();
-
-            if (billGuids.Length > 0)
-            {
-                string bcbSql = @"
+                CROSS JOIN LATERAL (
                     SELECT
-                        bcb.request_guid,
-                        COALESCE(NULLIF(TRIM(pm.name), ''), 'CASH') AS paymode_name,
-                        COALESCE(SUM(bcb.collectedamount), 0) AS amount
-                    FROM balancecollectionby bcb
-                    LEFT JOIN LATERAL (
-                        SELECT pm.name
-                        FROM paymode_master pm
-                        WHERE pm.pmcode = bcb.pmcode
-                          AND (pm.tenant_code = bcb.tenant_code OR pm.tenant_code IS NULL OR pm.tenant_code = '')
-                        ORDER BY CASE WHEN pm.tenant_code = bcb.tenant_code THEN 0 ELSE 1 END
-                        LIMIT 1
-                    ) pm ON true
-                    WHERE bcb.tenant_code = @tenant_code
-                      AND COALESCE(bcb.deleted, false) = false
-                      AND bcb.request_guid = ANY(@billGuids)
-                    GROUP BY bcb.request_guid, COALESCE(NULLIF(TRIM(pm.name), ''), 'CASH')";
-
-                bcbList = (await db.QueryAsync<BcbPaymodeRow>(bcbSql, new { tenant_code, billGuids })).ToList();
-            }
-
-            var bcbLookup = bcbList.GroupBy(b => b.request_guid).ToDictionary(g => g.Key, g => g.ToList());
-
-            // 4. Fetch overall due up to to_date per department
-            string overallDueSql = $@"
-                SELECT
-                    COALESCE(dm.dptcode, 0) AS dptcode,
-                    COALESCE(SUM(
-                        ROUND(
-                            (
-                                COALESCE(lrd.newamount, lrd.testamount, (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1)))
-                                / NULLIF(lrm.totalamount, 0)
-                            )::numeric * GREATEST(0, (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)))::numeric
-                        , 2)
-                    ), 0) AS overall_due
-                FROM lab_request_details lrd
-                INNER JOIN lab_request_master lrm
-                    ON lrm.requestguid = lrd.requestguid
-                    AND lrm.tenant_code = lrd.tenant_code
-                    AND COALESCE(lrm.isdeleted, false) = false
-                    AND COALESCE(lrm.deleted, false) = false
-                LEFT JOIN LATERAL (
-                    SELECT tm.gcode
-                    FROM test_master tm
-                    WHERE tm.tcode = lrd.tcode
-                      AND (tm.tenant_code = lrd.tenant_code OR tm.tenant_code IS NULL OR tm.tenant_code = '')
-                    ORDER BY CASE WHEN tm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
-                    LIMIT 1
-                ) tm ON true
-                LEFT JOIN LATERAL (
-                    SELECT gm.dptcode
-                    FROM group_master gm
-                    WHERE gm.gcode = tm.gcode
-                      AND (gm.tenant_code = lrd.tenant_code OR gm.tenant_code IS NULL OR gm.tenant_code = '')
-                    ORDER BY CASE WHEN gm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
-                    LIMIT 1
-                ) gm ON true
-                LEFT JOIN LATERAL (
-                    SELECT dm.dptcode
-                    FROM department_master dm
-                    WHERE dm.dptcode = gm.dptcode
-                      AND (dm.tenant_code = lrd.tenant_code OR dm.tenant_code IS NULL OR dm.tenant_code = '')
-                    ORDER BY CASE WHEN dm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
-                    LIMIT 1
-                ) dm ON true
-                WHERE lrd.tenant_code = @tenant_code
+                        GREATEST(
+                            COALESCE(lrd.testamount, 0),
+                            COALESCE(lrd.newamount, 0) + COALESCE(lrd.discount, 0),
+                            (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))
+                        )::float8 AS line_gross,
+                        COALESCE(lrd.newamount, lrd.testamount, 0)::float8 AS line_net_raw
+                ) calc
+                WHERE lrd.tenant_code = @t
                   AND COALESCE(lrd.isdeleted, false) = false
-                  AND lrm.requestdatetime <= @to_date
-                  AND COALESCE(lrm.totalamount, 0) > COALESCE(lrm.paidamount, 0)
+                  AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                  AND lrm.requestdatetime < @toUtc
+                  AND (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)) > 0.05
                   {deptFilter}
                   {branchFilter}
                   {counterFilter}
-                GROUP BY COALESCE(dm.dptcode, 0)";
+                GROUP BY dm.dptcode";
 
-            var overallDueDict = (await db.QueryAsync<(decimal dptcode, decimal overall_due)>(overallDueSql, new { tenant_code, to_date, dptcode, bhcode, cntcode }))
+            var overallDueDict = (await db.QueryAsync<(decimal dptcode, decimal overall_due)>(overallDueSql, new { t = tenant_code, toUtc, dptcode, bhcode, cntcode }))
                 .GroupBy(x => x.dptcode)
                 .ToDictionary(g => g.Key, g => g.Sum(x => x.overall_due));
 
-            // 5. Fetch overall due up to to_date per branch
+            // 6. Fetch overall due up to toUtc per branch
             string branchOverallDueSql = $@"
+                WITH all_bill_lines_due AS (
+                    SELECT
+                        lrd.requestguid,
+                        SUM(GREATEST(
+                            COALESCE(lrd.testamount, 0),
+                            COALESCE(lrd.newamount, 0) + COALESCE(lrd.discount, 0),
+                            (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))
+                        )::float8) AS bill_lines_gross_sum,
+                        SUM(COALESCE(lrd.newamount, lrd.testamount, 0)::float8) AS bill_lines_total
+                    FROM lab_request_details lrd
+                    WHERE lrd.tenant_code = @t
+                      AND COALESCE(lrd.isdeleted, false) = false
+                    GROUP BY lrd.requestguid
+                )
                 SELECT
                     COALESCE(lrm.enteredbhcode, 0) AS bhcode,
                     COALESCE(SUM(
                         ROUND(
                             (
-                                COALESCE(lrd.newamount, lrd.testamount, (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1)))
+                                (CASE
+                                    WHEN (COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) > 0 AND abl.bill_lines_gross_sum > 0
+                                        THEN line_gross - ((COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) * (line_gross / abl.bill_lines_gross_sum))
+                                    WHEN (COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) > 0 AND abl.bill_lines_total > 0
+                                        THEN line_net_raw - ((COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) * (line_net_raw / abl.bill_lines_total))
+                                    ELSE line_net_raw
+                                END)
                                 / NULLIF(lrm.totalamount, 0)
                             )::numeric * GREATEST(0, (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)))::numeric
                         , 2)
@@ -453,44 +630,59 @@ namespace Medico_Backend.Class
                     AND lrm.tenant_code = lrd.tenant_code
                     AND COALESCE(lrm.isdeleted, false) = false
                     AND COALESCE(lrm.deleted, false) = false
-                LEFT JOIN LATERAL (
-                    SELECT tm.gcode
+                LEFT JOIN all_bill_lines_due abl
+                    ON abl.requestguid = lrd.requestguid
+                INNER JOIN LATERAL (
+                    SELECT tm.tcode, tm.gcode
                     FROM test_master tm
                     WHERE tm.tcode = lrd.tcode
                       AND (tm.tenant_code = lrd.tenant_code OR tm.tenant_code IS NULL OR tm.tenant_code = '')
+                      AND COALESCE(tm.deleted, false) = false
                     ORDER BY CASE WHEN tm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
                     LIMIT 1
                 ) tm ON true
-                LEFT JOIN LATERAL (
-                    SELECT gm.dptcode
+                INNER JOIN LATERAL (
+                    SELECT gm.gcode, COALESCE(gm.dptcode, gm.departmentcode) AS dptcode
                     FROM group_master gm
                     WHERE gm.gcode = tm.gcode
                       AND (gm.tenant_code = lrd.tenant_code OR gm.tenant_code IS NULL OR gm.tenant_code = '')
+                      AND COALESCE(gm.deleted, false) = false
                     ORDER BY CASE WHEN gm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
                     LIMIT 1
                 ) gm ON true
-                LEFT JOIN LATERAL (
+                INNER JOIN LATERAL (
                     SELECT dm.dptcode
                     FROM department_master dm
                     WHERE dm.dptcode = gm.dptcode
                       AND (dm.tenant_code = lrd.tenant_code OR dm.tenant_code IS NULL OR dm.tenant_code = '')
+                      AND COALESCE(dm.deleted, false) = false
                     ORDER BY CASE WHEN dm.tenant_code = lrd.tenant_code THEN 0 ELSE 1 END
                     LIMIT 1
                 ) dm ON true
-                WHERE lrd.tenant_code = @tenant_code
+                CROSS JOIN LATERAL (
+                    SELECT
+                        GREATEST(
+                            COALESCE(lrd.testamount, 0),
+                            COALESCE(lrd.newamount, 0) + COALESCE(lrd.discount, 0),
+                            (COALESCE(lrd.testrate, 0) * COALESCE(lrd.qty, 1))
+                        )::float8 AS line_gross,
+                        COALESCE(lrd.newamount, lrd.testamount, 0)::float8 AS line_net_raw
+                ) calc
+                WHERE lrd.tenant_code = @t
                   AND COALESCE(lrd.isdeleted, false) = false
-                  AND lrm.requestdatetime <= @to_date
-                  AND COALESCE(lrm.totalamount, 0) > COALESCE(lrm.paidamount, 0)
+                  AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                  AND lrm.requestdatetime < @toUtc
+                  AND (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)) > 0.05
                   {deptFilter}
                   {branchFilter}
                   {counterFilter}
                 GROUP BY COALESCE(lrm.enteredbhcode, 0)";
 
-            var branchOverallDueDict = (await db.QueryAsync<(int bhcode, decimal overall_due)>(branchOverallDueSql, new { tenant_code, to_date, dptcode, bhcode, cntcode }))
+            var branchOverallDueDict = (await db.QueryAsync<(int bhcode, decimal overall_due)>(branchOverallDueSql, new { t = tenant_code, toUtc, dptcode, bhcode, cntcode }))
                 .GroupBy(x => x.bhcode)
                 .ToDictionary(g => g.Key, g => g.Sum(x => x.overall_due));
 
-            // 6. Aggregate hierarchical result: Department -> Group -> Test -> Paymodes, and Branch & Counter
+            // 7. Aggregate hierarchical result: ONLY show departments present in billed data
             var response = new DepartmentCollectionSummaryResponse
             {
                 from_date = from_date,
@@ -504,36 +696,24 @@ namespace Medico_Backend.Class
             var overallBranchMap = new Dictionary<int, DepartmentBranchSummary>();
             var overallCounterMap = new Dictionary<decimal, DepartmentCounterSummary>();
 
-            // Find all department codes to include: all master departments + any billed departments
-            var deptCodes = new HashSet<decimal>(masterDepts.Select(d => d.dptcode));
-            foreach (var line in lines)
+            // Group strictly by department
+            var deptGroups = lines.GroupBy(l => new { l.dptcode, l.department_name });
+
+            foreach (var deptGroup in deptGroups.OrderBy(d => d.Key.dptcode))
             {
-                deptCodes.Add(line.dptcode);
-            }
-
-            var deptNameLookup = masterDepts.ToDictionary(d => d.dptcode, d => d.name);
-
-            foreach (var code in deptCodes.OrderBy(c => c))
-            {
-                string deptName = deptNameLookup.TryGetValue(code, out var name)
-                    ? name
-                    : (code == 0 ? "Unassigned Department" : $"Department {code}");
-
-                var deptLines = lines.Where(l => l.dptcode == code).ToList();
-
                 var deptItem = new DepartmentCollectionItem
                 {
-                    dptcode = code,
-                    department_name = deptName
+                    dptcode = deptGroup.Key.dptcode,
+                    department_name = deptGroup.Key.department_name
                 };
 
                 var deptPaymodeMap = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
                 var deptBranchMap = new Dictionary<int, DepartmentBranchSummary>();
                 var deptCounterMap = new Dictionary<decimal, DepartmentCounterSummary>();
 
-                // Group by group_master
-                var groupGroups = deptLines.GroupBy(l => new { l.gcode, l.group_name });
-                foreach (var g in groupGroups)
+                // Group strictly by group under this department
+                var groupGroups = deptGroup.GroupBy(l => new { l.gcode, l.group_name });
+                foreach (var g in groupGroups.OrderBy(x => x.Key.gcode))
                 {
                     var groupItem = new DepartmentGroupBreakdown
                     {
@@ -541,9 +721,9 @@ namespace Medico_Backend.Class
                         group_name = g.Key.group_name
                     };
 
-                    // Group by test_master
+                    // Group strictly by test under this group
                     var testGroups = g.GroupBy(l => new { l.tcode, l.test_name });
-                    foreach (var t in testGroups)
+                    foreach (var t in testGroups.OrderBy(x => x.Key.tcode))
                     {
                         var testItem = new DepartmentTestBreakdown
                         {
@@ -554,33 +734,38 @@ namespace Medico_Backend.Class
 
                         foreach (var row in t)
                         {
-                            decimal lineGross = Math.Round((decimal)row.line_gross, 2);
-                            decimal lineDiscount = Math.Round((decimal)row.line_discount, 2);
-                            decimal lineNet = Math.Round((decimal)row.line_net, 2);
+                            double realPaid = billRealPaid.TryGetValue(row.requestguid ?? "", out var rp) ? rp : 0;
+                            double advAdj = billAdvAdjusted.TryGetValue(row.requestguid ?? "", out var aa) ? aa : 0;
 
-                            decimal billTotal = (decimal)row.bill_total;
-                            decimal billPaid = (decimal)row.bill_paid;
+                            decimal lineGross = Math.Round((decimal)row.gross, 2);
+                            decimal lineDiscount = Math.Round((decimal)row.discount, 2);
+                            decimal lineNet = Math.Round((decimal)row.net, 2);
 
-                            // Calculate line collected amount proportionally
-                            decimal lineCollected = 0;
-                            if (billTotal > 0)
+                            decimal lineCollected;
+                            decimal lineAdvanceUsed;
+                            decimal lineDue;
+
+                            if (row.bill_total > 0 && row.bill_paid >= row.bill_total)
                             {
-                                if (billPaid >= billTotal)
-                                {
-                                    lineCollected = lineNet;
-                                }
-                                else
-                                {
-                                    lineCollected = Math.Round((lineNet / billTotal) * billPaid, 2);
-                                }
+                                lineAdvanceUsed = Math.Round((decimal)(advAdj * row.ratio), 2);
+                                lineCollected = Math.Max(0, lineNet - lineAdvanceUsed);
+                                lineDue = 0;
+                            }
+                            else
+                            {
+                                lineCollected = Math.Round((decimal)(realPaid * row.ratio), 2);
+                                lineAdvanceUsed = Math.Round((decimal)(advAdj * row.ratio), 2);
+                                lineDue = Math.Max(0, lineNet - lineCollected - lineAdvanceUsed);
                             }
 
                             testItem.gross_amount += lineGross;
                             testItem.discount_amount += lineDiscount;
                             testItem.total_amount += lineNet;
                             testItem.collected_amount += lineCollected;
+                            testItem.advance_used += lineAdvanceUsed;
+                            testItem.due_amount += lineDue;
 
-                            // ── Branch Accumulation (Department level) ──
+                            // ── Branch Accumulation ──
                             if (!deptBranchMap.TryGetValue(row.bhcode, out var dBranch))
                             {
                                 dBranch = new DepartmentBranchSummary
@@ -594,8 +779,26 @@ namespace Medico_Backend.Class
                             dBranch.discount_amount += lineDiscount;
                             dBranch.total_amount += lineNet;
                             dBranch.collected_amount += lineCollected;
+                            dBranch.advance_used += lineAdvanceUsed;
+                            dBranch.today_due += lineDue;
 
-                            // ── Counter Accumulation (Department level) ──
+                            if (!overallBranchMap.TryGetValue(row.bhcode, out var oBranch))
+                            {
+                                oBranch = new DepartmentBranchSummary
+                                {
+                                    bhcode = row.bhcode,
+                                    branch_name = row.branch_name
+                                };
+                                overallBranchMap[row.bhcode] = oBranch;
+                            }
+                            oBranch.gross_amount += lineGross;
+                            oBranch.discount_amount += lineDiscount;
+                            oBranch.total_amount += lineNet;
+                            oBranch.collected_amount += lineCollected;
+                            oBranch.advance_used += lineAdvanceUsed;
+                            oBranch.today_due += lineDue;
+
+                            // ── Counter Accumulation ──
                             if (!deptCounterMap.TryGetValue(row.cntcode, out var dCounter))
                             {
                                 dCounter = new DepartmentCounterSummary
@@ -611,23 +814,9 @@ namespace Medico_Backend.Class
                             dCounter.discount_amount += lineDiscount;
                             dCounter.total_amount += lineNet;
                             dCounter.collected_amount += lineCollected;
+                            dCounter.advance_used += lineAdvanceUsed;
+                            dCounter.today_due += lineDue;
 
-                            // ── Overall Branch Accumulation (Top level) ──
-                            if (!overallBranchMap.TryGetValue(row.bhcode, out var oBranch))
-                            {
-                                oBranch = new DepartmentBranchSummary
-                                {
-                                    bhcode = row.bhcode,
-                                    branch_name = row.branch_name
-                                };
-                                overallBranchMap[row.bhcode] = oBranch;
-                            }
-                            oBranch.gross_amount += lineGross;
-                            oBranch.discount_amount += lineDiscount;
-                            oBranch.total_amount += lineNet;
-                            oBranch.collected_amount += lineCollected;
-
-                            // ── Overall Counter Accumulation (Top level) ──
                             if (!overallCounterMap.TryGetValue(row.cntcode, out var oCounter))
                             {
                                 oCounter = new DepartmentCounterSummary
@@ -643,6 +832,8 @@ namespace Medico_Backend.Class
                             oCounter.discount_amount += lineDiscount;
                             oCounter.total_amount += lineNet;
                             oCounter.collected_amount += lineCollected;
+                            oCounter.advance_used += lineAdvanceUsed;
+                            oCounter.today_due += lineDue;
 
                             // ── Branch's inner Counter Accumulation ──
                             var branchInnerCounter = oBranch.counters.FirstOrDefault(c => c.cntcode == row.cntcode);
@@ -661,30 +852,49 @@ namespace Medico_Backend.Class
                             branchInnerCounter.discount_amount += lineDiscount;
                             branchInnerCounter.total_amount += lineNet;
                             branchInnerCounter.collected_amount += lineCollected;
+                            branchInnerCounter.advance_used += lineAdvanceUsed;
+                            branchInnerCounter.today_due += lineDue;
 
-                            // Attribute paymodes
-                            if (lineCollected > 0)
+                            // ── Paymode Split (Identical to OP Category) ──
+                            double known = billKnownReal.TryGetValue(row.requestguid ?? "", out var k) ? k : 0;
+                            double scale = (known > realPaid + 0.01 && known > 0) ? realPaid / known : 1.0;
+
+                            if (realPaid > 0.004 && row.requestguid != null && payByBillReal.Contains(row.requestguid))
                             {
-                                if (row.requestguid != null && bcbLookup.TryGetValue(row.requestguid, out var bcbs) && bcbs.Count > 0)
+                                foreach (var pr in payByBillReal[row.requestguid])
                                 {
-                                    decimal totalBcb = bcbs.Sum(b => b.amount);
-                                    foreach (var bcb in bcbs)
+                                    decimal pAmt = Math.Round((decimal)(pr.amount * scale * row.ratio), 2);
+                                    if (pAmt > 0)
                                     {
-                                        decimal pmPortion = totalBcb > 0
-                                            ? Math.Round(lineCollected * (bcb.amount / totalBcb), 2)
-                                            : lineCollected;
-
-                                        string pmName = string.IsNullOrWhiteSpace(bcb.paymode_name) ? "CASH" : bcb.paymode_name.Trim().ToUpper();
-                                        deptPaymodeMap[pmName] = deptPaymodeMap.GetValueOrDefault(pmName) + pmPortion;
-                                        overallPaymodeMap[pmName] = overallPaymodeMap.GetValueOrDefault(pmName) + pmPortion;
+                                        string pmName = string.IsNullOrWhiteSpace(pr.paymode_name) ? "CASH" : pr.paymode_name.Trim().ToUpper();
+                                        deptPaymodeMap[pmName] = deptPaymodeMap.GetValueOrDefault(pmName) + pAmt;
+                                        overallPaymodeMap[pmName] = overallPaymodeMap.GetValueOrDefault(pmName) + pAmt;
                                     }
                                 }
-                                else
+
+                                double unspecified = realPaid - known * scale;
+                                if (unspecified > 0.01)
                                 {
-                                    string pmName = string.IsNullOrWhiteSpace(row.bill_paymode) ? "CASH" : row.bill_paymode.Trim().ToUpper();
-                                    deptPaymodeMap[pmName] = deptPaymodeMap.GetValueOrDefault(pmName) + lineCollected;
-                                    overallPaymodeMap[pmName] = overallPaymodeMap.GetValueOrDefault(pmName) + lineCollected;
+                                    decimal unspecAmt = Math.Round((decimal)(unspecified * row.ratio), 2);
+                                    if (unspecAmt > 0)
+                                    {
+                                        string pmName = string.IsNullOrWhiteSpace(row.bill_paymode) ? "CASH" : row.bill_paymode.Trim().ToUpper();
+                                        deptPaymodeMap[pmName] = deptPaymodeMap.GetValueOrDefault(pmName) + unspecAmt;
+                                        overallPaymodeMap[pmName] = overallPaymodeMap.GetValueOrDefault(pmName) + unspecAmt;
+                                    }
                                 }
+                            }
+                            else if (lineCollected > 0)
+                            {
+                                string pmName = string.IsNullOrWhiteSpace(row.bill_paymode) ? "CASH" : row.bill_paymode.Trim().ToUpper();
+                                deptPaymodeMap[pmName] = deptPaymodeMap.GetValueOrDefault(pmName) + lineCollected;
+                                overallPaymodeMap[pmName] = overallPaymodeMap.GetValueOrDefault(pmName) + lineCollected;
+                            }
+
+                            if (lineAdvanceUsed > 0)
+                            {
+                                deptPaymodeMap["ADVANCE"] = deptPaymodeMap.GetValueOrDefault("ADVANCE") + lineAdvanceUsed;
+                                overallPaymodeMap["ADVANCE"] = overallPaymodeMap.GetValueOrDefault("ADVANCE") + lineAdvanceUsed;
                             }
                         }
 
@@ -692,6 +902,8 @@ namespace Medico_Backend.Class
                         groupItem.discount_amount += testItem.discount_amount;
                         groupItem.total_amount += testItem.total_amount;
                         groupItem.collected_amount += testItem.collected_amount;
+                        groupItem.advance_used += testItem.advance_used;
+                        groupItem.due_amount += testItem.due_amount;
                         groupItem.tests.Add(testItem);
                     }
 
@@ -699,37 +911,20 @@ namespace Medico_Backend.Class
                     deptItem.discount_amount += groupItem.discount_amount;
                     deptItem.total_amount += groupItem.total_amount;
                     deptItem.collected_amount += groupItem.collected_amount;
+                    deptItem.advance_used += groupItem.advance_used;
+                    deptItem.today_due += groupItem.due_amount;
                     deptItem.groups.Add(groupItem);
                 }
 
-                // Today due = unpaid balance generated on bills within this period
-                deptItem.today_due = Math.Max(0, deptItem.total_amount - deptItem.collected_amount);
-
-                // Overall due = historical outstanding up to to_date
-                if (overallDueDict.TryGetValue(code, out var od))
-                {
-                    deptItem.overall_due = od;
-                }
-                else
-                {
-                    deptItem.overall_due = deptItem.today_due;
-                }
+                // Overall due
+                deptItem.overall_due = overallDueDict.TryGetValue(deptItem.dptcode, out var od) ? od : deptItem.today_due;
 
                 deptItem.paymodes = deptPaymodeMap
                     .Select(p => new DepartmentPaymodeSummary { paymode = p.Key, amount = p.Value })
                     .OrderByDescending(p => p.amount)
                     .ToList();
 
-                foreach (var br in deptBranchMap.Values)
-                {
-                    br.today_due = Math.Max(0, br.total_amount - br.collected_amount);
-                }
                 deptItem.branches = deptBranchMap.Values.OrderBy(b => b.bhcode).ToList();
-
-                foreach (var dc in deptCounterMap.Values)
-                {
-                    dc.today_due = Math.Max(0, dc.total_amount - dc.collected_amount);
-                }
                 deptItem.counters = deptCounterMap.Values.OrderBy(c => c.cntcode).ToList();
 
                 response.departments.Add(deptItem);
@@ -738,6 +933,7 @@ namespace Medico_Backend.Class
                 response.total_discount_amount += deptItem.discount_amount;
                 response.total_net_amount += deptItem.total_amount;
                 response.total_collected_amount += deptItem.collected_amount;
+                response.total_advance_used += deptItem.advance_used;
                 response.total_today_due += deptItem.today_due;
                 response.total_overall_due += deptItem.overall_due;
             }
@@ -751,20 +947,9 @@ namespace Medico_Backend.Class
             // Branch summary overall
             foreach (var ob in overallBranchMap.Values)
             {
-                ob.today_due = Math.Max(0, ob.total_amount - ob.collected_amount);
                 ob.overall_due = branchOverallDueDict.TryGetValue(ob.bhcode, out var bod) ? bod : ob.today_due;
-                foreach (var c in ob.counters)
-                {
-                    c.today_due = Math.Max(0, c.total_amount - c.collected_amount);
-                }
             }
             response.branch_summary = overallBranchMap.Values.OrderBy(b => b.bhcode).ToList();
-
-            // Counter summary overall
-            foreach (var oc in overallCounterMap.Values)
-            {
-                oc.today_due = Math.Max(0, oc.total_amount - oc.collected_amount);
-            }
             response.counter_summary = overallCounterMap.Values.OrderBy(c => c.cntcode).ToList();
 
             return response;
@@ -784,20 +969,24 @@ namespace Medico_Backend.Class
             public decimal cntcode { get; set; }
             public string counter_name { get; set; } = string.Empty;
             public string? requestguid { get; set; }
-            public double line_gross { get; set; }
-            public double line_discount { get; set; }
-            public double line_net { get; set; }
+            public string? bill_no { get; set; }
             public double bill_total { get; set; }
             public double bill_paid { get; set; }
+            public double bill_advance { get; set; }
             public string? bill_paymode { get; set; }
             public DateTime? requestdatetime { get; set; }
+            public double gross { get; set; }
+            public double discount { get; set; }
+            public double net { get; set; }
+            public double ratio { get; set; }
         }
 
         private class BcbPaymodeRow
         {
             public string request_guid { get; set; } = string.Empty;
             public string paymode_name { get; set; } = string.Empty;
-            public decimal amount { get; set; }
+            public decimal? pmcode { get; set; }
+            public double amount { get; set; }
         }
     }
 }
