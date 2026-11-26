@@ -632,18 +632,33 @@ namespace medico_backend.Model
 
         public string? GetBranchCode()
         {
-            if (!string.IsNullOrWhiteSpace(branchcode)) return branchcode.Trim();
             if (!string.IsNullOrWhiteSpace(branch_code)) return branch_code.Trim();
+            if (!string.IsNullOrWhiteSpace(branchcode)) return branchcode.Trim();
             if (!string.IsNullOrWhiteSpace(BranchName) && (BranchName.Trim() == "82" || BranchName.Trim().Equals("82", StringComparison.OrdinalIgnoreCase))) return BranchName.Trim();
             return string.Empty;
         }
 
+        public bool IsBranch82()
+        {
+            var code = GetBranchCode();
+            if (code == "82" || code.Equals("82", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrWhiteSpace(BranchName) && (
+                BranchName.Trim() == "82" ||
+                BranchName.Contains("82") ||
+                BranchName.Contains("main diagnostics", StringComparison.OrdinalIgnoreCase) ||
+                BranchName.Contains("mani diagnostics", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            return false;
+        }
+
         public bool IsManiMedicals()
         {
+            if (IsBranch82()) return false;
             var bCode = GetBranchCode();
             if (!string.IsNullOrEmpty(bCode))
             {
                 if (bCode == "36" || bCode.Contains("36") ||
+                    bCode == "80" || bCode.Contains("80") ||
                     bCode.Equals("mm", StringComparison.OrdinalIgnoreCase) ||
                     bCode.Contains("mm", StringComparison.OrdinalIgnoreCase) ||
                     bCode.Contains("mani", StringComparison.OrdinalIgnoreCase))
@@ -2706,6 +2721,12 @@ namespace medico_backend.Model
         public string Evening { get; set; } = "0";
 
         public string Night { get; set; } = "0";
+
+        public string? Frequency { get; set; }
+        public string? frequency { get => Frequency; set => Frequency = value; }
+
+        public string? DoseUnit { get; set; }
+        public string? dose_unit { get => DoseUnit; set => DoseUnit = value; }
 
         public bool BeforeFood { get; set; }
 
