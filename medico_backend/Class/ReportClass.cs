@@ -9241,6 +9241,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                            generic_name AS Composition,
                            drug_name AS MedicineName,
                            morning, afternoon, evening, night,
+                           frequency AS Frequency, dose_unit AS DoseUnit,
                            before_food AS BeforeFood, after_food AS AfterFood, days, qty, route, notes
                     FROM op_prescription_detail
                     WHERE pr_id IN (
@@ -9267,6 +9268,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                                generic_name AS Composition,
                                drug_name AS MedicineName,
                                morning, afternoon, evening, night,
+                               frequency AS Frequency, dose_unit AS DoseUnit,
                                before_food AS BeforeFood, after_food AS AfterFood, days, qty, route, notes
                         FROM op_prescription_detail
                         WHERE pr_id IN (
@@ -9827,6 +9829,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                            generic_name AS Composition,
                            drug_name AS MedicineName,
                            morning, afternoon, evening, night,
+                           frequency AS Frequency, dose_unit AS DoseUnit,
                            before_food AS BeforeFood, after_food AS AfterFood, days, qty, route, notes
                     FROM op_prescription_detail
                     WHERE pr_id IN (
@@ -9854,6 +9857,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                                generic_name AS Composition,
                                drug_name AS MedicineName,
                                morning, afternoon, evening, night,
+                               frequency AS Frequency, dose_unit AS DoseUnit,
                                before_food AS BeforeFood, after_food AS AfterFood, days, qty, route, notes
                         FROM op_prescription_detail
                         WHERE pr_id IN (
@@ -10615,6 +10619,8 @@ WHERE lrd.requestguid::text = @requestguid::text
                         afternoon AS Afternoon, 
                         evening AS Evening, 
                         night AS Night,
+                        frequency AS Frequency,
+                        dose_unit AS DoseUnit,
                         before_food AS BeforeFood, 
                         after_food AS AfterFood, 
                         days AS Days, 

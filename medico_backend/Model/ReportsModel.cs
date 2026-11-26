@@ -2722,6 +2722,12 @@ namespace medico_backend.Model
 
         public string Night { get; set; } = "0";
 
+        public string? Frequency { get; set; }
+        public string? frequency { get => Frequency; set => Frequency = value; }
+
+        public string? DoseUnit { get; set; }
+        public string? dose_unit { get => DoseUnit; set => DoseUnit = value; }
+
         public bool BeforeFood { get; set; }
 
         public bool AfterFood { get; set; }
