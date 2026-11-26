@@ -186,7 +186,7 @@ namespace medico_backend.Class
 
         // ─────────────────────────────────────────
         // UPDATE VISIT STATUS
-        // WAITING → IN_CONSULTATION → COMPLETED
+        // Any status value is accepted (no fixed list).
         // ─────────────────────────────────────────
         public async Task<string> UpdateVisitStatus(
             Guid op_id, string visit_status, string tenant_code)
@@ -195,19 +195,18 @@ namespace medico_backend.Class
             {
                 using IDbConnection db = new NpgsqlConnection(_db_conn);
 
-                var allowed = new[] { "WAITING", "IN_CONSULTATION", "COMPLETED", "CANCELLED" };
-                if (!allowed.Contains(visit_status.ToUpper()))
-                    return $"Invalid status. Allowed: {string.Join(", ", allowed)}";
+                if (string.IsNullOrWhiteSpace(visit_status))
+                    return "visit_status is required";
 
                 string sql = @"UPDATE op_registration
-                           SET visit_status = @visit_status,
-                               updated_at   = now()
-                           WHERE op_id      = @op_id
-                           AND   tenant_code = @tenant_code
-                           AND   isdeleted   = false";
+                       SET visit_status = @visit_status,
+                           updated_at   = now()
+                       WHERE op_id       = @op_id
+                       AND   tenant_code = @tenant_code
+                       AND   isdeleted   = false";
 
                 int rows = await db.ExecuteAsync(sql,
-                    new { op_id, visit_status = visit_status.ToUpper(), tenant_code });
+                    new { op_id, visit_status = visit_status.Trim().ToUpper(), tenant_code });
 
                 return rows > 0 ? "Success" : "OP Registration not found";
             }
@@ -2885,6 +2884,69 @@ AND b.tenant_code = @tenant_code
           WHERE tenant_code = @tenant_code AND deleted = false AND is_active = true
           AND LOWER(status_name) = LOWER(@walkin_time) LIMIT 1",
                 new { tenant_code, walkin_time = walkin_time.Trim() });
+        }
+        // ─────────────────────────────────────────
+        // GET SERVICES ADDED TO AN OP VISIT
+        // Reads SERVICE / DRESSING rows from unbilledcharges for the op_id
+        // (the rows AddServicesToOp / Combo / ServiceRegistration create).
+        // ─────────────────────────────────────────
+        public async Task<(string status, OpServicesResponse? data)> GetServicesByOpId(
+            Guid op_id, string tenant_code, bool includeBilled = true)
+        {
+            try
+            {
+                using IDbConnection db = new NpgsqlConnection(_db_conn);
+                db.Open();
+
+                var op = await db.QueryFirstOrDefaultAsync<OpRegistrationModel>(
+                    @"SELECT * FROM op_registration
+              WHERE op_id       = @op_id
+              AND   tenant_code = @tenant_code
+              AND   isdeleted   = false",
+                    new { op_id, tenant_code });
+
+                if (op == null)
+                    return ("OP Registration not found", null);
+
+                var items = (await db.QueryAsync<OpServiceItemModel>(
+                    @"SELECT
+                  u.unbilledid::text              AS unbilledid,
+                  u.opvisitid                     AS op_id,
+                  u.entrytype,
+                  u.tcode,
+                  COALESCE(NULLIF(u.particulars, ''), tm.name) AS service_name,
+                  u.rate,
+                  u.amount,
+                  u.quantity,
+                  COALESCE(u.billedstatus, false) AS billed_status,
+                  u.billid::text                  AS billid,
+                  u.chargedate
+              FROM unbilledcharges u
+              LEFT JOIN test_master tm
+                     ON tm.tcode = u.tcode
+                    AND TRIM(tm.tenant_code) = TRIM(u.tenant_code)
+                    AND tm.deleted = false
+              WHERE u.opvisitid   = @opIdText
+              AND   u.tenant_code = @tenant_code
+              AND   u.entrytype IN ('SERVICE', 'DRESSING')
+              AND   (@includeBilled = true OR COALESCE(u.billedstatus, false) = false)
+              ORDER BY u.chargedate",
+                    new { opIdText = op_id.ToString(), tenant_code, includeBilled })).ToList();
+
+                var result = new OpServicesResponse
+                {
+                    op_id = op.op_id,
+                    op_no = op.op_no,
+                    visit_status = op.visit_status,
+                    total_items = items.Count,
+                    total_amount = items.Sum(i => i.amount ?? 0),
+                    unbilled_amount = items.Where(i => !i.billed_status).Sum(i => i.amount ?? 0),
+                    items = items
+                };
+
+                return ("Success", result);
+            }
+            catch (Exception ex) { return (ex.Message, null); }
         }
     }
 }

@@ -265,5 +265,20 @@ public class LabSettingModel
         // Shift timing: FIXED = system closes at shift_end_time (or midnight); VARIABLE = user closes
         public string? shift_timing_mode { get; set; } = "VARIABLE";
         public string? shift_end_time { get; set; }   // "HH:mm", used only when FIXED
+                                                      // Quick register: show customer master DOB & address fields
+        public bool? show_dob_address_in_quick_register { get; set; } = false;
+        // Show patients of every status in the list (not just active/waiting ones)
+        public bool? show_all_status_patients { get; set; } = false;
+        // OP status ordering: put "Booking" first in the status order
+        public bool? op_status_order_start_with_booking { get; set; } = false;
+
+        // Inventory / Pharmacy Sales Bill Number Sequence Mode:
+        // false / "OLD" = Follow legacy sequential year-based numbering (e.g. 20260001)
+        // true / "NEW" / "AS PER NOW" = Follow branch, counter & warehouse wise configuration (inv_billno_master / inv_billno_sequence)
+        public bool? use_inventory_billno_sequence { get; set; } = false;
+        public string? inventory_bill_seq_mode { get; set; } = "OLD";
+
+        // Pharmacy payment requirement setting
+        public bool? is_pharmacy_payment_required { get; set; } = false;
     }
 }

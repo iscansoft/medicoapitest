@@ -649,6 +649,21 @@ namespace medico_backend.InventoryModel
      public decimal? cntcode { get; set; }
         public int? bh_code { get; set; }
         public string? cnttid { get; set; }   // counter shift session id
+
+        public decimal collectedamount { get; set; }   // total collected at billing
+
+        public string? pmc1 { get; set; }             // payment mode 1 (CASH / UPI / CARD ...)
+        public decimal pmc1_amount { get; set; }
+
+        public string? pmc2 { get; set; }
+        public decimal pmc2_amount { get; set; }
+
+        public string? pmc3 { get; set; }
+        public decimal pmc3_amount { get; set; }
+
+        public decimal paidviarecipt { get; set; }     // total collected via receipts/due collection
+        public decimal paidviareceipt { get => paidviarecipt; set => paidviarecipt = value; }
+        public long? bncode { get; set; }
     }
     public class sales_detail
  {
@@ -1147,6 +1162,7 @@ public long? customercode { get; set; }
         public bool before_food { get; set; }
         public bool after_food { get; set; }
         public int? days { get; set; }
+        public string? frequency { get; set; }
         public string? route { get; set; }
         public string? notes { get; set; }
         public bool billed_status { get; set; } = false;
@@ -1186,6 +1202,7 @@ public long? customercode { get; set; }
         public bool before_food { get; set; }
         public bool after_food { get; set; }
         public int? days { get; set; }
+        public string? frequency { get; set; }
         public string? route { get; set; }
         public string? notes { get; set; }
     }
@@ -1713,5 +1730,48 @@ public long? customercode { get; set; }
         public decimal total_return_amount { get; set; }
         public decimal total_refunded { get; set; }
         public decimal total_pending { get; set; }
+    }
+
+    [Table("inv_billno_master")]
+    public class InvBillNoMaster
+    {
+        [ExplicitKey]
+        public long bncode { get; set; }
+        public string? name { get; set; }
+        public string shortname { get; set; } = "INV";
+        public string? prefix_format { get; set; }
+        public int orderno { get; set; } = 1;
+        public int digits { get; set; } = 4;
+        public int? bhcode { get; set; }
+        public int? cntcode { get; set; }
+        public long? warehousecode { get; set; }
+        public bool? allbranch { get; set; } = false;
+        public bool? allcounter { get; set; } = false;
+        public bool? allwarehouse { get; set; } = false;
+        public bool? isdefault { get; set; } = false;
+        public bool? restartfinancialyear { get; set; } = false;
+        public bool? restartcalendaryear { get; set; } = false;
+        public bool? restartmonthly { get; set; } = false;
+        public bool? restartdaily { get; set; } = false;
+        public bool deleted { get; set; } = false;
+        public string? tenantcode { get; set; }
+        public int usercode { get; set; } = 0;
+        public DateTime entereddate { get; set; } = DateTime.UtcNow;
+        public DateTime? modifieddate { get; set; }
+    }
+
+    [Table("inv_billno_sequence")]
+    public class InvBillNoSequence
+    {
+        [Key]
+        public long seq_id { get; set; }
+        public long bncode { get; set; }
+        public int? bhcode { get; set; }
+        public int? cntcode { get; set; }
+        public long? warehousecode { get; set; }
+        public int orderno { get; set; }
+        public DateTime? last_used_date { get; set; }
+        public string? tenantcode { get; set; }
+        public string? snoprint { get; set; }
     }
 }
