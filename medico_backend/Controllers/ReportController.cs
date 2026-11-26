@@ -695,6 +695,7 @@ namespace medico_backend.Controllers
 
         [AllowAnonymous]
         [HttpGet("getitempatientsalesreportpdf")]
+        [HttpGet("item-sales-report/pdf")]
         public async Task<IActionResult> GetItemPatientSalesReportPdf(
             [FromQuery] long itemcode,
             [FromQuery] DateTime? fromdate = null,
@@ -717,7 +718,7 @@ namespace medico_backend.Controllers
 
                 var pdf = await _reportClass.GetItemPatientSalesReportPDF(itemcode, fromdate, todate, batchno, salestype, warehousecode, t);
                 if (string.IsNullOrWhiteSpace(pdf))
-                    return NotFound(new { Status = "Failed", Message = "Could not generate report PDF." });
+                    return NotFound(new { Status = "Failed", Message = $"Could not generate report PDF for itemcode {itemcode}. Medicine not found or empty response." });
 
                 if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
                 {

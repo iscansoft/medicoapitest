@@ -3840,6 +3840,7 @@ namespace medico_backend.Class
 
                 lrm.tenant_code                                              AS TenantId,
                 COALESCE(NULLIF(TRIM(lrm.alteredbhcode::text), ''), lrm.enteredbhcode::text, '') AS branchcode,
+                COALESCE(NULLIF(TRIM(lrm.alteredbhcode::text), ''), lrm.enteredbhcode::text, '') AS branch_code,
                 bm.name                                                      AS BranchName
 
             FROM lab_request_master lrm
@@ -3938,8 +3939,14 @@ namespace medico_backend.Class
 
                 if (tenant_code == "0033")
                 {
-                    bool isMani = bill.IsManiMedicals();
-                    if (isMani)
+                    bool is82 = bill.IsBranch82();
+                    bool isMani = !is82 && bill.IsManiMedicals();
+                    if (is82)
+                    {
+                        bill.LabName = "MANI DIAGNOSTICS";
+                        bill.Address = "52,FIRST FLOOR,MAIN ROAD,\nLP ANAND HOSPITAL\nPALANGANATHAM\nMADURAI-625003";
+                    }
+                    else if (isMani)
                     {
                         bill.LabName = "MANI MEDICALS";
                         bill.Address = "52, Main Road,\nPalanganatham, Madurai-625 003.";
@@ -18131,7 +18138,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                     COALESCE(im.salesrate, 0) AS salesrate,
                     COALESCE(im.currentstock, 0) AS currentstock
                 FROM public.item_master im
-                WHERE im.tenantcode = @tenantcode
+                WHERE (im.tenantcode::text = @tenantcode::text OR TRIM(im.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM im.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
                   AND COALESCE(im.deleted, false) = false
                   AND (
                       @search::text IS NULL OR @search::text = ''
@@ -18172,14 +18179,14 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         SELECT SUM(sm.closingstock)
                         FROM public.stock_master sm
                         WHERE sm.itemcode = im.itemcode 
-                          AND sm.tenantcode = im.tenantcode 
+                          AND (sm.tenantcode::text = im.tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(im.tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM im.tenantcode::text)) 
                           AND COALESCE(sm.deleted, false) = false
                           AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text)
                     ), im.currentstock, 0) AS currentstock,
                     COALESCE(im.gstpercentage, 0) AS gstpercentage
                 FROM public.item_master im
                 WHERE im.itemcode = @itemcode
-                  AND im.tenantcode = @tenantcode
+                  AND (im.tenantcode::text = @tenantcode::text OR TRIM(im.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM im.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
                   AND COALESCE(im.deleted, false) = false;";
             var itemParams = new DynamicParameters();
             itemParams.Add("itemcode", itemcode, System.Data.DbType.Int64);
@@ -18207,43 +18214,100 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                 string openSql = @"
                     SELECT 
                         COALESCE((
+                            SELECT SUM(sm.openingstock)
+                            FROM public.stock_master sm
+                            WHERE sm.itemcode = @itemcode 
+                              AND (sm.tenantcode::text = @tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
+                              AND COALESCE(sm.deleted, false) = false
+                              AND (@batchno::text IS NULL OR sm.batchno = @batchno::text)
+                              AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text)
+                        ), 0)
+                        +
+                        COALESCE((
                             SELECT SUM(pd.quantity + COALESCE(pd.freequantity, 0))
                             FROM public.purchase_detail pd
-                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
-                            WHERE pd.itemcode = @itemcode AND pd.tenantcode = @tenantcode AND COALESCE(pm.deleted, false) = false
+                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode::text = pd.tenantcode::text
+                            WHERE pd.itemcode = @itemcode AND (pd.tenantcode::text = @tenantcode::text OR TRIM(pd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM pd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(pm.deleted, false) = false
                               AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)
                               AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)
                               AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) < @fromdate::timestamp
+                        ), 0)
+                        +
+                        COALESCE((
+                            SELECT SUM(COALESCE(srm.totalqty, srm.returnqty, 0))
+                            FROM public.sales_return_master srm
+                            LEFT JOIN public.sales_master sm ON sm.salescode = srm.salescode AND sm.tenantcode::text = srm.tenantcode::text
+                            WHERE srm.itemcode = @itemcode AND (srm.tenantcode::text = @tenantcode::text OR TRIM(srm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM srm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(srm.deleted, false) = false
+                              AND (@batchno::text IS NULL OR srm.batchno = @batchno::text)
+                              AND (@warehousecode::text IS NULL OR srm.warehousecode IS NULL OR srm.warehousecode::text = @warehousecode::text)
+                              AND (
+                                  @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
+                                  OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
+                                  OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
+                                  OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype) = ''))
+                                  OR UPPER(TRIM(COALESCE(sm.salestype,''))) = UPPER(TRIM(@salestype))
+                              )
+                              AND COALESCE(srm.createddate, sm.billdate) < @fromdate::timestamp
                         ), 0)
                         -
                         COALESCE((
                             SELECT SUM(sd.quantity)
                             FROM public.sales_detail sd
-                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode = sd.tenantcode
-                            WHERE sd.itemcode = @itemcode AND sd.tenantcode = @tenantcode AND COALESCE(sm.deleted, false) = false
+                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode::text = sd.tenantcode::text
+                            WHERE sd.itemcode = @itemcode AND (sd.tenantcode::text = @tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(sm.deleted, false) = false
                               AND (@batchno::text IS NULL OR sd.batchno = @batchno::text)
-                              AND (@salestype::text IS NULL OR UPPER(sm.salestype) = UPPER(@salestype::text))
+                              AND (
+                                  @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
+                                  OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
+                                  OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
+                                  OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype) = ''))
+                                  OR UPPER(TRIM(COALESCE(sm.salestype,''))) = UPPER(TRIM(@salestype))
+                              )
                               AND (@warehousecode::text IS NULL OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode::text = @warehousecode::text)
-                              AND sm.billdate < @fromdate::timestamp
+                              AND COALESCE(sm.billdate, sm.invoicedate, sm.createddate) < @fromdate::timestamp
                         ), 0);";
                 openingBalance = await db.ExecuteScalarAsync<decimal>(openSql, p);
             }
+            else
+            {
+                string openInitSql = @"
+                    SELECT COALESCE(SUM(sm.openingstock), 0)
+                    FROM public.stock_master sm
+                    WHERE sm.itemcode = @itemcode 
+                      AND (sm.tenantcode::text = @tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
+                      AND COALESCE(sm.deleted, false) = false
+                      AND (@batchno::text IS NULL OR sm.batchno = @batchno::text)
+                      AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text);";
+                openingBalance = await db.ExecuteScalarAsync<decimal>(openInitSql, p);
+            }
 
-            // C. Query Transactions: Patient Sales (ISSUE) + Purchases (RECEIVE)
+            // C. Query Transactions: Patient Sales (ISSUE) + Sales Returns (RECEIVE) + Purchases (RECEIVE)
             string transSql = @"
                 SELECT * FROM (
                     -- 1. Patient Sales (ISSUE)
                     SELECT 
-                        sm.billdate AS trans_date,
-                        sm.billno AS bill_no,
+                        COALESCE(
+                            CASE 
+                                WHEN sm.createddate IS NOT NULL AND sm.createddate::time <> '00:00:00'::time THEN 
+                                    (COALESCE(sm.billdate::date, sm.createddate::date) + sm.createddate::time)::timestamp
+                                WHEN sm.modifieddate IS NOT NULL AND sm.modifieddate::time <> '00:00:00'::time THEN 
+                                    (COALESCE(sm.billdate::date, sm.modifieddate::date) + sm.modifieddate::time)::timestamp
+                                WHEN sm.billdate IS NOT NULL AND sm.billdate::time <> '00:00:00'::time THEN
+                                    sm.billdate::timestamp
+                                ELSE
+                                    COALESCE(sm.billdate, sm.createddate, sm.invoicedate)::timestamp
+                            END,
+                            sm.billdate::timestamp
+                        ) AS trans_date,
+                        COALESCE(sm.billno, sm.invoiceno, sm.salescode::text) AS bill_no,
                         'SALES' AS transaction_type,
                         'ISSUE' AS movement_type,
-                        COALESCE(NULLIF(TRIM(sm.patientname), ''), 'Cash Customer') AS particulars,
-                        sm.patientid AS patient_id,
-                        sm.patientname AS patient_name,
-                        sm.mobileno AS mobile_no,
-                        sm.consultant AS doctor_name,
-                        UPPER(COALESCE(NULLIF(TRIM(sm.salestype), ''), 'COUNTER')) AS sales_type,
+                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), CASE WHEN sm.customercode IS NOT NULL THEN 'Customer #' || sm.customercode::text ELSE NULL END, 'Cash Customer') AS particulars,
+                        COALESCE(NULLIF(sm.patientid::text, ''), sm.customercode::text, '') AS patient_id,
+                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), 'Cash Customer') AS patient_name,
+                        COALESCE(sm.mobileno::text, '') AS mobile_no,
+                        COALESCE(sm.consultant::text, '') AS doctor_name,
+                        UPPER(COALESCE(NULLIF(TRIM(sm.salestype::text), ''), 'COUNTER')) AS sales_type,
                         sd.batchno AS batch_no,
                         sd.expirydate AS expiry_date,
                         0::numeric AS receive_qty,
@@ -18251,28 +18315,92 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         COALESCE(sd.rate, 0)::numeric AS rate,
                         COALESCE(sd.totalamount, sd.amount, (COALESCE(sd.rate,0) * COALESCE(sd.quantity,0)))::numeric AS total_amount
                     FROM public.sales_detail sd
-                    JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode = sd.tenantcode
+                    JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode::text = sd.tenantcode::text
                     WHERE sd.itemcode = @itemcode
-                      AND sd.tenantcode = @tenantcode
+                      AND (sd.tenantcode::text = @tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
                       AND COALESCE(sm.deleted, false) = false
                       AND (@batchno::text IS NULL OR sd.batchno = @batchno::text)
-                      AND (@salestype::text IS NULL OR UPPER(sm.salestype) = UPPER(@salestype::text))
+                      AND (
+                          @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
+                          OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
+                          OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
+                          OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype::text) = ''))
+                          OR UPPER(TRIM(COALESCE(sm.salestype,'')::text)) = UPPER(TRIM(@salestype))
+                      )
                       AND (@warehousecode::text IS NULL OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode::text = @warehousecode::text)
-                      AND (@fromdate::timestamp IS NULL OR sm.billdate >= @fromdate::timestamp)
-                      AND (@todate::timestamp IS NULL OR sm.billdate <= @todate::timestamp)
+                      AND (@fromdate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) >= @fromdate::timestamp)
+                      AND (@todate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) <= @todate::timestamp)
 
                     UNION ALL
 
-                    -- 2. Purchases from Suppliers (RECEIVE)
+                    -- 2. Sales Returns from Patients (RECEIVE)
                     SELECT 
-                        COALESCE(pm.billdate, pm.invoicedate, pm.createddate) AS trans_date,
+                        COALESCE(
+                            CASE 
+                                WHEN srm.createddate IS NOT NULL AND srm.createddate::time <> '00:00:00'::time THEN 
+                                    (COALESCE(srm.createddate::date, sm.billdate::date) + srm.createddate::time)::timestamp
+                                WHEN sm.createddate IS NOT NULL AND sm.createddate::time <> '00:00:00'::time THEN 
+                                    (COALESCE(srm.createddate::date, sm.billdate::date) + sm.createddate::time)::timestamp
+                                ELSE
+                                    COALESCE(srm.createddate, sm.billdate, sm.createddate)::timestamp
+                            END,
+                            srm.createddate::timestamp
+                        ) AS trans_date,
+                        COALESCE(sm.billno, 'RET-' || srm.salesreturncode::text) AS bill_no,
+                        'SALES RETURN' AS transaction_type,
+                        'RECEIVE' AS movement_type,
+                        'Return - ' || COALESCE(NULLIF(TRIM(sm.patientname::text), ''), CASE WHEN srm.customercode IS NOT NULL THEN 'Customer #' || srm.customercode::text WHEN sm.customercode IS NOT NULL THEN 'Customer #' || sm.customercode::text ELSE NULL END, 'Cash Customer') AS particulars,
+                        COALESCE(NULLIF(sm.patientid::text, ''), srm.customercode::text, sm.customercode::text, '') AS patient_id,
+                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), 'Cash Customer') AS patient_name,
+                        COALESCE(sm.mobileno::text, '') AS mobile_no,
+                        COALESCE(sm.consultant::text, '') AS doctor_name,
+                        UPPER(COALESCE(NULLIF(TRIM(sm.salestype::text), ''), 'COUNTER')) AS sales_type,
+                        srm.batchno AS batch_no,
+                        sd.expirydate AS expiry_date,
+                        COALESCE(srm.totalqty, srm.returnqty, 0)::numeric AS receive_qty,
+                        0::numeric AS issue_qty,
+                        COALESCE(srm.rate, sd.rate, 0)::numeric AS rate,
+                        -(COALESCE(srm.amount, srm.refundamount, (COALESCE(srm.rate,0) * COALESCE(srm.totalqty,0))))::numeric AS total_amount
+                    FROM public.sales_return_master srm
+                    LEFT JOIN public.sales_detail sd ON sd.salesdetailcode = srm.salesdetailcode AND (sd.tenantcode::text = srm.tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(srm.tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))
+                    LEFT JOIN public.sales_master sm ON sm.salescode = srm.salescode AND (sm.tenantcode::text = srm.tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(srm.tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))
+                    WHERE srm.itemcode = @itemcode
+                      AND (srm.tenantcode::text = @tenantcode::text OR TRIM(srm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM srm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
+                      AND COALESCE(srm.deleted, false) = false
+                      AND (@batchno::text IS NULL OR srm.batchno = @batchno::text)
+                      AND (
+                          @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
+                          OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
+                          OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
+                          OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype::text) = ''))
+                          OR UPPER(TRIM(COALESCE(sm.salestype,'')::text)) = UPPER(TRIM(@salestype))
+                      )
+                      AND (@warehousecode::text IS NULL OR srm.warehousecode IS NULL OR srm.warehousecode::text = @warehousecode::text)
+                      AND (@fromdate::timestamp IS NULL OR COALESCE(srm.createddate, sm.billdate, sm.createddate) >= @fromdate::timestamp)
+                      AND (@todate::timestamp IS NULL OR COALESCE(srm.createddate, sm.billdate, sm.createddate) <= @todate::timestamp)
+
+                    UNION ALL
+
+                    -- 3. Purchases from Suppliers (RECEIVE)
+                    SELECT 
+                        COALESCE(
+                            CASE 
+                                WHEN pm.createddate IS NOT NULL AND pm.createddate::time <> '00:00:00'::time THEN 
+                                    (COALESCE(pm.billdate::date, pm.createddate::date) + pm.createddate::time)::timestamp
+                                WHEN pm.billdate IS NOT NULL AND pm.billdate::time <> '00:00:00'::time THEN
+                                    pm.billdate::timestamp
+                                ELSE
+                                    COALESCE(pm.billdate, pm.invoicedate, pm.createddate)::timestamp
+                            END,
+                            pm.billdate::timestamp
+                        ) AS trans_date,
                         COALESCE(pm.invoiceno, pm.billno, pm.purchasecode::text) AS bill_no,
                         'PURCHASE' AS transaction_type,
                         'RECEIVE' AS movement_type,
                         COALESCE(vm.vendorname, 'Supplier Purchase') AS particulars,
                         '' AS patient_id,
                         '' AS patient_name,
-                        COALESCE(vm.phonenumber, '') AS mobile_no,
+                        COALESCE(vm.phonenumber::text, '') AS mobile_no,
                         '' AS doctor_name,
                         'PURCHASE' AS sales_type,
                         pd.batchno AS batch_no,
@@ -18282,10 +18410,10 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         COALESCE(pd.rate, 0)::numeric AS rate,
                         COALESCE(pd.totalamount, pd.amount, (COALESCE(pd.rate,0) * COALESCE(pd.quantity,0)))::numeric AS total_amount
                     FROM public.purchase_detail pd
-                    JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
-                    LEFT JOIN public.vendor_master vm ON vm.vendorcode = pm.vendorcode AND vm.tenantcode = pm.tenantcode
+                    JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode::text = pd.tenantcode::text
+                    LEFT JOIN public.vendor_master vm ON vm.vendorcode = pm.vendorcode AND vm.tenantcode::text = pm.tenantcode::text
                     WHERE pd.itemcode = @itemcode
-                      AND pd.tenantcode = @tenantcode
+                      AND (pd.tenantcode::text = @tenantcode::text OR TRIM(pd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM pd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
                       AND COALESCE(pm.deleted, false) = false
                       AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)
                       AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)
@@ -18309,6 +18437,10 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                 totalReceived += row.receive_qty;
                 totalIssued += row.issue_qty;
                 if (row.transaction_type == "SALES")
+                {
+                    totalSalesAmount += row.total_amount;
+                }
+                else if (row.transaction_type == "SALES RETURN")
                 {
                     totalSalesAmount += row.total_amount;
                 }
@@ -18358,12 +18490,12 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                 byte[]? logoImage = null;
                 using (IDbConnection db = new NpgsqlConnection(_conn))
                 {
-                    string sqlCompany = "SELECT * FROM mastertenant.tenants WHERE tenant_code = @tenant_code LIMIT 1";
+                    string sqlCompany = "SELECT * FROM mastertenant.tenants WHERE (tenant_code::text = @tenant_code::text OR TRIM(tenant_code::text) = TRIM(@tenant_code::text) OR TRIM(LEADING '0' FROM tenant_code::text) = TRIM(LEADING '0' FROM @tenant_code::text)) LIMIT 1";
                     companyInfo = await db.QueryFirstOrDefaultAsync(sqlCompany, new { tenant_code });
 
                     try
                     {
-                        var sqlLogo = "SELECT file_data FROM mastertenant.upload_file WHERE tenant_code = @tenant_code AND is_deleted = false ORDER BY id DESC LIMIT 1";
+                        var sqlLogo = "SELECT file_data FROM mastertenant.upload_file WHERE (tenant_code::text = @tenant_code::text OR TRIM(tenant_code::text) = TRIM(@tenant_code::text) OR TRIM(LEADING '0' FROM tenant_code::text) = TRIM(LEADING '0' FROM @tenant_code::text)) AND is_deleted = false ORDER BY id DESC LIMIT 1";
                         logoImage = await db.QueryFirstOrDefaultAsync<byte[]>(sqlLogo, new { tenant_code });
                     }
                     catch { }
