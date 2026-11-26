@@ -216,6 +216,9 @@ namespace medico_backend.Model
             public long? stockcode { get; set; }
             public long? warehousecode { get; set; }
             public string? notes { get; set; }
+            public bool is_authorized { get; set; } = false;
+            public int? authorized_by { get; set; }
+            public DateTime? authorized_at { get; set; }
         }
 
         public class AddMedicineRequest
@@ -573,6 +576,12 @@ namespace medico_backend.Model
             public string? insulin_unit { get; set; } = "units";
             public string? site { get; set; }
             public string? remarks { get; set; }
+        }
+        public class AuthorizeMedicineRequest
+        {
+            public Guid ip_id { get; set; }
+            public int usercode { get; set; }
+            public List<Guid> med_ids { get; set; } = new();   // one id for a single medicine, several for bulk
         }
     }
 }
