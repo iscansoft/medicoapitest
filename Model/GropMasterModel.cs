@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace Medico_Backend.Model
 {
@@ -10,7 +10,7 @@ namespace Medico_Backend.Model
 
         public string? tenant_code { get; set; }
 
-        public decimal? dcode { get; set; }
+        public decimal? dptcode { get; set; }
 
         public int orderno { get; set; }
 

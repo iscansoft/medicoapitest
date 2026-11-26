@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -46,7 +46,7 @@ namespace Medico_Backend.Class
                     INSERT INTO group_master
                     (
                         tenant_code,
-                        dcode,
+                        dptcode,
                         orderno,
                         name,
                         shortname,
@@ -68,7 +68,7 @@ namespace Medico_Backend.Class
                     VALUES
                     (
                         @tenant_code,
-                        @dcode,
+                        @dptcode,
                         @orderno,
                         @name,
                         @shortname,
@@ -113,7 +113,7 @@ namespace Medico_Backend.Class
                 string sql = @"
                     UPDATE group_master
                     SET
-                        dcode = @dcode,
+                        dptcode = @dptcode,
                         orderno = @orderno,
                         name = @name,
                         shortname = @shortname,
