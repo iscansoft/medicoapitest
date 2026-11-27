@@ -39,20 +39,14 @@ namespace Medico_Backend.Controllers
         // GET BY DPTCODE
         // ─────────────────────────────────────────
         [HttpGet("get-by-dptcode")]
-        public async Task<IActionResult> GetByDptCode([FromQuery] decimal dptcode)
+        public async Task<IActionResult> GetByDptCode([FromQuery] long dptcode)
         {
             var tenant_code = GetTenantCode();
             if (string.IsNullOrEmpty(tenant_code))
                 return BadRequest("tenant_code header or query parameter is required");
 
             var data = await cls.GetByDptCode(dptcode, tenant_code);
-
-            if (data == null)
-            {
-                return NotFound("Department not found");
-            }
-
-            return Ok(data);
+            return data == null ? NotFound("Department not found") : Ok(data);
         }
 
         // ─────────────────────────────────────────
@@ -70,20 +64,6 @@ namespace Medico_Backend.Controllers
         }
 
         // ─────────────────────────────────────────
-        // GET NEXT DPTCODE
-        // ─────────────────────────────────────────
-        [HttpGet("get-next-dptcode")]
-        public async Task<IActionResult> GetNextDptCode()
-        {
-            var tenant_code = GetTenantCode();
-            if (string.IsNullOrEmpty(tenant_code))
-                return BadRequest("tenant_code header or query parameter is required");
-
-            var data = await cls.GetNextDptCode(tenant_code);
-            return Ok(data);
-        }
-
-        // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
         [HttpPost("insert")]
@@ -94,10 +74,9 @@ namespace Medico_Backend.Controllers
                 return BadRequest("tenant_code header or query parameter is required");
 
             var result = await cls.Insert(data, tenant_code);
-            if (result == "Success")
-                return Ok(new { message = "Success", dptcode = data.dptcode });
-
-            return BadRequest(new { message = result });
+            return result == "Success"
+                ? Ok(new { message = "Success", dptcode = data.dptcode })
+                : BadRequest(new { message = result });
         }
 
         // ─────────────────────────────────────────
@@ -111,9 +90,8 @@ namespace Medico_Backend.Controllers
                 return BadRequest("tenant_code header or query parameter is required");
 
             var result = await cls.Update(data, tenant_code);
-            if (result == "Success")
-                return Ok(new { message = "Success" });
-
+            if (result == "Success") return Ok(new { message = "Success" });
+            if (result == "Department not found") return NotFound(new { message = result });
             return BadRequest(new { message = result });
         }
 
@@ -121,17 +99,15 @@ namespace Medico_Backend.Controllers
         // DELETE
         // ─────────────────────────────────────────
         [HttpGet("delete")]
-        [HttpPost("delete")]
-        public async Task<IActionResult> Delete([FromQuery] decimal dptcode)
+        public async Task<IActionResult> Delete([FromQuery] long dptcode)
         {
             var tenant_code = GetTenantCode();
             if (string.IsNullOrEmpty(tenant_code))
                 return BadRequest("tenant_code header or query parameter is required");
 
             var result = await cls.Delete(dptcode, tenant_code);
-            if (result == "Success")
-                return Ok(new { message = "Success" });
-
+            if (result == "Success") return Ok(new { message = "Success" });
+            if (result == "Department not found") return NotFound(new { message = result });
             return BadRequest(new { message = result });
         }
 
