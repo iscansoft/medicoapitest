@@ -204,7 +204,6 @@ namespace Medico_Backend.Class
         public async Task<List<CounterMasterModel>> Get(string tenant_code)
         {
             using IDbConnection db = new NpgsqlConnection(db_conn);
-
             string sql = @"
                 SELECT * FROM counter_master
                 WHERE deleted = false

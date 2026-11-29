@@ -92,6 +92,9 @@ namespace medico_backend.Controller
             string tenantToken = GetTenantCode();
             var (status, data) = await _billingService.AddPayment(paymentPayload, tenantToken);
 
+            if (status == "SUCCESS_FETCH_FAILED")
+                return Ok(new { message = "Payment recorded successfully. Please refresh the bill." });
+
             if (status != "SUCCESS")
                 return BadRequest(new { message = status });
 

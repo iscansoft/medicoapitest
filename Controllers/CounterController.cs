@@ -28,6 +28,7 @@ namespace Medico_Backend.Controllers
                 return BadRequest("tenant_code header is required");
 
             var data = await cls.Get(tenant_code);
+
             return Ok(data);
         }
 

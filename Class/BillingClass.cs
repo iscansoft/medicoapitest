@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
@@ -67,14 +67,63 @@ namespace medico_backend.Class
                 if (currentShift == null)
                     return ("Selected billing counter shift session is not open.", null);
 
-                // Generate Bill sequence and barcode numbers (as per LIMS backend sequence engine)
-                var billNumInfo = await GetNextNumber(db, tx, tenantCode, req.enteredbhcode, req.cntcode, DateTime.UtcNow, isSampleNo: true);
+                // Advisory lock per tenant + patient/visit to prevent concurrent duplicate bill generation
+                string lockKey = $"bill|{tenantCode}|{req.op_id}|{req.ip_id}|{req.custid}";
+                await db.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended(@k, 0))", new { k = lockKey }, tx);
 
-                requestGuid = Guid.NewGuid().ToString();
                 double lineGrossTotal = req.items.Sum(x => (x.amount ?? 0));
                 double aggregateDiscount = (req.discountamount ?? 0) + (req.specialdiscount ?? 0) + (req.ourdiscount ?? 0);
                 double calculativeNetAmount = lineGrossTotal - aggregateDiscount;
                 if (calculativeNetAmount < 0) calculativeNetAmount = 0;
+
+                // Duplicate Check BEFORE GetNextNumber so no bill sequence is consumed on double-click
+                var duplicateBillGuid = await db.QueryFirstOrDefaultAsync<string>(@"
+                    SELECT requestguid 
+                    FROM lab_request_master 
+                    WHERE tenant_code = @tenantCode 
+                      AND isdeleted = false AND deleted = false
+                      AND (
+                            (@clientReqId IS NOT NULL AND card_refno = @clientReqId)
+                            OR
+                            (@clientReqId IS NULL 
+                             AND custid = @custid 
+                             AND COALESCE(opvisitid, '') = COALESCE(@op_id, '')
+                             AND ABS(requestamount - @grossAmt) < 0.01 
+                             AND ABS(totalamount - @netAmt) < 0.01
+                             AND requestdatetime >= @duplicateWindow)
+                          )
+                    LIMIT 1",
+                    new
+                    {
+                        tenantCode,
+                        clientReqId = string.IsNullOrWhiteSpace(req.client_request_id) ? null : req.client_request_id.Trim(),
+                        custid = req.custid,
+                        op_id = req.op_id,
+                        grossAmt = lineGrossTotal,
+                        netAmt = calculativeNetAmount,
+                        duplicateWindow = DateTime.UtcNow.AddSeconds(-10)
+                    }, tx);
+
+                if (!string.IsNullOrEmpty(duplicateBillGuid))
+                {
+                    tx.Rollback();
+                    _logger.LogInformation("Duplicate bill detected for patient {custid} (guid: {guid}, client_request_id: {reqId}). Returning existing bill idempotently.", req.custid, duplicateBillGuid, req.client_request_id);
+                    try
+                    {
+                        var existingBill = await FetchBillRecordByGuid(duplicateBillGuid, tenantCode);
+                        return ("SUCCESS", existingBill);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Duplicate bill {guid} detected but FetchBillRecordByGuid failed.", duplicateBillGuid);
+                        return ("SUCCESS_FETCH_FAILED", null);
+                    }
+                }
+
+                // Generate Bill sequence and barcode numbers (as per LIMS backend sequence engine)
+                var billNumInfo = await GetNextNumber(db, tx, tenantCode, req.enteredbhcode, req.cntcode, DateTime.UtcNow, isSampleNo: true);
+
+                requestGuid = Guid.NewGuid().ToString();
 
                 var masterRecord = new HmsLabRequestMaster
                 {
@@ -135,7 +184,7 @@ namespace medico_backend.Class
                     policyno = req.policyno,
                     authorisationno = req.authorisationno,
                     concessionreason = req.concessionreason,
-                    card_refno = req.card_refno,
+                    card_refno = !string.IsNullOrWhiteSpace(req.client_request_id) ? req.client_request_id : req.card_refno,
                     bank_app = req.bank_app,
                     bill_category = "HMS",
                     sheet_id = req.sheet_id,
@@ -192,7 +241,8 @@ namespace medico_backend.Class
 
                 if (realMoneyPaid > 0)
                 {
-                    await GenerateReceiptLog(db, tx, masterRecord, realMoneyPaid, req.collection_type, tenantCode);
+                    string? receiptPaymentRef = !string.IsNullOrWhiteSpace(req.client_request_id) ? req.client_request_id : req.card_refno;
+                    await GenerateReceiptLog(db, tx, masterRecord, realMoneyPaid, req.collection_type, tenantCode, receiptPaymentRef, req.bank_app);
                 }
 
                 // If advance is chosen, deduct from patient advance deposits (FIFO)
@@ -264,7 +314,7 @@ namespace medico_backend.Class
             try
             {
                 var existingMaster = await db.QueryFirstOrDefaultAsync<HmsLabRequestMaster>(
-                    "SELECT * FROM lab_request_master WHERE requestguid = @requestGuid AND tenant_code = @tenantCode",
+                    "SELECT * FROM lab_request_master WHERE requestguid = @requestGuid AND tenant_code = @tenantCode FOR UPDATE",
                     new { requestGuid, tenantCode }, tx);
 
                 if (existingMaster == null) return ("Target billing record profile update vector not located.", null);
@@ -1037,7 +1087,8 @@ namespace medico_backend.Class
         private async Task<HmsReceiptInserted> GenerateReceiptLog(
             IDbConnection db, IDbTransaction tx,
             HmsLabRequestMaster master, double amount,
-            string collectionType, string tenantCode)
+            string collectionType, string tenantCode,
+            string? paymentReference = null, string? bankName = null)
         {
             var now = DateTime.UtcNow;
             var receiptNumInfo = await GetNextNumber(
@@ -1060,6 +1111,8 @@ namespace medico_backend.Class
                 tmcode = master.tmcode,
                 pmcode = master.pmcode,
                 ctcode = master.ctcode,
+                bankname = bankName,
+                paymentreference = paymentReference,
                 amountpaid = amount,
                 amountadjusted = 0,
                 amounttotal = amount,
@@ -1143,17 +1196,10 @@ namespace medico_backend.Class
             try
             {
                 var masterBill = await db.QueryFirstOrDefaultAsync<HmsLabRequestMaster>(
-                    "SELECT * FROM lab_request_master WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
+                    "SELECT * FROM lab_request_master WHERE requestguid = @requestguid AND tenant_code = @tenantCode FOR UPDATE",
                     new { requestguid = req.requestguid, tenantCode }, tx);
 
                 if (masterBill == null) return ("Target invoice reference for allocation entry context is missing.", null);
-
-                double netLimit = masterBill.totalamount ?? 0;
-                double existingSettled = masterBill.paidamount ?? 0;
-                double pendingResidual = netLimit - existingSettled;
-
-                if (req.amount <= 0 || req.amount > (pendingResidual + 0.01))
-                    return ($"Payment amount conflict. Pending amount balance remaining: {pendingResidual}", null);
 
                 // ── Resolve the cash/card/upi split ──────────────────────────────
                 double pmc1Amt = req.pmc1_amount ?? 0;
@@ -1183,6 +1229,56 @@ namespace medico_backend.Class
                     }
                 }
 
+                // ── Duplicate Check (Idempotency) ──────────────────────────────
+                var duplicateReceiptGuid = await db.QueryFirstOrDefaultAsync<string>(@"
+                    SELECT rm.receiptguid
+                    FROM receipt_master rm
+                    JOIN receipt_details rd ON rd.receiptguid = rm.receiptguid AND rd.tenant_code = rm.tenant_code
+                    WHERE rm.tenant_code = @tenantCode
+                      AND rd.requestguid = @requestguid
+                      AND (
+                            (@clientReqId IS NOT NULL AND rm.paymentreference = @clientReqId)
+                            OR
+                            (@clientReqId IS NULL
+                             AND ABS(rm.amountpaid - @amount) < 0.01
+                             AND rm.receipttype = @receiptType
+                             AND rm.receiptdate >= @duplicateWindow)
+                          )
+                    LIMIT 1",
+                    new
+                    {
+                        tenantCode,
+                        requestguid = req.requestguid,
+                        clientReqId = string.IsNullOrWhiteSpace(req.client_request_id) ? null : req.client_request_id.Trim(),
+                        amount = req.amount,
+                        receiptType = effectiveCollectionType,
+                        duplicateWindow = DateTime.UtcNow.AddSeconds(-10)
+                    }, tx);
+
+                if (!string.IsNullOrEmpty(duplicateReceiptGuid))
+                {
+                    tx.Rollback();
+                    _logger.LogInformation("Duplicate payment detected for bill {guid} (client_request_id: {reqId}). Returning existing bill idempotently.", req.requestguid, req.client_request_id);
+                    try
+                    {
+                        var existingBill = await FetchBillRecordByGuid(req.requestguid, tenantCode);
+                        return ("SUCCESS", existingBill);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Duplicate payment detected for bill {guid} but FetchBillRecordByGuid failed.", req.requestguid);
+                        return ("SUCCESS_FETCH_FAILED", null);
+                    }
+                }
+
+                // ── Verify remaining balance against locked row ────────────────
+                double netLimit = masterBill.totalamount ?? 0;
+                double existingSettled = masterBill.paidamount ?? 0;
+                double pendingResidual = netLimit - existingSettled;
+
+                if (req.amount <= 0 || req.amount > (pendingResidual + 0.01))
+                    return ($"Payment amount conflict. Pending amount balance remaining: {pendingResidual}", null);
+
                 int pmc1Flag = pmc1Amt > 0.01 ? 1 : 0;
                 int pmc2Flag = pmc2Amt > 0.01 ? 1 : 0;
                 int pmc3Flag = pmc3Amt > 0.01 ? 1 : 0;
@@ -1198,7 +1294,8 @@ namespace medico_backend.Class
 
                 await db.UpdateAsync(masterBill, tx);
 
-                await GenerateReceiptLog(db, tx, masterBill, req.amount, effectiveCollectionType, tenantCode);
+                string? paymentRef = !string.IsNullOrWhiteSpace(req.client_request_id) ? req.client_request_id : req.reference_no;
+                await GenerateReceiptLog(db, tx, masterBill, req.amount, effectiveCollectionType, tenantCode, paymentRef, req.bank_name);
 
                 tx.Commit();
             }
@@ -1233,7 +1330,7 @@ namespace medico_backend.Class
             try
             {
                 var masterRecord = await db.QueryFirstOrDefaultAsync<HmsLabRequestMaster>(
-                    "SELECT * FROM lab_request_master WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
+                    "SELECT * FROM lab_request_master WHERE requestguid = @requestguid AND tenant_code = @tenantCode FOR UPDATE",
                     new { requestguid = req.requestguid, tenantCode }, tx);
 
                 if (masterRecord == null) return "Billing file master reference layout profile not found.";

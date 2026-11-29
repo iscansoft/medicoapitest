@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Dapper.Contrib.Extensions;
 
@@ -310,6 +310,7 @@ namespace medico_backend.Model
     public class CreateHmsBillRequest
     {
         public string? requestguid { get; set; }
+        public string? client_request_id { get; set; }
         public string? op_id { get; set; } = string.Empty;
         public Guid? ip_id { get; set; }
         public string? sheet_id { get; set; }
@@ -378,6 +379,7 @@ namespace medico_backend.Model
     public class AddHmsPaymentRequest
     {
         public string requestguid { get; set; } = string.Empty;
+        public string? client_request_id { get; set; }
         public double amount { get; set; }
         public string collection_type { get; set; } = "CASH";
         public decimal? pmcode { get; set; }
