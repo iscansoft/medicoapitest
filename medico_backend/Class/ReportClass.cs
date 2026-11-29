@@ -10747,7 +10747,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                     response = await client.PostAsync("/api/casesheet/getprescription", content);
                 }
 
-                response.EnsureSuccessStatusCode();
+                //response.EnsureSuccessStatusCode();
                 return await response.Content.ReadAsStringAsync();
             }
             catch (Exception ex)
