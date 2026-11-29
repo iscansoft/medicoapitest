@@ -1,4 +1,4 @@
-﻿using medico_backend.Class;
+using medico_backend.Class;
 using Microsoft.AspNetCore.Mvc;
 using Org.BouncyCastle.Asn1.Ocsp;
 using static medico_backend.Model.OPRegistrationModel;
@@ -274,6 +274,8 @@ namespace medico_backend.Controllers
         // Lists SERVICE / DRESSING charges attached to an op visit
         // (what add-services / combo-registration / service-registration created).
         [HttpGet("op-services")]
+        [HttpGet("view-services")]
+        [HttpGet("services")]
         public async Task<IActionResult> GetServicesByOpId(Guid op_id, bool include_billed = true)
         {
             var tenant = Request.Headers["tenant_code"].ToString();

@@ -1307,15 +1307,17 @@ namespace medico_backend.Class
           WHERE ip_id = @ip_id AND tenant_code = @tenant_code",
                 new { ip_id, tenant_code });
         }
-        private async Task<string> SendMedicinesToPharmacy(IDbConnection db, Guid ip_id, string tenant_code)
+        private async Task<string> SendMedicinesToPharmacy(IDbConnection db, Guid ip_id, string tenant_code, List<Guid>? medIds = null)
         {
             EnsureNurseMedicineColumns();
             if (db.State != ConnectionState.Open) db.Open();
             using var tx = db.BeginTransaction();
             try
             {
-                // Atomically claim all not-yet-sent rows for this admission
-                var meds = (await db.QueryAsync<NurseMedicineModel>(@"
+                string idFilter = (medIds != null && medIds.Count > 0) ? " AND med_id = ANY(@ids)" : "";
+
+                // Atomically claim authorized, not-yet-sent rows
+                var meds = (await db.QueryAsync<NurseMedicineModel>($@"
                     UPDATE ip_nurse_note_medicine
                     SET sent_to_pharmacy = true,
                         sent_to_pharmacy_at = now(),
@@ -1323,9 +1325,11 @@ namespace medico_backend.Class
                     WHERE ip_id = @ip_id
                       AND tenant_code = @tenant_code
                       AND isdeleted = false
+                      AND is_authorized = true
                       AND (sent_to_pharmacy = false OR sent_to_pharmacy IS NULL)
+                      {idFilter}
                     RETURNING *",
-                    new { ip_id, tenant_code }, tx)).ToList();
+                    new { ip_id, tenant_code, ids = medIds?.ToArray() }, tx)).ToList();
 
                 if (meds.Count == 0)
                 {
@@ -1509,6 +1513,33 @@ namespace medico_backend.Class
           WHERE diabetic_id = @diabetic_id AND tenant_code = @tenant_code",
                 new { diabetic_id, tenant_code });
             return rows > 0 ? "Success" : "Record not found";
+        }
+        // Authorize specific medicines, then send only those to pharmacy
+        public async Task<string> AuthorizeMedicine(AuthorizeMedicineRequest req, int usercode, string tenant_code)
+        {
+            EnsureNurseMedicineColumns();
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            if (!await IpExists(db, req.ip_id, tenant_code)) return "IP Registration not found";
+            if (req.med_ids == null || req.med_ids.Count == 0) return "At least one med_id is required";
+
+            var ids = req.med_ids.ToArray();
+
+            int authorizedRows = await db.ExecuteAsync(@"
+                UPDATE ip_nurse_note_medicine
+                SET is_authorized = true,
+                    authorized_by = @usercode,
+                    authorized_at = now(),
+                    updated_at    = now()
+                WHERE ip_id = @ip_id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false
+                  AND med_id = ANY(@ids)
+                  AND is_authorized = false",
+                new { req.ip_id, tenant_code, usercode, ids });
+
+            string pharmacyTag = await SendMedicinesToPharmacy(db, req.ip_id, tenant_code, req.med_ids);
+
+            return $"Success|Authorized:{authorizedRows}" + pharmacyTag;
         }
     }
 }

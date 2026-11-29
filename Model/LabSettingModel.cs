@@ -280,5 +280,10 @@ public class LabSettingModel
 
         // Pharmacy payment requirement setting
         public bool? is_pharmacy_payment_required { get; set; } = false;
+        // Pharmacy purchase must be raised against a master (PO / indent) entry
+        public bool? pharmacy_purchase_against_master { get; set; } = false;
+
+        // Change patient/OP status automatically when a case sheet is saved
+        public bool? status_change_on_casesheet_save { get; set; } = false;
     }
 }

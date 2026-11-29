@@ -581,5 +581,17 @@ namespace medico_backend.Controllers
             var res = await cls.DeleteDiabetic(diabetic_id, tenant);
             return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
         }
+        // POST api/IpBedsideChart/medicine/authorize
+        // { "ip_id": "...", "usercode": 12, "med_ids": ["<med_id>"] }
+        [HttpPost("medicine/authorize")]
+        public async Task<IActionResult> AuthorizeMedicine([FromBody] AuthorizeMedicineRequest req)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            if (req.usercode <= 0) return BadRequest("usercode is required");
+
+            var res = await cls.AuthorizeMedicine(req, req.usercode, tenant);
+            return res.StartsWith("Success") ? Ok(new { message = res }) : BadRequest(new { message = res });
+        }
     }
 }
