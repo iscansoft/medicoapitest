@@ -67,8 +67,33 @@ namespace Medico_Backend.Model
         public decimal total_advance_refunded { get; set; }
         public decimal total_net_cash_in { get; set; }   // collected + old due + deposited - refunded
 
+        // ── Separate: Doctor Cash Advice ──
+        public decimal total_doctor_cash_advice_amount { get; set; }
+        public DepartmentDoctorCashAdviceSummary doctor_cash_advice { get; set; } = new();
+
         public List<DepartmentPaymodeSummary> paymode_summary { get; set; } = new();
         public List<DepartmentCollectionItem> departments { get; set; } = new();
+    }
+
+    public class DepartmentDoctorCashAdviceSummary
+    {
+        public decimal total_amount { get; set; }
+        public decimal cash_amount { get; set; }
+        public decimal card_amount { get; set; }
+        public decimal upi_amount { get; set; }
+        public int count { get; set; }
+        public List<DepartmentDoctorCashAdviceItem> doctors { get; set; } = new();
+    }
+
+    public class DepartmentDoctorCashAdviceItem
+    {
+        public int dcode { get; set; }
+        public string doctor_name { get; set; } = string.Empty;
+        public decimal amount { get; set; }
+        public decimal cash_amount { get; set; }
+        public decimal card_amount { get; set; }
+        public decimal upi_amount { get; set; }
+        public int count { get; set; }
     }
 
     public class DepartmentAdvanceSummary
