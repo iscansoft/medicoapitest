@@ -14313,6 +14313,10 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                         WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))
 
+                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
+
+                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
+
                     ) uc_agg ON true
 
                     LEFT JOIN LATERAL (
@@ -14321,7 +14325,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
 
-                            COALESCE((
+                            GREATEST(0, COALESCE((
 
                                 SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
 
@@ -14331,7 +14335,23 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                                   AND COALESCE(lrm_mst.deleted, false) = false
 
-                            ), 0) AS total_lrm,
+                            ), 0) - COALESCE((
+
+                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
+
+                                FROM lab_request_master lrm_p
+
+                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
+
+                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
+
+                                WHERE (lrm_p.opvisitid = op.op_id::text OR lrm_p.sheet_id = op.op_id::text OR lrm_p.opvisitid = op.op_no OR lrm_p.sheet_id = op.op_no)
+
+                                  AND COALESCE(lrm_p.deleted, false) = false
+
+                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
+
+                            ), 0)) AS total_lrm,
 
                             COALESCE((
 
@@ -14366,6 +14386,8 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)
 
                           AND COALESCE(lrm.deleted, false) = false
+
+                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
 
                     ) lrm_agg ON true
 
@@ -14637,11 +14659,11 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%nursing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,
 
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%pharmacy%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
+                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
 
                             COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%room%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%bed%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,
 
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
+                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
 
                         FROM unbilledcharges uc
 
@@ -14653,6 +14675,10 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                         WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))
 
+                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
+
+                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
+
                     ) uc_agg ON true
 
                     LEFT JOIN LATERAL (
@@ -14661,7 +14687,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
 
-                            COALESCE((
+                            GREATEST(0, COALESCE((
 
                                 SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
 
@@ -14671,7 +14697,23 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                                   AND COALESCE(lrm_mst.deleted, false) = false
 
-                            ), 0) AS total_lrm,
+                            ), 0) - COALESCE((
+
+                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
+
+                                FROM lab_request_master lrm_p
+
+                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
+
+                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
+
+                                WHERE (lrm_p.ip_id::text = ip.ip_id::text OR lrm_p.sheet_id = ip.ip_id::text OR lrm_p.ip_id::text = ip.ip_no OR lrm_p.sheet_id = ip.ip_no)
+
+                                  AND COALESCE(lrm_p.deleted, false) = false
+
+                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
+
+                            ), 0)) AS total_lrm,
 
                             COALESCE((
 
@@ -14691,11 +14733,11 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%nursing%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,
 
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%pharmacy%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
+                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
 
                             COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%room%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%bed%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,
 
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
+                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
 
                         FROM lab_request_master lrm
 
@@ -14706,6 +14748,8 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)
 
                           AND COALESCE(lrm.deleted, false) = false
+
+                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
 
                     ) lrm_agg ON true
 
@@ -14989,6 +15033,10 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                         WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))
 
+                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
+
+                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
+
                     ) uc_agg ON true
 
                     LEFT JOIN LATERAL (
@@ -14997,7 +15045,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
 
-                            COALESCE((
+                            GREATEST(0, COALESCE((
 
                                 SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
 
@@ -15007,7 +15055,23 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                                   AND COALESCE(lrm_mst.deleted, false) = false
 
-                            ), 0) AS total_lrm,
+                            ), 0) - COALESCE((
+
+                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
+
+                                FROM lab_request_master lrm_p
+
+                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
+
+                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
+
+                                WHERE (lrm_p.opvisitid = op.op_id::text OR lrm_p.sheet_id = op.op_id::text OR lrm_p.opvisitid = op.op_no OR lrm_p.sheet_id = op.op_no)
+
+                                  AND COALESCE(lrm_p.deleted, false) = false
+
+                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
+
+                            ), 0)) AS total_lrm,
 
                             COALESCE((
 
@@ -15042,6 +15106,8 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)
 
                           AND COALESCE(lrm.deleted, false) = false
+
+                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
 
                     ) lrm_agg ON true
 
@@ -15313,11 +15379,11 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%nursing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,
 
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%pharmacy%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
+                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
 
                             COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%room%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%bed%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,
 
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
+                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
 
                         FROM unbilledcharges uc
 
@@ -15329,6 +15395,10 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                         WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))
 
+                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
+
+                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
+
                     ) uc_agg ON true
 
                     LEFT JOIN LATERAL (
@@ -15337,7 +15407,7 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
 
-                            COALESCE((
+                            GREATEST(0, COALESCE((
 
                                 SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
 
@@ -15347,7 +15417,23 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                                   AND COALESCE(lrm_mst.deleted, false) = false
 
-                            ), 0) AS total_lrm,
+                            ), 0) - COALESCE((
+
+                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
+
+                                FROM lab_request_master lrm_p
+
+                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
+
+                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
+
+                                WHERE (lrm_p.ip_id::text = ip.ip_id::text OR lrm_p.sheet_id = ip.ip_id::text OR lrm_p.ip_id::text = ip.ip_no OR lrm_p.sheet_id = ip.ip_no)
+
+                                  AND COALESCE(lrm_p.deleted, false) = false
+
+                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
+
+                            ), 0)) AS total_lrm,
 
                             COALESCE((
 
@@ -15367,11 +15453,11 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
 
                             COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%nursing%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,
 
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%pharmacy%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
+                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
 
                             COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%room%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%bed%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,
 
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
+                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
 
                         FROM lab_request_master lrm
 
@@ -15382,6 +15468,8 @@ COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALES
                         WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)
 
                           AND COALESCE(lrm.deleted, false) = false
+
+                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
 
                     ) lrm_agg ON true
 
