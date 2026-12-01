@@ -22,6 +22,8 @@ using System.Text;
 
 using System.Text.Json;
 
+using System.Text.RegularExpressions;
+
 using medico_backend.InventoryModel;
 
 
@@ -43,6 +45,23 @@ namespace medico_backend.Class
         private readonly HttpClient client;
 
         private readonly S3ImageService _s3Service;
+
+        private static readonly int[] Code128BEncoding = new int[103]
+        {
+            212222, 222122, 222221, 121223, 121322, 131222, 122213, 122312, 132212, 221213,
+            221312, 231212, 112232, 122132, 122231, 113222, 123122, 123221, 223211, 221132,
+            221231, 213212, 223112, 312131, 311222, 321122, 321221, 312212, 322112, 322211,
+            212123, 212321, 232121, 111323, 131123, 131321, 112313, 132113, 132311, 211313,
+            231113, 231311, 112133, 112331, 132131, 113123, 113321, 133121, 313121, 211331,
+            231131, 213113, 213311, 213131, 311123, 311321, 331121, 312113, 312311, 332111,
+            314111, 221411, 431111, 111224, 111422, 121124, 121421, 141122, 141221, 112214,
+            112412, 122114, 122411, 142112, 142211, 241211, 221114, 213114, 213411, 221141,
+            413111, 141113, 141311, 311141, 411113, 411311, 113141, 114131, 311411, 341111,
+            111143, 111341, 131141, 114113, 114311, 411131, 211412, 211214, 211232, 233111,
+            200000, 211112, 211211
+        };
+
+        private static readonly int[] Code128Special = new int[2] { 211412, 2331112 };
 
 
 
@@ -188,7 +207,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 2: Company info ─────────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 2: Company info Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string sql1 = @"
 
@@ -212,7 +231,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 3: Build payload ────────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 3: Build payload Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     var payload = new StatementRequest
 
@@ -262,7 +281,7 @@ namespace medico_backend.Class
 
 
 
-                    // ✅ Read as string — report server returns base64
+                    // Ã¢Å“â€¦ Read as string Ã¢â‚¬â€ report server returns base64
 
                     return await response.Content.ReadAsStringAsync();
 
@@ -428,7 +447,7 @@ namespace medico_backend.Class
 
                     CompanyEmail = companyInfo?.contact_email,
 
-                    statementtype = "Due" // ✅ Set the statement type to "Due"
+                    statementtype = "Due" // Ã¢Å“â€¦ Set the statement type to "Due"
 
                 };
 
@@ -440,7 +459,7 @@ namespace medico_backend.Class
 
                 var response = await client.PostAsync(
 
-                    "/api/statement/GetStatement", // ✅ Using the unified endpoint
+                    "/api/statement/GetStatement", // Ã¢Å“â€¦ Using the unified endpoint
 
                     new StringContent(
 
@@ -616,7 +635,7 @@ namespace medico_backend.Class
 
                     CompanyEmail = companyInfo?.contact_email,
 
-                    statementtype = "Discount" // ✅ Set the statement type to "Discount"
+                    statementtype = "Discount" // Ã¢Å“â€¦ Set the statement type to "Discount"
 
                 };
 
@@ -628,7 +647,7 @@ namespace medico_backend.Class
 
                 var response = await client.PostAsync(
 
-                    "/api/statement/GetStatement", // ✅ Using the unified endpoint
+                    "/api/statement/GetStatement", // Ã¢Å“â€¦ Using the unified endpoint
 
                     new StringContent(
 
@@ -992,7 +1011,7 @@ namespace medico_backend.Class
 
                 {
 
-                    // ─── Step 1: Select the grouping expression based on period type ───
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 1: Select the grouping expression based on period type Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string groupExpression = "DATE(lrm.requestdatetime)";
 
@@ -1014,7 +1033,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 2: Summary rows grouped dynamically ─────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 2: Summary rows grouped dynamically Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string sql = $@"
 
@@ -1106,7 +1125,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 3: Company info ─────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 3: Company info Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string sql1 = @"
 
@@ -1130,7 +1149,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 4: Build payload ────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 4: Build payload Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     var payload = new SummaryRequest
 
@@ -1156,7 +1175,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 5: POST to report server ────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 5: POST to report server Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     var client = _httpClientFactory.CreateClient("ReportServer");
 
@@ -1212,7 +1231,7 @@ namespace medico_backend.Class
 
                 {
 
-                    // ─── Step 1: Select the grouping expression based on period type ───
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 1: Select the grouping expression based on period type Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string groupExpression = "DATE(lrm.requestdatetime)";
 
@@ -1234,7 +1253,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 2: Summary rows grouped dynamically ─────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 2: Summary rows grouped dynamically Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string sql = $@"
 
@@ -1336,7 +1355,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 3: Company info ─────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 3: Company info Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string sql1 = @"
 
@@ -1360,7 +1379,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 4: Build payload ────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 4: Build payload Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     var payload = new SummaryRequest
 
@@ -1388,7 +1407,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 5: POST to report server ────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 5: POST to report server Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     var client = _httpClientFactory.CreateClient("ReportServer");
 
@@ -1444,7 +1463,7 @@ namespace medico_backend.Class
 
                 {
 
-                    // ─── Step 1: Select the grouping expression based on period type ───
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 1: Select the grouping expression based on period type Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string groupExpression = "DATE(lrm.requestdatetime)";
 
@@ -1466,7 +1485,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 2: Summary rows grouped dynamically ─────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 2: Summary rows grouped dynamically Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string sql = $@"
 
@@ -1570,7 +1589,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 3: Company info ─────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 3: Company info Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string sql1 = @"
 
@@ -1594,7 +1613,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 4: Build payload ────────────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 4: Build payload Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     var payload = new SummaryRequest
 
@@ -1622,7 +1641,7 @@ namespace medico_backend.Class
 
 
 
-                    // ─── Step 5: POST to report server ────────────────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 5: POST to report server Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     var client = _httpClientFactory.CreateClient("ReportServer");
 
@@ -2396,7 +2415,7 @@ namespace medico_backend.Class
 
 
 
-                        -- PATH 1: receipt_details.requestguid → lab_request_master → doctor_master
+                        -- PATH 1: receipt_details.requestguid Ã¢â€ â€™ lab_request_master Ã¢â€ â€™ doctor_master
 
                         SELECT
 
@@ -2422,7 +2441,7 @@ namespace medico_backend.Class
 
                                AND lrm.tenant_code  = rd2.tenant_code
 
-                        -- ✅ Removed dm.tenant_code filter — avoids silent mismatch
+                        -- Ã¢Å“â€¦ Removed dm.tenant_code filter Ã¢â‚¬â€ avoids silent mismatch
 
                         LEFT JOIN doctor_master   dm ON dm.dcode = CAST(lrm.dcode AS INT)
 
@@ -2440,7 +2459,7 @@ namespace medico_backend.Class
 
 
 
-                        -- PATH 2 (fallback): receipt_master.cnttid → lab_request_master → doctor_master
+                        -- PATH 2 (fallback): receipt_master.cnttid Ã¢â€ â€™ lab_request_master Ã¢â€ â€™ doctor_master
 
                         SELECT
 
@@ -2476,7 +2495,7 @@ namespace medico_backend.Class
 
 
 
-                        -- PATH 3 (last resort): receipt_master.cntcode → most recent lab_request_master
+                        -- PATH 3 (last resort): receipt_master.cntcode Ã¢â€ â€™ most recent lab_request_master
 
                         SELECT
 
@@ -2508,7 +2527,7 @@ namespace medico_backend.Class
 
 
 
-                        -- ✅ Prefer rows that actually have a doctor, then by path priority
+                        -- Ã¢Å“â€¦ Prefer rows that actually have a doctor, then by path priority
 
                         ORDER BY _hasdoc DESC, _priority ASC
 
@@ -3707,19 +3726,19 @@ namespace medico_backend.Class
 
 
 
-                // ─── Step 1: Bill data ────────────────────────────────────────────
+                // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 1: Bill data Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                 string billSql = @"
 
             SELECT 
 
-                -- ✅ PatientId: custcode from customer_registration_master (referring custid & tenant_code)
+                -- Ã¢Å“â€¦ PatientId: custcode from customer_registration_master (referring custid & tenant_code)
 
                 COALESCE(crm.custcode, cm.custcode, '')                      AS PatientId,
 
 
 
-                -- ✅ BillNo: prefer formatted print version, fall back to int::text
+                -- Ã¢Å“â€¦ BillNo: prefer formatted print version, fall back to int::text
 
                 COALESCE(lrm.requestsno::text)     AS BillNo,
 
@@ -3845,7 +3864,7 @@ namespace medico_backend.Class
 
             FROM lab_request_master lrm
 
-            -- ✅ custcode for PatientId — refers custid and tenant_code in customer_registration_master
+            -- Ã¢Å“â€¦ custcode for PatientId Ã¢â‚¬â€ refers custid and tenant_code in customer_registration_master
             LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid
             LEFT JOIN customerdb.customer_registration_master crm
                    ON crm.custid = lrm.custid
@@ -3879,7 +3898,7 @@ namespace medico_backend.Class
 
 
 
-                // ✅ Convert UTC timestamps to system local timezone
+                // Ã¢Å“â€¦ Convert UTC timestamps to system local timezone
 
                 // Convert UTC timestamps to local application timezone
                 bill.BillDate = AppTimeZoneHelper.ToLocalTimeSafe(bill.BillDate);
@@ -3887,7 +3906,7 @@ namespace medico_backend.Class
 
 
 
-                // ─── Step 2: Company info ─────────────────────────────────────────
+                // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 2: Company info Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                 string sql1 = @"
 
@@ -3921,7 +3940,7 @@ namespace medico_backend.Class
 
 
 
-                // ─── Step 3: Build payload ────────────────────────────────────────
+                // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 3: Build payload Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                 bill.LabName = companyInfo?.legal_name ?? string.Empty;
 
@@ -3960,7 +3979,7 @@ namespace medico_backend.Class
 
 
 
-                // Line items (part of payload build — same block as step 3)
+                // Line items (part of payload build Ã¢â‚¬â€ same block as step 3)
 
                 string itemSql = @"
 
@@ -4108,7 +4127,7 @@ namespace medico_backend.Class
 
 
 
-                // ─── Step 4: POST to report server ────────────────────────────────
+                // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 4: POST to report server Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                 bill.isletterhead = isletterhead ?? false;
 
@@ -4136,7 +4155,7 @@ namespace medico_backend.Class
 
 
 
-                // ✅ returns base64 string — same as statement and summary
+                // Ã¢Å“â€¦ returns base64 string Ã¢â‚¬â€ same as statement and summary
 
                 return await response.Content.ReadAsStringAsync();
 
@@ -4178,7 +4197,7 @@ namespace medico_backend.Class
 
 
 
-                // ─── Step 1: Company info ─────────────────────────────────────────
+                // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Step 1: Company info Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                 string companySql = @"
 
@@ -4220,7 +4239,7 @@ namespace medico_backend.Class
 
                 {
 
-                    // ─── Patient-wise (single patient worklist) ─────────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Patient-wise (single patient worklist) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string billSql = @"
 
@@ -4556,7 +4575,7 @@ namespace medico_backend.Class
 
                 {
 
-                    // ─── Department-wise / Multi-patient Worklist ──────────────────
+                    // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Department-wise / Multi-patient Worklist Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
                     string billsSql = @"
 
@@ -5080,7 +5099,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 1: Patient + Request header ─────────────────────────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 1: Patient + Request header Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var header = await db.QueryFirstOrDefaultAsync<dynamic>(@"
 
@@ -5134,7 +5153,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 2: All culture masters for this request ──────────────────────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 2: All culture masters for this request Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var cultureMasters = (await db.QueryAsync<dynamic>(@"
 
@@ -5200,7 +5219,7 @@ namespace medico_backend.Class
 
             NULL::text                    AS signaturedoctordesignation,
 
-            -- ✅ Return as TEXT (MinIO path), NOT bytea
+            -- Ã¢Å“â€¦ Return as TEXT (MinIO path), NOT bytea
 
             au.signature_image::text      AS signatureimagepath
 
@@ -5270,7 +5289,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 3: Collect all unique signature MinIO paths & batch-fetch ────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 3: Collect all unique signature MinIO paths & batch-fetch Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var allSignaturePaths = cultureMasters
 
@@ -5284,7 +5303,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 4: Build Tests list ──────────────────────────────────────────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 4: Build Tests list Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var tests = new List<CultureTestItemModel>();
 
@@ -5490,7 +5509,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 5: Resolve signature for last authorized record ─────────────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 5: Resolve signature for last authorized record Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var lastAuth = cultureMasters
 
@@ -5506,7 +5525,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 6: Company info ──────────────────────────────────────────────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 6: Company info Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var res = await db.QueryFirstOrDefaultAsync<Tenant>(
 
@@ -5522,7 +5541,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 7: Assemble final DTO ────────────────────────────────────────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 7: Assemble final DTO Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var headerDict = (IDictionary<string, object>)header;
 
@@ -5626,7 +5645,7 @@ namespace medico_backend.Class
 
 
 
-            // ── Step 8: POST to report server ─────────────────────────────────────
+            // Ã¢â€â‚¬Ã¢â€â‚¬ Step 8: POST to report server Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
             var json = JsonSerializer.Serialize(results);
 
@@ -6933,7 +6952,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-                // ✅ UTC fix: force Kind=Utc so JSON carries the trailing 'Z'
+                // Ã¢Å“â€¦ UTC fix: force Kind=Utc so JSON carries the trailing 'Z'
 
                 foreach (var r in results)
 
@@ -6949,7 +6968,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                         {
 
-                            // Legacy Npgsql reads timestamptz as Local (IST) → convert back to UTC
+                            // Legacy Npgsql reads timestamptz as Local (IST) Ã¢â€ â€™ convert back to UTC
 
                             r.CollectedDateTime = dt.ToUniversalTime();
 
@@ -6959,7 +6978,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                         {
 
-                            // Plain timestamp column (no tz) — assume value is UTC and tag it
+                            // Plain timestamp column (no tz) Ã¢â‚¬â€ assume value is UTC and tag it
 
                             r.CollectedDateTime = DateTime.SpecifyKind(dt, DateTimeKind.Utc);
 
@@ -7299,7 +7318,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-                // ✅ Remove any row whose TestName contains "ECG" (case-insensitive)
+                // Ã¢Å“â€¦ Remove any row whose TestName contains "ECG" (case-insensitive)
 
                 if (payload.rrm != null && tenant_code == "TEN567")
 
@@ -7409,11 +7428,11 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-                // ✅ split into 3 separate single-statement queries.
+                // Ã¢Å“â€¦ split into 3 separate single-statement queries.
 
                 // Npgsql cannot bind one @Ids parameter across a multi-statement
 
-                // (semicolon-separated) batch via QueryMultipleAsync — that's what
+                // (semicolon-separated) batch via QueryMultipleAsync Ã¢â‚¬â€ that's what
 
                 // caused "syntax error at or near $1".
 
@@ -7459,7 +7478,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-                // ✅ Fallback to master tables (test_result_*) if transactional lab_result_* tables have no entries
+                // Ã¢Å“â€¦ Fallback to master tables (test_result_*) if transactional lab_result_* tables have no entries
 
                 var missingLrpIds = testResultIds.Where(id => !lrp.Any(x => x.testresultid == id)).ToArray();
 
@@ -7835,11 +7854,11 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                                                 "<" or "less than" => age < at,
 
-                                                "upto" or "<=" or "≤" => age <= at,
+                                                "upto" or "<=" or "Ã¢â€°Â¤" => age <= at,
 
                                                 ">" or "more than" => age > af,
 
-                                                ">=" or "≥" => age >= af,
+                                                ">=" or "Ã¢â€°Â¥" => age >= af,
 
                                                 _ => (af == 0 || age >= af) && (at == 0 || age <= at)
 
@@ -7849,7 +7868,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-                                        // ✅ FIX: fallback chain now matches LIMS_Backend exactly —
+                                        // Ã¢Å“â€¦ FIX: fallback chain now matches LIMS_Backend exactly Ã¢â‚¬â€
 
                                         // age-matched rows within the sex group, then generic (0/0)
 
@@ -7935,7 +7954,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-                        // ✅ ConclusionForFixedText fallback: if set on lab properties, include/append it
+                        // Ã¢Å“â€¦ ConclusionForFixedText fallback: if set on lab properties, include/append it
 
                         var fxtRaw = lrp1?.conclusionforfixedtext?.Trim();
 
@@ -8265,9 +8284,9 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-                    // ✅ Single value for this gender → inline it: "Male : 13 - 14"
+                    // Ã¢Å“â€¦ Single value for this gender Ã¢â€ â€™ inline it: "Male : 13 - 14"
 
-                    // ✅ Multiple values → keep header-then-stacked-lines format
+                    // Ã¢Å“â€¦ Multiple values Ã¢â€ â€™ keep header-then-stacked-lines format
 
                     if (showGenderHeader && lines.Count == 1)
 
@@ -8325,7 +8344,7 @@ WHERE lrd.requestguid::text = @requestguid::text
 
         // UNCHANGED: RefRange and FormatDetailedRangeValue
 
-        // Already byte-for-byte equivalent to LIMS_Backend — kept as-is, listed
+        // Already byte-for-byte equivalent to LIMS_Backend Ã¢â‚¬â€ kept as-is, listed
 
         // here only for completeness so the whole pipeline is in one place.
 
@@ -9531,7 +9550,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                     @"SELECT * FROM lab_settings WHERE tenant_code = @tenant_code AND COALESCE(deleted, false) = false ORDER BY bh_code LIMIT 1",
                     new { tenant_code });
 
-                // ✅ Logo now comes from lab_settings.logo_path (fallback: tenants.logo_url)
+                // Ã¢Å“â€¦ Logo now comes from lab_settings.logo_path (fallback: tenants.logo_url)
                 logoImage = await LoadLogoImageAsync(tenant_code, existingConfig: lsConfig, existingDb: db);
 
 
@@ -14201,4893 +14220,1869 @@ WHERE lrd.requestguid::text = @requestguid::text
 
 
 
-        public async Task<string> GetOpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
+    	public async Task<string> GetOpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
+    	{
+    		try
+    		{
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			string sql = "\r\n\r\n                    SELECT \r\n\r\n                        COALESCE(op.visit_date, NOW()) AS date,\r\n\r\n                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(op.custid::text, ''), '') AS custcode,\r\n\r\n                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,\r\n\r\n                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(\r\n\r\n                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''\r\n\r\n                            ),\r\n\r\n                            'OP Consultation & Services'\r\n\r\n                        ) AS testnames,\r\n\r\n                        COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) AS totalamount,\r\n\r\n                        COALESCE(op.token_no, '') AS token_no,\r\n\r\nCOALESCE(NULLIF(regexp_replace(op.token_no, '\\D', '', 'g'), '')::numeric, COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0), 0) AS token_amount,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(uc_agg.consult_uc + lrm_agg.consult_lrm, 0),\r\n\r\n                            COALESCE(NULLIF(dm.opcharge, 0), 0)\r\n\r\n                        ) AS consultation_amount,\r\n\r\n                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,\r\n\r\n                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,\r\n\r\n                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,\r\n\r\n                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,\r\n\r\n                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0) AS paidamount,\r\n\r\n                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0)) AS balanceamount\r\n\r\n                    FROM op_registration op\r\n\r\n                    LEFT JOIN customerdb.customer_master cm ON cm.custid = op.custid\r\n\r\n                    LEFT JOIN doctor_master dm ON dm.dcode = op.dcode\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT dm_sub.doctorfullname, dm_sub.name\r\n\r\n                        FROM lab_request_master lrm_doc\r\n\r\n                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode\r\n\r\n                        WHERE (lrm_doc.opvisitid = op.op_id::text OR lrm_doc.sheet_id = op.op_id::text OR lrm_doc.opvisitid = op.op_no OR lrm_doc.sheet_id = op.op_no)\r\n\r\n                          AND COALESCE(lrm_doc.deleted, false) = false\r\n\r\n                        LIMIT 1\r\n\r\n                    ) dm_lrm ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT COALESCE(NULLIF(uc.particulars, ''), NULLIF(tm.name, ''), NULLIF(dm_uc.doctorfullname, ''), NULLIF(dm_uc.name, ''), uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'TOKEN' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'OBSERVATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc\r\n\r\n                        FROM unbilledcharges uc\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text\r\n\r\n                        LEFT JOIN doctor_master dm_uc ON dm_uc.dcode::text = uc.tcode::text\r\n\r\n                        WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))\r\n\r\n                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')\r\n\r\n                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) uc_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,\r\n\r\n                            GREATEST(0, COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) - COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))\r\n\r\n                                FROM lab_request_master lrm_p\r\n\r\n                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false\r\n\r\n                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode\r\n\r\n                                WHERE (lrm_p.opvisitid = op.op_id::text OR lrm_p.sheet_id = op.op_id::text OR lrm_p.opvisitid = op.op_no OR lrm_p.sheet_id = op.op_no)\r\n\r\n                                  AND COALESCE(lrm_p.deleted, false) = false\r\n\r\n                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'\r\n\r\n                            ), 0)) AS total_lrm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) AS paid_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm\r\n\r\n                        FROM lab_request_master lrm\r\n\r\n                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode\r\n\r\n                        WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)\r\n\r\n                          AND COALESCE(lrm.deleted, false) = false\r\n\r\n                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) lrm_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(bcb.collectedamount, 0))\r\n\r\n                                FROM balancecollectionby bcb\r\n\r\n                                WHERE (LOWER(bcb.request_guid) = LOWER(op.op_id::text) OR LOWER(bcb.requestguid) = LOWER(op.op_id::text))\r\n\r\n                                  AND COALESCE(bcb.deleted, false) = false\r\n\r\n                                  AND bcb.request_guid NOT IN (\r\n\r\n                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false\r\n\r\n                                  )\r\n\r\n                            ), 0) AS paid_bcb\r\n\r\n                        FROM receipt_master rm\r\n\r\n                        WHERE (rm.opvisitid = op.op_id::text OR rm.opvisitid = op.op_no)\r\n\r\n                          AND COALESCE(rm.deleted, false) = false\r\n\r\n                          AND rm.receiptguid NOT IN (\r\n\r\n                              SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL\r\n\r\n                          )\r\n\r\n                    ) paid_agg ON true\r\n\r\n                    WHERE (COALESCE(@tenant_code, '') = '' OR op.tenant_code IS NULL OR op.tenant_code = '' OR op.tenant_code = @tenant_code)\r\n\r\n                      AND op.visit_date >= @fromUtc\r\n                      AND op.visit_date < @toUtc\r\n                    ORDER BY op.visit_date;\r\n\r\n                ";
+    			DateTime fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
+    			DateTime toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1.0));
+    			List<DailyBillReportModel> rows = (await db.QueryAsync<DailyBillReportModel>(sql, new { fromUtc, toUtc, tenant_code }, null, 120)).ToList();
+    			foreach (DailyBillReportModel row in rows)
+    			{
+    				row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
+    				row.service_amount += row.other_amount;
+    				row.other_amount = 0m;
+    				decimal sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
+    				if (sumCats > row.totalamount)
+    				{
+    					row.totalamount = sumCats;
+    				}
+    				decimal unallocated = row.totalamount - sumCats;
+    				if (unallocated > 0m)
+    				{
+    					row.service_amount += unallocated;
+    				}
+    				row.balanceamount = Math.Max(0m, row.totalamount - row.paidamount);
+    			}
+    			Tenant companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>("SELECT legal_name, address_line1, contact_number, contact_email\r\n\r\n                      FROM mastertenant.tenants\r\n\r\n                      WHERE tenant_code = @tenant_code", new { tenant_code }, null, 120);
+    			DailyBillReportRequest payload = new DailyBillReportRequest
+    			{
+    				statements = rows,
+    				fromdate = fromdate,
+    				todate = todate,
+    				reportTitle = "OP LIST",
+    				CompanyName = companyInfo?.legal_name,
+    				CompanyAddress = companyInfo?.address_line1,
+    				CompanyContactNo = companyInfo?.contact_number,
+    				CompanyEmail = companyInfo?.contact_email
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			HttpResponseMessage response = await client.PostAsync("/api/Statement/GetDailyBillReport", new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"));
+    			response.EnsureSuccessStatusCode();
+    			return await response.Content.ReadAsStringAsync();
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("Error in ReportClass.GetOpReportPDF: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string> GetIpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
+    	{
+    		try
+    		{
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			string sql = "\r\n\r\n                    SELECT \r\n\r\n                        COALESCE(ip.admitdate, NOW()) AS date,\r\n\r\n                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(ip.custid::text, ''), '') AS custcode,\r\n\r\n                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,\r\n\r\n                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(\r\n\r\n                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''\r\n\r\n                            ),\r\n\r\n                            CONCAT_WS(' - ', 'IP Stay & Services', NULLIF(bm.bedname, ''))\r\n\r\n                        ) AS testnames,\r\n\r\n                        COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) AS totalamount,\r\n\r\n                        '' AS token_no,\r\n\r\n                        COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0) AS token_amount,\r\n\r\n                        COALESCE(uc_agg.consult_uc + lrm_agg.consult_lrm, 0) AS consultation_amount,\r\n\r\n                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,\r\n\r\n                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,\r\n\r\n                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,\r\n\r\n                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,\r\n\r\n                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0) AS paidamount,\r\n\r\n                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0)) AS balanceamount\r\n\r\n                    FROM ip_registration ip\r\n\r\n                    LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid\r\n\r\n                    LEFT JOIN doctor_master dm ON dm.dcode = ip.dcode\r\n\r\n                    LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = ip.tenant_code OR ip.tenant_code IS NULL)\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT dm_sub.doctorfullname, dm_sub.name\r\n\r\n                        FROM lab_request_master lrm_doc\r\n\r\n                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode\r\n\r\n                        WHERE (lrm_doc.ip_id::text = ip.ip_id::text OR lrm_doc.sheet_id = ip.ip_id::text OR lrm_doc.ip_id::text = ip.ip_no OR lrm_doc.sheet_id = ip.ip_no)\r\n\r\n                          AND COALESCE(lrm_doc.deleted, false) = false\r\n\r\n                        LIMIT 1\r\n\r\n                    ) dm_lrm ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT COALESCE(NULLIF(tm.name, ''), NULLIF(rm.name, ''), NULLIF(bm_uc.bedname, ''), uc.particulars, uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('TOKEN', 'REGISTRATION', 'ADMISSION') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%admit%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%registration%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%doctor%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%nursing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%room%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%bed%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc\r\n\r\n                        FROM unbilledcharges uc\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text\r\n\r\n                        LEFT JOIN public.roomtype_master rm ON rm.rmtcode = uc.tcode AND (rm.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)\r\n\r\n                        LEFT JOIN public.bed_master bm_uc ON bm_uc.bedcode = uc.bedcode AND (bm_uc.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)\r\n\r\n                        WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))\r\n\r\n                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')\r\n\r\n                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) uc_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,\r\n\r\n                            GREATEST(0, COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) - COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))\r\n\r\n                                FROM lab_request_master lrm_p\r\n\r\n                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false\r\n\r\n                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode\r\n\r\n                                WHERE (lrm_p.ip_id::text = ip.ip_id::text OR lrm_p.sheet_id = ip.ip_id::text OR lrm_p.ip_id::text = ip.ip_no OR lrm_p.sheet_id = ip.ip_no)\r\n\r\n                                  AND COALESCE(lrm_p.deleted, false) = false\r\n\r\n                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'\r\n\r\n                            ), 0)) AS total_lrm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) AS paid_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%admit%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%registration%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%doctor%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%nursing%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%room%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%bed%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm\r\n\r\n                        FROM lab_request_master lrm\r\n\r\n                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode\r\n\r\n                        WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)\r\n\r\n                          AND COALESCE(lrm.deleted, false) = false\r\n\r\n                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) lrm_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            0 AS paid_rm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(bcb.collectedamount, 0))\r\n\r\n                                FROM balancecollectionby bcb\r\n\r\n                                WHERE (LOWER(bcb.request_guid) = LOWER(ip.ip_id::text) OR LOWER(bcb.requestguid) = LOWER(ip.ip_id::text))\r\n\r\n                                  AND COALESCE(bcb.deleted, false) = false\r\n\r\n                                  AND bcb.request_guid NOT IN (\r\n\r\n                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false\r\n\r\n                                  )\r\n\r\n                            ), 0) AS paid_bcb,\r\n\r\n                            0 AS paid_adv\r\n\r\n                    ) paid_agg ON true\r\n\r\n                    WHERE (COALESCE(@tenant_code, '') = '' OR ip.tenant_code IS NULL OR ip.tenant_code = '' OR ip.tenant_code = @tenant_code)\r\n\r\n                      AND ip.admitdate >= @fromUtc\r\n\r\n                      AND ip.admitdate < @toUtc\r\n\r\n                      AND COALESCE(ip.isdeleted, false) = false\r\n\r\n                    ORDER BY ip.admitdate;\r\n\r\n                ";
+    			DateTime fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
+    			DateTime toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1.0));
+    			List<DailyBillReportModel> rows = (await db.QueryAsync<DailyBillReportModel>(sql, new
+    			{
+    				fromUtc = fromUtc,
+    				toUtc = toUtc,
+    				tenant_code = tenant_code,
+    				fromdate = fromUtc,
+    				todate = toUtc
+    			}, null, 120)).ToList();
+    			foreach (DailyBillReportModel row in rows)
+    			{
+    				row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
+    				row.service_amount += row.other_amount;
+    				row.other_amount = 0m;
+    				decimal sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
+    				if (sumCats > row.totalamount)
+    				{
+    					row.totalamount = sumCats;
+    				}
+    				decimal unallocated = row.totalamount - sumCats;
+    				if (unallocated > 0m)
+    				{
+    					row.service_amount += unallocated;
+    				}
+    				row.balanceamount = Math.Max(0m, row.totalamount - row.paidamount);
+    			}
+    			Tenant companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>("SELECT legal_name, address_line1, contact_number, contact_email\r\n\r\n                      FROM mastertenant.tenants\r\n\r\n                      WHERE tenant_code = @tenant_code", new { tenant_code }, null, 120);
+    			DailyBillReportRequest payload = new DailyBillReportRequest
+    			{
+    				statements = rows,
+    				fromdate = fromdate,
+    				todate = todate,
+    				reportTitle = "IP LIST",
+    				CompanyName = companyInfo?.legal_name,
+    				CompanyAddress = companyInfo?.address_line1,
+    				CompanyContactNo = companyInfo?.contact_number,
+    				CompanyEmail = companyInfo?.contact_email
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			HttpResponseMessage response = await client.PostAsync("/api/Statement/GetDailyBillReport", new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"));
+    			response.EnsureSuccessStatusCode();
+    			return await response.Content.ReadAsStringAsync();
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("Error in ReportClass.GetIpReportPDF: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string> GetDoctorwiseOpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
+    	{
+    		try
+    		{
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			string sql = "\r\n\r\n                    SELECT \r\n\r\n                        COALESCE(op.visit_date, NOW()) AS date,\r\n\r\n                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(op.custid::text, ''), '') AS custcode,\r\n\r\n                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,\r\n\r\n                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(\r\n\r\n                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''\r\n\r\n                            ),\r\n\r\n                            'OP Consultation & Services'\r\n\r\n                        ) AS testnames,\r\n\r\n                        COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) AS totalamount,\r\n\r\n                        COALESCE(op.token_no, '') AS token_no,\r\n\r\nCOALESCE(NULLIF(regexp_replace(op.token_no, '\\D', '', 'g'), '')::numeric, COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0), 0) AS token_amount,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(uc_agg.consult_uc + lrm_agg.consult_lrm, 0),\r\n\r\n                            COALESCE(NULLIF(dm.opcharge, 0), 0)\r\n\r\n                        ) AS consultation_amount,\r\n\r\n                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,\r\n\r\n                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,\r\n\r\n                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,\r\n\r\n                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,\r\n\r\n                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0) AS paidamount,\r\n\r\n                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0)) AS balanceamount\r\n\r\n                    FROM op_registration op\r\n\r\n                    LEFT JOIN customerdb.customer_master cm ON cm.custid = op.custid\r\n\r\n                    LEFT JOIN doctor_master dm ON dm.dcode = op.dcode\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT dm_sub.doctorfullname, dm_sub.name\r\n\r\n                        FROM lab_request_master lrm_doc\r\n\r\n                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode\r\n\r\n                        WHERE (lrm_doc.opvisitid = op.op_id::text OR lrm_doc.sheet_id = op.op_id::text OR lrm_doc.opvisitid = op.op_no OR lrm_doc.sheet_id = op.op_no)\r\n\r\n                          AND COALESCE(lrm_doc.deleted, false) = false\r\n\r\n                        LIMIT 1\r\n\r\n                    ) dm_lrm ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT COALESCE(NULLIF(uc.particulars, ''), NULLIF(tm.name, ''), NULLIF(dm_uc.doctorfullname, ''), NULLIF(dm_uc.name, ''), uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'TOKEN' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'OBSERVATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc\r\n\r\n                        FROM unbilledcharges uc\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text\r\n\r\n                        LEFT JOIN doctor_master dm_uc ON dm_uc.dcode::text = uc.tcode::text\r\n\r\n                        WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))\r\n\r\n                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')\r\n\r\n                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) uc_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,\r\n\r\n                            GREATEST(0, COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) - COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))\r\n\r\n                                FROM lab_request_master lrm_p\r\n\r\n                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false\r\n\r\n                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode\r\n\r\n                                WHERE (lrm_p.opvisitid = op.op_id::text OR lrm_p.sheet_id = op.op_id::text OR lrm_p.opvisitid = op.op_no OR lrm_p.sheet_id = op.op_no)\r\n\r\n                                  AND COALESCE(lrm_p.deleted, false) = false\r\n\r\n                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'\r\n\r\n                            ), 0)) AS total_lrm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) AS paid_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm\r\n\r\n                        FROM lab_request_master lrm\r\n\r\n                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode\r\n\r\n                        WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)\r\n\r\n                          AND COALESCE(lrm.deleted, false) = false\r\n\r\n                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) lrm_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(bcb.collectedamount, 0))\r\n\r\n                                FROM balancecollectionby bcb\r\n\r\n                                WHERE (LOWER(bcb.request_guid) = LOWER(op.op_id::text) OR LOWER(bcb.requestguid) = LOWER(op.op_id::text))\r\n\r\n                                  AND COALESCE(bcb.deleted, false) = false\r\n\r\n                                  AND bcb.request_guid NOT IN (\r\n\r\n                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false\r\n\r\n                                  )\r\n\r\n                            ), 0) AS paid_bcb\r\n\r\n                        FROM receipt_master rm\r\n\r\n                        WHERE (rm.opvisitid = op.op_id::text OR rm.opvisitid = op.op_no)\r\n\r\n                          AND COALESCE(rm.deleted, false) = false\r\n\r\n                          AND rm.receiptguid NOT IN (\r\n\r\n                              SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL\r\n\r\n                          )\r\n\r\n                    ) paid_agg ON true\r\n\r\n                    WHERE (COALESCE(@tenant_code, '') = '' OR op.tenant_code IS NULL OR op.tenant_code = '' OR op.tenant_code = @tenant_code)\r\n\r\n                      AND op.visit_date >= @fromUtc\r\n                      AND op.visit_date < @toUtc\r\n                    ORDER BY dm.doctorfullname, op.visit_date;\r\n\r\n                ";
+    			DateTime fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
+    			DateTime toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1.0));
+    			List<DailyBillReportModel> rows = (await db.QueryAsync<DailyBillReportModel>(sql, new { fromUtc, toUtc, tenant_code }, null, 120)).ToList();
+    			foreach (DailyBillReportModel row in rows)
+    			{
+    				row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
+    				row.service_amount += row.other_amount;
+    				row.other_amount = 0m;
+    				decimal sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
+    				if (sumCats > row.totalamount)
+    				{
+    					row.totalamount = sumCats;
+    				}
+    				decimal unallocated = row.totalamount - sumCats;
+    				if (unallocated > 0m)
+    				{
+    					row.service_amount += unallocated;
+    				}
+    				row.balanceamount = Math.Max(0m, row.totalamount - row.paidamount);
+    			}
+    			Tenant companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>("SELECT legal_name, address_line1, contact_number, contact_email\r\n\r\n                      FROM mastertenant.tenants\r\n\r\n                      WHERE tenant_code = @tenant_code", new { tenant_code }, null, 120);
+    			DailyBillReportRequest payload = new DailyBillReportRequest
+    			{
+    				statements = rows,
+    				fromdate = fromdate,
+    				todate = todate,
+    				reportTitle = "Doctor OP List",
+    				CompanyName = companyInfo?.legal_name,
+    				CompanyAddress = companyInfo?.address_line1,
+    				CompanyContactNo = companyInfo?.contact_number,
+    				CompanyEmail = companyInfo?.contact_email
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			HttpResponseMessage response = await client.PostAsync("/api/Statement/GetDailyBillReport", new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"));
+    			response.EnsureSuccessStatusCode();
+    			return await response.Content.ReadAsStringAsync();
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("Error in ReportClass.GetDoctorwiseOpReportPDF: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string> GetDoctorwiseIpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
+    	{
+    		try
+    		{
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			string sql = "\r\n\r\n                    SELECT \r\n\r\n                        COALESCE(ip.admitdate, NOW()) AS date,\r\n\r\n                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(ip.custid::text, ''), '') AS custcode,\r\n\r\n                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,\r\n\r\n                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(\r\n\r\n                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''\r\n\r\n                            ),\r\n\r\n                            CONCAT_WS(' - ', 'IP Stay & Services', NULLIF(bm.bedname, ''))\r\n\r\n                        ) AS testnames,\r\n\r\n                        COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) AS totalamount,\r\n\r\n                        '' AS token_no,\r\n\r\n                        COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0) AS token_amount,\r\n\r\n                        COALESCE(uc_agg.consult_uc + lrm_agg.consult_lrm, 0) AS consultation_amount,\r\n\r\n                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,\r\n\r\n                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,\r\n\r\n                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,\r\n\r\n                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,\r\n\r\n                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0) AS paidamount,\r\n\r\n                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0)) AS balanceamount\r\n\r\n                    FROM ip_registration ip\r\n\r\n                    LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid\r\n\r\n                    LEFT JOIN doctor_master dm ON dm.dcode = ip.dcode\r\n\r\n                    LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = ip.tenant_code OR ip.tenant_code IS NULL)\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT dm_sub.doctorfullname, dm_sub.name\r\n\r\n                        FROM lab_request_master lrm_doc\r\n\r\n                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode\r\n\r\n                        WHERE (lrm_doc.ip_id::text = ip.ip_id::text OR lrm_doc.sheet_id = ip.ip_id::text OR lrm_doc.ip_id::text = ip.ip_no OR lrm_doc.sheet_id = ip.ip_no)\r\n\r\n                          AND COALESCE(lrm_doc.deleted, false) = false\r\n\r\n                        LIMIT 1\r\n\r\n                    ) dm_lrm ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT COALESCE(NULLIF(tm.name, ''), NULLIF(rm.name, ''), NULLIF(bm_uc.bedname, ''), uc.particulars, uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('TOKEN', 'REGISTRATION', 'ADMISSION') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%admit%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%registration%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%doctor%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%nursing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%room%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%bed%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,\r\n\r\n                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc\r\n\r\n                        FROM unbilledcharges uc\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text\r\n\r\n                        LEFT JOIN public.roomtype_master rm ON rm.rmtcode = uc.tcode AND (rm.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)\r\n\r\n                        LEFT JOIN public.bed_master bm_uc ON bm_uc.bedcode = uc.bedcode AND (bm_uc.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)\r\n\r\n                        WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))\r\n\r\n                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')\r\n\r\n                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) uc_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,\r\n\r\n                            GREATEST(0, COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) - COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))\r\n\r\n                                FROM lab_request_master lrm_p\r\n\r\n                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false\r\n\r\n                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode\r\n\r\n                                WHERE (lrm_p.ip_id::text = ip.ip_id::text OR lrm_p.sheet_id = ip.ip_id::text OR lrm_p.ip_id::text = ip.ip_no OR lrm_p.sheet_id = ip.ip_no)\r\n\r\n                                  AND COALESCE(lrm_p.deleted, false) = false\r\n\r\n                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'\r\n\r\n                            ), 0)) AS total_lrm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))\r\n\r\n                                FROM lab_request_master lrm_mst\r\n\r\n                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)\r\n\r\n                                  AND COALESCE(lrm_mst.deleted, false) = false\r\n\r\n                            ), 0) AS paid_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%admit%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%registration%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%doctor%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%nursing%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%room%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%bed%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,\r\n\r\n                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm\r\n\r\n                        FROM lab_request_master lrm\r\n\r\n                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false\r\n\r\n                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode\r\n\r\n                        WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)\r\n\r\n                          AND COALESCE(lrm.deleted, false) = false\r\n\r\n                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'\r\n\r\n                    ) lrm_agg ON true\r\n\r\n                    LEFT JOIN LATERAL (\r\n\r\n                        SELECT \r\n\r\n                            COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(bcb.collectedamount, 0))\r\n\r\n                                FROM balancecollectionby bcb\r\n\r\n                                WHERE (LOWER(bcb.request_guid) = LOWER(ip.ip_id::text) OR LOWER(bcb.requestguid) = LOWER(ip.ip_id::text))\r\n\r\n                                  AND COALESCE(bcb.deleted, false) = false\r\n\r\n                                  AND bcb.request_guid NOT IN (\r\n\r\n                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false\r\n\r\n                                  )\r\n\r\n                            ), 0) AS paid_bcb,\r\n\r\n                            COALESCE((\r\n\r\n                                SELECT SUM(COALESCE(ra.receiptamount, 0))\r\n\r\n                                FROM receipt_advances ra\r\n\r\n                                INNER JOIN receipt_master rm_adv ON ra.receiptguid = rm_adv.receiptguid AND COALESCE(rm_adv.isdeleted, false) = false AND COALESCE(rm_adv.deleted, false) = false\r\n\r\n                                WHERE rm_adv.custid = ip.custid AND COALESCE(ra.deleted, false) = false AND ra.requestguid IS NULL\r\n\r\n                            ), 0) AS paid_adv\r\n\r\n                        FROM receipt_master rm\r\n\r\n                        WHERE (rm.opvisitid = ip.ip_id::text OR rm.opvisitid = ip.ip_no)\r\n\r\n                          AND COALESCE(rm.deleted, false) = false\r\n\r\n                          AND rm.receiptguid NOT IN (\r\n\r\n                              SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL\r\n\r\n                          )\r\n\r\n                    ) paid_agg ON true\r\n\r\n                    WHERE (COALESCE(@tenant_code, '') = '' OR ip.tenant_code IS NULL OR ip.tenant_code = '' OR ip.tenant_code = @tenant_code)\r\n\r\n                      AND ip.admitdate >= @fromUtc\r\n                      AND ip.admitdate < @toUtc\r\n                    ORDER BY dm.doctorfullname, ip.admitdate;\r\n\r\n                ";
+    			DateTime fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
+    			DateTime toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1.0));
+    			List<DailyBillReportModel> rows = (await db.QueryAsync<DailyBillReportModel>(sql, new { fromUtc, toUtc, tenant_code }, null, 120)).ToList();
+    			foreach (DailyBillReportModel row in rows)
+    			{
+    				row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
+    				row.service_amount += row.other_amount;
+    				row.other_amount = 0m;
+    				decimal sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
+    				if (sumCats > row.totalamount)
+    				{
+    					row.totalamount = sumCats;
+    				}
+    				decimal unallocated = row.totalamount - sumCats;
+    				if (unallocated > 0m)
+    				{
+    					row.service_amount += unallocated;
+    				}
+    				row.balanceamount = Math.Max(0m, row.totalamount - row.paidamount);
+    			}
+    			Tenant companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>("SELECT legal_name, address_line1, contact_number, contact_email\r\n\r\n                      FROM mastertenant.tenants\r\n\r\n                      WHERE tenant_code = @tenant_code", new { tenant_code }, null, 120);
+    			DailyBillReportRequest payload = new DailyBillReportRequest
+    			{
+    				statements = rows,
+    				fromdate = fromdate,
+    				todate = todate,
+    				reportTitle = "Doctor IP List",
+    				CompanyName = companyInfo?.legal_name,
+    				CompanyAddress = companyInfo?.address_line1,
+    				CompanyContactNo = companyInfo?.contact_number,
+    				CompanyEmail = companyInfo?.contact_email
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			HttpResponseMessage response = await client.PostAsync("/api/Statement/GetDailyBillReport", new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"));
+    			response.EnsureSuccessStatusCode();
+    			return await response.Content.ReadAsStringAsync();
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("Error in ReportClass.GetDoctorwiseIpReportPDF: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string?> GetPharmacyBillAsync(string billNo, string tenantCode, string orientation = "portrait")
+    	{
+    		try
+    		{
+    			string inventoryConn = _config.GetConnectionString("inventory_conn");
+    			if (string.IsNullOrEmpty(inventoryConn))
+    			{
+    				throw new Exception("Inventory connection string is not configured.");
+    			}
+    			using IDbConnection db = new NpgsqlConnection(inventoryConn);
+    			PharmacyBillResponse response = new PharmacyBillResponse();
+    			using (IDbConnection mainDb = new NpgsqlConnection(_conn))
+    			{
+    				LabSettingModel.lab_settings labSettings = await mainDb.QueryFirstOrDefaultAsync<LabSettingModel.lab_settings>("SELECT * FROM lab_settings WHERE tenant_code = @tenantCode AND COALESCE(deleted, false) = false ORDER BY bh_code LIMIT 1", new { tenantCode });
+    				response.ShowHeaderFooter = labSettings?.show_pharmacy_header_footer_image ?? labSettings?.show_bill_header_footer_image ?? true;
+    				if (response.ShowHeaderFooter)
+    				{
+    					object tenant = await mainDb.QueryFirstOrDefaultAsync<object>("SELECT logo_url FROM mastertenant.tenants WHERE tenant_code = @tenantCode", new { tenantCode });
+    					response.HeaderImagePath = labSettings?.pharmacy_header_path ?? labSettings?.pharmacy_header_image_path ?? labSettings?.header_path ?? labSettings?.header_image_path ?? ((dynamic)tenant)?.logo_url;
+    					response.FooterImagePath = labSettings?.pharmacy_footer_path ?? labSettings?.pharmacy_footer_image_path ?? labSettings?.footer_path ?? labSettings?.footer_image_path;
+    				}
+    				object companyInfo = await mainDb.QueryFirstOrDefaultAsync<object>("\r\n\r\n                        SELECT\r\n\r\n                            legal_name,\r\n\r\n                            COALESCE(address_line1,  '') AS address_line1,\r\n\r\n                            COALESCE(contact_number, '') AS contact_number,\r\n\r\n                            COALESCE(contact_email,  '') AS contact_email,\r\n\r\n                            COALESCE(gst_number,     '') AS gst_number\r\n\r\n                        FROM mastertenant.tenants\r\n\r\n                        WHERE tenant_code = @tenantCode", new { tenantCode });
+    				response.LabName = ((dynamic)companyInfo)?.legal_name ?? string.Empty;
+    				response.BranchName = "";
+    				response.Address = ((dynamic)companyInfo)?.address_line1 ?? string.Empty;
+    				response.MobileNo = ((dynamic)companyInfo)?.contact_number ?? string.Empty;
+    				response.Email = ((dynamic)companyInfo)?.contact_email ?? string.Empty;
+    				response.GSTNo = ((dynamic)companyInfo)?.gst_number ?? string.Empty;
+    				response.logo = null;
+    				response.isletterhead = response.ShowHeaderFooter;
+    				response.billauthorizedby = response.LabName;
+    				response.billauthorizesignature = null;
+    				response.Orientation = orientation;
+    			}
+    			string sqlMaster = "\r\n\r\n                    SELECT \r\n\r\n                        salescode, billno, billdate, invoiceno, invoicedate, customercode, \r\n\r\n                        grossamount, discountamount, taxamount, netamount, paymentmode, \r\n\r\n                        paymentstatus, currencycode, isactive, deleted, remarks, createddate, \r\n\r\n                        modifieddate, usercode, tenantcode, branchcode, companycode, ordercode, \r\n\r\n                        salestype, warehousecode, warehousefield, patientid, patientname, address, consultant, bh_code\r\n\r\n                    FROM sales_master\r\n\r\n                    WHERE billno = @billNo AND tenantcode = @tenantCode AND COALESCE(deleted, false) = false";
+    			SalesMasterModel master = await db.QueryFirstOrDefaultAsync<SalesMasterModel>(sqlMaster, new { billNo, tenantCode });
+    			if (master == null)
+    			{
+    				return null;
+    			}
+    			DateTime? actualTxTime = null;
+    			if (master.createddate.HasValue && master.createddate.Value.TimeOfDay != TimeSpan.Zero)
+    			{
+    				actualTxTime = master.createddate.Value;
+    			}
+    			else if (master.modifieddate.HasValue && master.modifieddate.Value.TimeOfDay != TimeSpan.Zero)
+    			{
+    				actualTxTime = master.modifieddate.Value;
+    			}
+    			DateTime baseBillDt;
+    			if (master.billdate != default(DateTime))
+    			{
+    				baseBillDt = ((!(master.billdate.TimeOfDay == new TimeSpan(18, 30, 0))) ? master.billdate.Date : master.billdate.Date.AddDays(1.0));
+    			}
+    			else
+    			{
+    				baseBillDt = master.invoicedate?.Date ?? actualTxTime?.Date ?? DateTime.Today;
+    			}
+    			if (actualTxTime.HasValue)
+    			{
+    				master.billdate = baseBillDt.Add(actualTxTime.Value.TimeOfDay);
+    			}
+    			else if (!(master.billdate != default(DateTime)) || !(master.billdate.TimeOfDay != TimeSpan.Zero) || !(master.billdate.TimeOfDay != new TimeSpan(18, 30, 0)))
+    			{
+    				master.billdate = baseBillDt;
+    			}
+    			using (IDbConnection mainDb2 = new NpgsqlConnection(_conn))
+    			{
+    				string resolvedDoctor = null;
+    				if (!string.IsNullOrWhiteSpace(master.consultant) && int.TryParse(master.consultant.Trim(), out var docDcode) && docDcode > 0)
+    				{
+    					resolvedDoctor = await mainDb2.QueryFirstOrDefaultAsync<string>("\r\n                            SELECT name \r\n                            FROM doctor_master \r\n                            WHERE dcode = @docDcode AND (tenant_code = @tenantCode OR tenant_code IS NULL) AND COALESCE(deleted, false) = false \r\n                            LIMIT 1", new { docDcode, tenantCode });
+    				}
+    				if (string.IsNullOrWhiteSpace(resolvedDoctor) && (string.IsNullOrWhiteSpace(master.consultant) || master.consultant.Trim().Equals("SELF", StringComparison.OrdinalIgnoreCase) || int.TryParse(master.consultant.Trim(), out var _)))
+    				{
+    					string patId = master.patientid?.Trim();
+    					long? custCode = master.customercode;
+    					if (!string.IsNullOrWhiteSpace(patId) || custCode.HasValue)
+    					{
+    						string opSql = "\r\n                                SELECT dm.name\r\n                                FROM op_registration op\r\n                                JOIN doctor_master dm ON dm.dcode = op.dcode AND (dm.tenant_code = op.tenant_code OR dm.tenant_code IS NULL)\r\n                                WHERE (op.op_no = @patId OR op.op_id::text = @patId OR op.custid::text = @patId OR (@custCode IS NOT NULL AND op.custid = @custCode))\r\n                                  AND op.tenant_code = @tenantCode\r\n                                  AND COALESCE(op.isdeleted, false) = false\r\n                                ORDER BY op.created_at DESC\r\n                                LIMIT 1";
+    						resolvedDoctor = await mainDb2.QueryFirstOrDefaultAsync<string>(opSql, new
+    						{
+    							patId = (patId ?? ""),
+    							custCode = custCode,
+    							tenantCode = tenantCode
+    						});
+    						if (string.IsNullOrWhiteSpace(resolvedDoctor))
+    						{
+    							string ipSql = "\r\n                                    SELECT dm.name\r\n                                    FROM ip_registration ip\r\n                                    JOIN doctor_master dm ON dm.dcode = ip.dcode AND (dm.tenant_code = ip.tenant_code OR dm.tenant_code IS NULL)\r\n                                    WHERE (ip.ip_no = @patId OR ip.ip_id::text = @patId OR ip.custid::text = @patId OR (@custCode IS NOT NULL AND ip.custid = @custCode))\r\n                                      AND ip.tenant_code = @tenantCode\r\n                                      AND COALESCE(ip.isdeleted, false) = false\r\n                                    ORDER BY ip.admitdate DESC\r\n                                    LIMIT 1";
+    							resolvedDoctor = await mainDb2.QueryFirstOrDefaultAsync<string>(ipSql, new
+    							{
+    								patId = (patId ?? ""),
+    								custCode = custCode,
+    								tenantCode = tenantCode
+    							});
+    						}
+    					}
+    				}
+    				if (!string.IsNullOrWhiteSpace(resolvedDoctor))
+    				{
+    					master.consultant = resolvedDoctor;
+    				}
+    				try
+    				{
+    					int? branchCode = master.bh_code;
+    					if (!branchCode.HasValue && int.TryParse(master.branchcode, out var parsedBc))
+    					{
+    						branchCode = parsedBc;
+    					}
+    					string branchSql = "\r\n                            SELECT \r\n                                COALESCE(NULLIF(mobile, ''), NULLIF(phone, ''), '') AS mobile,\r\n                                name AS branch_name\r\n                            FROM mastertenant.branch_master\r\n                            WHERE tenant_code = @tenantCode \r\n                              AND (@branchCode IS NULL OR bh_code = @branchCode)\r\n                              AND COALESCE(deleted, false) = false\r\n                            ORDER BY CASE WHEN bh_code = @branchCode THEN 0 ELSE 1 END, bh_code\r\n                            LIMIT 1";
+    					dynamic branchInfo = await mainDb2.QueryFirstOrDefaultAsync<object>(branchSql, new { tenantCode, branchCode });
+    					if (branchInfo == null)
+    					{
+    						branchInfo = await mainDb2.QueryFirstOrDefaultAsync<object>("\r\n                                SELECT \r\n                                    COALESCE(NULLIF(mobile, ''), NULLIF(phone, ''), '') AS mobile,\r\n                                    name AS branch_name\r\n                                FROM public.branch_master\r\n                                WHERE tenant_code = @tenantCode \r\n                                  AND (@branchCode IS NULL OR bh_code = @branchCode)\r\n                                  AND COALESCE(deleted, false) = false\r\n                                ORDER BY CASE WHEN bh_code = @branchCode THEN 0 ELSE 1 END, bh_code\r\n                                LIMIT 1", new { tenantCode, branchCode });
+    					}
+    					string branchMobile = branchInfo?.mobile?.ToString();
+    					if (!string.IsNullOrWhiteSpace(branchMobile))
+    					{
+    						response.MobileNo = branchMobile.Trim();
+    					}
+    					string branchName = branchInfo?.branch_name?.ToString();
+    					if (!string.IsNullOrWhiteSpace(branchName) && string.IsNullOrWhiteSpace(response.BranchName))
+    					{
+    						response.BranchName = branchName.Trim();
+    					}
+    				}
+    				catch (Exception ex)
+    				{
+    					Console.WriteLine("Error resolving branch_master mobile: " + ex.Message);
+    				}
+    			}
+    			response.BillDetails = master;
+    			string sqlDetails = "\r\n                    SELECT \r\n                        sd.salesdetailcode, sd.salescode, sd.itemcode, sd.quantity, sd.freequantity, \r\n                        sd.uomcode, sd.rate, sd.discountpercentage, sd.discountamount, \r\n                        COALESCE(\r\n                            NULLIF(im.gstpercentage, 0),\r\n                            NULLIF(sd.taxpercentage, 0),\r\n                            (\r\n                                SELECT pd.taxpercentage \r\n                                FROM public.purchase_detail pd \r\n                                WHERE pd.itemcode = sd.itemcode \r\n                                  AND (pd.batchno = sd.batchno OR sd.batchno IS NULL OR sd.batchno = '')\r\n                                  AND COALESCE(pd.taxpercentage, 0) > 0 \r\n                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)\r\n                                ORDER BY pd.purchasedetailcode DESC \r\n                                LIMIT 1\r\n                            ),\r\n                            (\r\n                                SELECT pd.taxpercentage \r\n                                FROM public.purchase_detail pd \r\n                                WHERE pd.itemcode = sd.itemcode \r\n                                  AND COALESCE(pd.taxpercentage, 0) > 0 \r\n                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)\r\n                                ORDER BY pd.purchasedetailcode DESC \r\n                                LIMIT 1\r\n                            ),\r\n                            0\r\n                        ) AS taxpercentage,\r\n                        sd.taxamount, \r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS amount, \r\n                        COALESCE(sd.totalamount, sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS totalamount, \r\n                        sd.batchno, sd.manufacturingdate, \r\n                        sd.expirydate, sd.warehousecode, sd.tenantcode, sd.soldqty, sd.returnedqty,\r\n                        im.itemname\r\n                    FROM public.sales_detail sd\r\n                    LEFT JOIN public.item_master im \r\n                           ON im.itemcode = sd.itemcode \r\n                          AND (im.tenantcode = sd.tenantcode OR im.tenantcode IS NULL)\r\n                    WHERE sd.salescode = @SalesCode AND sd.tenantcode = @tenantCode\r\n                    ORDER BY sd.salesdetailcode ASC";
+    			List<SalesDetailModel> details = (await db.QueryAsync<SalesDetailModel>(sqlDetails, new
+    			{
+    				SalesCode = master.salescode,
+    				tenantCode = tenantCode
+    			})).ToList();
+    			foreach (SalesDetailModel item in details)
+    			{
+    				if (item.taxpercentage.GetValueOrDefault() > 0m)
+    				{
+    					decimal lineTotal;
+    					if (item.totalamount.GetValueOrDefault() > 0m)
+    					{
+    						lineTotal = item.totalamount.GetValueOrDefault();
+    					}
+    					else
+    					{
+    						lineTotal = ((item.amount.GetValueOrDefault() > 0m) ? item.amount.GetValueOrDefault() : (item.rate.GetValueOrDefault() * (item.quantity ?? 1m) - item.discountamount.GetValueOrDefault()));
+    					}
+    					decimal taxable = Math.Round(lineTotal / (1m + item.taxpercentage.GetValueOrDefault() / 100m), 2);
+    					item.taxamount = lineTotal - taxable;
+    				}
+    				else
+    				{
+    					item.taxamount = 0m;
+    				}
+    			}
+    			if (response.BillDetails != null && response.BillDetails.taxamount.GetValueOrDefault() <= 0m && details.Any((SalesDetailModel i) => i.taxamount.GetValueOrDefault() > 0m))
+    			{
+    				response.BillDetails.taxamount = details.Sum((SalesDetailModel i) => i.taxamount.GetValueOrDefault());
+    			}
+    			response.Items = details;
+    			try
+    			{
+    				long? whCode = null;
+    				if (long.TryParse(master.warehousecode, out var parsedWh))
+    				{
+    					whCode = parsedWh;
+    				}
+    				else if (response.Items != null && response.Items.Any((SalesDetailModel i) => i.warehousecode.HasValue))
+    				{
+    					whCode = response.Items.FirstOrDefault((SalesDetailModel i) => i.warehousecode.HasValue)?.warehousecode;
+    				}
+    				string whField = master.warehousefield?.Trim();
+    				string whSql = "\r\n                        SELECT gstno, druglicenseno \r\n                        FROM public.warehouse_master \r\n                        WHERE ((@whCode IS NOT NULL AND warehousecode = @whCode) \r\n                            OR (@whField IS NOT NULL AND (warehousecode::text = @whField OR LOWER(warehousename) = LOWER(@whField))))\r\n                          AND (tenantcode = @tenantCode OR tenantcode IS NULL)\r\n                          AND COALESCE(isdeleted, false) = false\r\n                        LIMIT 1";
+    				dynamic whRow = await db.QueryFirstOrDefaultAsync<object>(whSql, new { whCode, whField, tenantCode });
+    				if (whRow == null)
+    				{
+    					whRow = await db.QueryFirstOrDefaultAsync<object>("\r\n                            SELECT gstno, druglicenseno \r\n                            FROM public.warehouse_master \r\n                            WHERE tenantcode = @tenantCode \r\n                              AND COALESCE(isdeleted, false) = false \r\n                            ORDER BY warehousecode\r\n                            LIMIT 1", new { tenantCode });
+    				}
+    				if (whRow != null)
+    				{
+    					string warehouseGst = whRow.gstno?.ToString();
+    					string warehouseDl = whRow.druglicenseno?.ToString();
+    					if (!string.IsNullOrWhiteSpace(warehouseGst))
+    					{
+    						response.GSTNo = warehouseGst.Trim();
+    					}
+    					if (!string.IsNullOrWhiteSpace(warehouseDl))
+    					{
+    						response.druglicenseno = warehouseDl.Trim();
+    					}
+    				}
+    				if (tenantCode == "0033" && (whCode == 36 || (whField != null && (whField == "36" || whField.Contains("36") || whField.Contains("mani", StringComparison.OrdinalIgnoreCase))) || (response.Items != null && response.Items.Any((SalesDetailModel i) => i.warehousecode == 36))))
+    				{
+    					if (string.IsNullOrWhiteSpace(response.druglicenseno))
+    					{
+    						response.druglicenseno = "5202/MDU/20B/21B";
+    					}
+    					if (string.IsNullOrWhiteSpace(response.GSTNo))
+    					{
+    						response.GSTNo = "33ADEPV1391GIZJ";
+    					}
+    				}
+    				if (response.BillDetails != null)
+    				{
+    					response.BillDetails.druglicenseno = response.druglicenseno;
+    					if (!string.IsNullOrWhiteSpace(response.GSTNo) && string.IsNullOrWhiteSpace(response.BillDetails.GSTNo))
+    					{
+    						response.BillDetails.GSTNo = response.GSTNo;
+    					}
+    				}
+    			}
+    			catch (Exception ex2)
+    			{
+    				Console.WriteLine("Error resolving warehouse_master gstno & druglicenseno: " + ex2.Message);
+    			}
+    			string json = JsonSerializer.Serialize(response);
+    			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+    			HttpResponseMessage apiResponse = await client.PostAsync("/api/Statement/GetPharmacyBill", content);
+    			apiResponse.EnsureSuccessStatusCode();
+    			return await apiResponse.Content.ReadAsStringAsync();
+    		}
+    		catch (Exception ex3)
+    		{
+    			Exception ex4 = ex3;
+    			Console.WriteLine("Error in ReportClass.GetPharmacyBillAsync: " + ex4.Message);
+    			throw;
+    		}
+    	}
+    
+    	private static byte[] GenerateBarcodePng(string text)
+    	{
+    		if (string.IsNullOrWhiteSpace(text))
+    		{
+    			return GenerateBlankPng();
+    		}
+    		try
+    		{
+    			List<int> list = new List<int>();
+    			AppendBarPattern(list, Code128Special[0]);
+    			int num = 104;
+    			for (int i = 0; i < text.Length; i++)
+    			{
+    				int num2 = text[i] - 32;
+    				if (num2 < 0 || num2 >= Code128BEncoding.Length)
+    				{
+    					num2 = 0;
+    				}
+    				num += num2 * (i + 1);
+    				AppendBarPattern(list, Code128BEncoding[num2]);
+    			}
+    			int num3 = Math.Abs(num % 103);
+    			if (num3 >= Code128BEncoding.Length)
+    			{
+    				num3 = 0;
+    			}
+    			AppendBarPattern(list, Code128BEncoding[num3]);
+    			AppendBarPattern(list, Code128Special[1]);
+    			int num4 = list.Sum() * 3;
+    			int width = Math.Max(num4 + 28, 100);
+    			using SKBitmap bitmap = new SKBitmap(width, 80);
+    			using SKCanvas sKCanvas = new SKCanvas(bitmap);
+    			sKCanvas.Clear(SKColors.White);
+    			using SKPaint paint = new SKPaint
+    			{
+    				Color = SKColors.Black,
+    				IsAntialias = false
+    			};
+    			int num5 = 14;
+    			for (int j = 0; j < list.Count; j++)
+    			{
+    				int num6 = list[j] * 3;
+    				if (j % 2 == 0)
+    				{
+    					sKCanvas.DrawRect(num5, 0f, num6, 80f, paint);
+    				}
+    				num5 += num6;
+    			}
+    			using SKImage sKImage = SKImage.FromBitmap(bitmap);
+    			using SKData sKData = sKImage.Encode(SKEncodedImageFormat.Png, 100);
+    			return sKData?.ToArray() ?? GenerateBlankPng();
+    		}
+    		catch (Exception ex)
+    		{
+    			Console.WriteLine("[GenerateBarcodePng] Error generating barcode for '" + text + "': " + ex.Message);
+    			return GenerateBlankPng();
+    		}
+    	}
+    
+    	private static void AppendBarPattern(List<int> bars, int pattern)
+    	{
+    		string text = pattern.ToString();
+    		string text2 = text;
+    		foreach (char c in text2)
+    		{
+    			bars.Add(c - 48);
+    		}
+    	}
+    
+    	private static byte[] GenerateBlankPng()
+    	{
+    		using SKBitmap bitmap = new SKBitmap(1, 1);
+    		using SKImage sKImage = SKImage.FromBitmap(bitmap);
+    		using SKData sKData = sKImage.Encode(SKEncodedImageFormat.Png, 100);
+    		return sKData.ToArray();
+    	}
+    
+    	public async Task<string?> GetGstBillPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all")
+    	{
+    		try
+    		{
+    			string inventoryConn = _config.GetConnectionString("inventory_conn");
+    			List<GstDetailRow> inwardRows = new List<GstDetailRow>();
+    			List<GstDetailRow> outwardRows = new List<GstDetailRow>();
+    			string btype = (billtype ?? "all").ToLower().Trim();
+    			if (btype == "inward" || btype == "all" || btype == "both")
+    			{
+    				using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
+    				string sqlPurchase = "\r\n\r\n                    WITH purchase_returns AS (\r\n\r\n                        SELECT purchasedetailcode,\r\n\r\n                               SUM(COALESCE(amount, returnqty * rate, 0)) AS returnedamount\r\n\r\n                        FROM public.purchase_return_master\r\n\r\n                        WHERE COALESCE(deleted, false) = false\r\n\r\n                          AND tenantcode = @tenant_code\r\n\r\n                        GROUP BY purchasedetailcode\r\n\r\n                    )\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(pm.billno, ''), NULLIF(pm.invoiceno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(pm.billdate, pm.createddate) AS BillDate,\r\n\r\n                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,\r\n\r\n                        COALESCE(vm.gstnumber, '') AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0),\r\n\r\n                            NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0),\r\n\r\n                            NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0),\r\n\r\n                            NULLIF(im.gstpercentage, 0),\r\n\r\n                            0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0),\r\n\r\n                            0\r\n\r\n                        ) AS TaxableValue,\r\n\r\n                        (GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (1.0 + (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.purchase_master pm\r\n\r\n                    INNER JOIN public.purchase_detail pd\r\n\r\n                            ON pd.purchasecode = pm.purchasecode AND pd.tenantcode = pm.tenantcode\r\n\r\n                    LEFT JOIN purchase_returns pr\r\n\r\n                           ON pr.purchasedetailcode = pd.purchasedetailcode\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = pd.itemcode AND im.tenantcode = pd.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.vendor_master vm\r\n\r\n                           ON vm.vendorcode = pm.vendorcode AND vm.tenantcode = pm.tenantcode\r\n\r\n                    WHERE COALESCE(pm.deleted, false) = false\r\n\r\n                      AND pm.tenantcode = @tenant_code\r\n\r\n                      AND pm.billdate >= @fromdate\r\n\r\n                      AND pm.billdate < @todate + INTERVAL '1 day'\r\n\r\n                    ORDER BY pm.billdate DESC, pm.billno ASC";
+    				List<GstDetailRow> purchaseRows = (await dbInv.QueryAsync<GstDetailRow>(sqlPurchase, new { fromdate, todate, tenant_code })).ToList();
+    				string sqlPurchaseEntry = "\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(pem.billno, ''), NULLIF(pem.invoiceno, ''), NULLIF(pem.grnno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(pem.billdate, pem.grndate, pem.createddate) AS BillDate,\r\n\r\n                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,\r\n\r\n                        COALESCE(vm.gstnumber, '') AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) AS TaxableValue,\r\n\r\n                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (1.0 + (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.purchase_entry_master pem\r\n\r\n                    INNER JOIN public.purchase_entry_detail ped\r\n\r\n                            ON ped.purchaseentrycode = pem.purchaseentrycode AND ped.tenantcode = pem.tenantcode\r\n\r\n                    LEFT JOIN public.purchase_master pm2\r\n\r\n                           ON pm2.grncode = pem.purchaseentrycode AND pm2.tenantcode = pem.tenantcode\r\n\r\n                          AND COALESCE(pm2.deleted, false) = false\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = ped.itemcode AND im.tenantcode = ped.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.vendor_master vm\r\n\r\n                           ON vm.vendorcode = pem.vendorcode AND vm.tenantcode = pem.tenantcode\r\n\r\n                    WHERE COALESCE(pem.deleted, false) = false\r\n\r\n                      AND pem.tenantcode = @tenant_code\r\n\r\n                      AND pm2.purchasecode IS NULL\r\n\r\n                      AND (NULLIF(pem.billno, '') IS NOT NULL OR NULLIF(pem.invoiceno, '') IS NOT NULL)\r\n\r\n                      AND COALESCE(pem.billdate, pem.grndate) >= @fromdate\r\n\r\n                      AND COALESCE(pem.billdate, pem.grndate) < @todate + INTERVAL '1 day'\r\n\r\n                    ORDER BY BillDate DESC";
+    				List<GstDetailRow> purchaseEntryRows = (await dbInv.QueryAsync<GstDetailRow>(sqlPurchaseEntry, new { fromdate, todate, tenant_code })).ToList();
+    				inwardRows = purchaseRows.Concat(purchaseEntryRows).ToList();
+    			}
+    			if (btype == "outward" || btype == "all" || btype == "both")
+    			{
+    				using IDbConnection dbInv2 = new NpgsqlConnection(inventoryConn);
+    				string sqlSalesDetails = "\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(sm.billdate, sm.createddate) AS BillDate,\r\n\r\n                        COALESCE(NULLIF(sm.patientname, ''), 'Customer') AS VendorName,\r\n\r\n                        '' AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS TaxableValue,\r\n\r\n                        (COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (1.0 + (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.sales_master sm\r\n\r\n                    INNER JOIN public.sales_detail sd\r\n\r\n                            ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = sd.itemcode AND im.tenantcode = sd.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    WHERE COALESCE(sm.deleted, false) = false\r\n\r\n                      AND sm.tenantcode = @tenant_code\r\n\r\n                      AND sm.billdate >= @fromdate\r\n\r\n                      AND sm.billdate < @todate + INTERVAL '1 day'\r\n\r\n                    ORDER BY sm.billdate DESC";
+    				try
+    				{
+    					outwardRows = (await dbInv2.QueryAsync<GstDetailRow>(sqlSalesDetails, new { fromdate, todate, tenant_code })).ToList();
+    				}
+    				catch (Exception ex)
+    				{
+    					Exception exSales = ex;
+    					Console.WriteLine("Sales GST query note: " + exSales.Message);
+    				}
+    			}
+    			List<GstSummaryRow> inwardSummaryRows = (from d in inwardRows
+    				group d by d.GstPercentage into g
+    				select new GstSummaryRow
+    				{
+    					GstPercentage = g.Key,
+    					TaxableValue = g.Sum((GstDetailRow x) => x.TaxableValue),
+    					CgstAmount = g.Sum((GstDetailRow x) => x.CgstAmount),
+    					SgstAmount = g.Sum((GstDetailRow x) => x.SgstAmount),
+    					TotalTax = g.Sum((GstDetailRow x) => x.TotalTax),
+    					NettTotal = g.Sum((GstDetailRow x) => x.NettTotal)
+    				} into s
+    				orderby s.GstPercentage
+    				select s).ToList();
+    			List<GstSummaryRow> outwardSummaryRows = (from d in outwardRows
+    				group d by d.GstPercentage into g
+    				select new GstSummaryRow
+    				{
+    					GstPercentage = g.Key,
+    					TaxableValue = g.Sum((GstDetailRow x) => x.TaxableValue),
+    					CgstAmount = g.Sum((GstDetailRow x) => x.CgstAmount),
+    					SgstAmount = g.Sum((GstDetailRow x) => x.SgstAmount),
+    					TotalTax = g.Sum((GstDetailRow x) => x.TotalTax),
+    					NettTotal = g.Sum((GstDetailRow x) => x.NettTotal)
+    				} into s
+    				orderby s.GstPercentage
+    				select s).ToList();
+    			if (1 == 0)
+    			{
+    			}
+    			string text = btype;
+    			List<GstDetailRow> list;
+    			if (text == "inward")
+    			{
+    				list = inwardRows;
+    			}
+    			else
+    			{
+    				list = ((!(text == "outward")) ? inwardRows.Concat(outwardRows).ToList() : outwardRows);
+    			}
+    			if (1 == 0)
+    			{
+    			}
+    			List<GstDetailRow> combinedRows = list;
+    			int snoSeq = 1;
+    			foreach (GstDetailRow item in combinedRows)
+    			{
+    				item.SNo = snoSeq++;
+    			}
+    			List<GstSummaryRow> summaryRows = (from d in combinedRows
+    				group d by d.GstPercentage into g
+    				select new GstSummaryRow
+    				{
+    					GstPercentage = g.Key,
+    					TaxableValue = g.Sum((GstDetailRow x) => x.TaxableValue),
+    					CgstAmount = g.Sum((GstDetailRow x) => x.CgstAmount),
+    					SgstAmount = g.Sum((GstDetailRow x) => x.SgstAmount),
+    					TotalTax = g.Sum((GstDetailRow x) => x.TotalTax),
+    					NettTotal = g.Sum((GstDetailRow x) => x.NettTotal)
+    				} into s
+    				orderby s.GstPercentage
+    				select s).ToList();
+    			dynamic companyInfo = null;
+    			byte[] logoImage = null;
+    			using (IDbConnection db = new NpgsqlConnection(_conn))
+    			{
+    				string sqlCompany = "\r\n\r\n                SELECT legal_name, address_line1, contact_number, contact_email, logo_url\r\n\r\n                FROM mastertenant.tenants\r\n\r\n                WHERE tenant_code = @tenant_code";
+    				companyInfo = await db.QueryFirstOrDefaultAsync<object>(sqlCompany, new { tenant_code });
+    				if (companyInfo != null && !string.IsNullOrEmpty((string)companyInfo.logo_url))
+    				{
+    					try
+    					{
+    						(byte[] Data, string ContentType, string FileName)? logoRes = await _s3Service.DownloadAsync((string)companyInfo.logo_url);
+    						if (logoRes.HasValue)
+    						{
+    							logoImage = logoRes.Value.Data;
+    						}
+    					}
+    					catch
+    					{
+    					}
+    				}
+    			}
+    			if (1 == 0)
+    			{
+    			}
+    			string text2 = btype;
+    			if (text2 == "inward")
+    			{
+    				text = "GST Inward Returns Report";
+    			}
+    			else
+    			{
+    				text = ((!(text2 == "outward")) ? "GST Return Summary Report" : "GST Outward Returns Report");
+    			}
+    			if (1 == 0)
+    			{
+    			}
+    			string title = text;
+    			GstReportRequestPayload payload = new GstReportRequestPayload
+    			{
+    				summary = summaryRows,
+    				inward_summary = inwardSummaryRows,
+    				outward_summary = outwardSummaryRows,
+    				details = combinedRows,
+    				LogoImage = logoImage,
+    				CompanyName = (string)companyInfo?.legal_name,
+    				CompanyAddress = (string)companyInfo?.address_line1,
+    				CompanyContactNo = (string)companyInfo?.contact_number,
+    				CompanyEmail = (string)companyInfo?.contact_email,
+    				fromdate = fromdate,
+    				todate = todate,
+    				billtype = btype,
+    				reporttype = title
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			string json = JsonSerializer.Serialize(payload);
+    			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+    			HttpResponseMessage response = await client.PostAsync("/api/GstReport/getgstbill", content);
+    			if (!response.IsSuccessStatusCode)
+    			{
+    				string error = await response.Content.ReadAsStringAsync();
+    				throw new Exception($"Report server error {response.StatusCode}: {error}");
+    			}
+    			return await response.Content.ReadAsStringAsync();
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("Error in ReportClass.GetGstBillPDF: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string?> GetSalesRegisterPDF(DateTime fromdate, DateTime todate, string tenant_code, long? warehousecode = null)
+    	{
+    		try
+    		{
+    			string inventoryConn = _config.GetConnectionString("inventory_conn");
+    			List<SalesRegisterDetailRow> details = new List<SalesRegisterDetailRow>();
+    			warehouse_master warehouse = new warehouse_master();
+    			using (IDbConnection dbInv = new NpgsqlConnection(inventoryConn))
+    			{
+    				try
+    				{
+    					if (warehousecode.HasValue && warehousecode.Value > 0)
+    					{
+    						try
+    						{
+    							string sqlWh = "SELECT * FROM public.warehouse_master WHERE warehousecode = @warehousecode Limit 1";
+    							warehouse = await dbInv.QueryFirstOrDefaultAsync<warehouse_master>(sqlWh, new { warehousecode });
+    						}
+    						catch
+    						{
+    						}
+    					}
+    					string sqlSales = "\r\n\r\n                            SELECT \r\n\r\n                                COALESCE(sm.billdate, sm.createddate) AS Date,\r\n\r\n                                COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'INV-001') AS BillNo,\r\n\r\n                                COALESCE(im.itemname, 'Item') AS ItemName,\r\n\r\n                                COALESCE(sd.batchno, '-') AS BatchNo,\r\n\r\n                                CASE \r\n\r\n                                    WHEN sd.expirydate IS NOT NULL THEN TO_CHAR(sd.expirydate, 'MM/YYYY')\r\n\r\n                                    ELSE '-'\r\n\r\n                                END AS Expiry,\r\n\r\n                                COALESCE(sd.quantity, 0) AS Qty,\r\n\r\n                                COALESCE(im.mrp, sd.rate, 0) AS Mrp,\r\n\r\n                                COALESCE(sd.rate, 0) AS SaleRate,\r\n\r\n                                COALESCE(sd.discountamount, 0) AS Discount,\r\n\r\n                                COALESCE(sd.taxamount, 0) AS Tax,\r\n\r\n                                COALESCE(sd.totalamount, sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0) + COALESCE(sd.taxamount, 0), 0) AS NetAmount\r\n\r\n                            FROM public.sales_master sm\r\n\r\n                            INNER JOIN public.sales_detail sd \r\n\r\n                                    ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode\r\n\r\n                            LEFT JOIN public.item_master im \r\n\r\n                                   ON im.itemcode::text = sd.itemcode::text AND im.tenantcode = sd.tenantcode\r\n\r\n                            WHERE COALESCE(sm.deleted, false) = false\r\n\r\n                              AND sm.tenantcode = @tenant_code\r\n\r\n                              AND sm.billdate >= @fromdate\r\n\r\n                              AND sm.billdate < @todate + INTERVAL '1 day'\r\n\r\n                              AND (@warehousecode IS NULL OR @warehousecode = 0 OR sm.warehousefield::text = @warehousecode::text OR sd.warehousecode = @warehousecode)\r\n\r\n                            ORDER BY sm.billdate ASC, sm.billno ASC";
+    					details = (await dbInv.QueryAsync<SalesRegisterDetailRow>(sqlSales, new { fromdate, todate, tenant_code, warehousecode })).ToList();
+    				}
+    				catch (Exception ex)
+    				{
+    					Exception exSales = ex;
+    					Console.WriteLine("GetSalesRegisterPDF query note: " + exSales.Message);
+    				}
+    			}
+    			int sno = 1;
+    			foreach (SalesRegisterDetailRow item in details)
+    			{
+    				item.SNo = sno++;
+    			}
+    			dynamic companyInfo = null;
+    			byte[] logoImage = null;
+    			using (IDbConnection db = new NpgsqlConnection(_conn))
+    			{
+    				string sqlCompany = "\r\n\r\n                        SELECT legal_name, address_line1, contact_number, contact_email, logo_url\r\n\r\n                        FROM mastertenant.tenants\r\n\r\n                        WHERE tenant_code = @tenant_code";
+    				companyInfo = await db.QueryFirstOrDefaultAsync<object>(sqlCompany, new { tenant_code });
+    				if (companyInfo != null && !string.IsNullOrEmpty((string)companyInfo.logo_url))
+    				{
+    					try
+    					{
+    						(byte[] Data, string ContentType, string FileName)? logoRes = await _s3Service.DownloadAsync((string)companyInfo.logo_url);
+    						if (logoRes.HasValue)
+    						{
+    							logoImage = logoRes.Value.Data;
+    						}
+    					}
+    					catch
+    					{
+    					}
+    				}
+    			}
+    			LabSettingModel.lab_settings labSetting = null;
+    			using (IDbConnection db2 = new NpgsqlConnection(_conn))
+    			{
+    				try
+    				{
+    					string sqlSetting = "SELECT * FROM lab_settings WHERE tenant_code = @tenant_code AND deleted = false LIMIT 1";
+    					labSetting = await db2.QueryFirstOrDefaultAsync<LabSettingModel.lab_settings>(sqlSetting, new { tenant_code });
+    				}
+    				catch
+    				{
+    				}
+    			}
+    			SalesRegisterHeader header = new SalesRegisterHeader
+    			{
+    				CompanyName = companyInfo?.legal_name,
+    				BranchName = (warehouse.warehousename ?? labSetting?.company),
+    				CompanyAddress = companyInfo?.address_line1,
+    				CompanyContactNo = companyInfo?.contact_number,
+    				CompanyEmail = companyInfo?.contact_email,
+    				LogoImage = logoImage,
+    				PharmacyName = companyInfo?.legal_name,
+    				LicenseNo = warehouse.pharmacyregistrationno,
+    				PharmacyRCNo = warehouse.pharmacyregistrationno,
+    				GSTNo = warehouse.gstno,
+    				MSMENo = warehouse.msmeno,
+    				Address = companyInfo?.address_line1,
+    				Branch = warehouse.warehousename,
+    				WarehouseCode = warehouse.warehousecode,
+    				PeriodFrom = fromdate,
+    				PeriodTo = todate,
+    				GeneratedDate = DateTime.Now,
+    				RegisterStatus = "Verified",
+    				PreparedByName = labSetting?.preparedby_name,
+    				PreparedByDescription = labSetting?.preparedby_description,
+    				PreparedBySignature = labSetting?.preparedby_signature,
+    				InspectedByName = labSetting?.inspectedby_name
+    			};
+    			SalesRegisterReportModel reportModel = new SalesRegisterReportModel
+    			{
+    				Header = header,
+    				Details = details
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			string json = JsonSerializer.Serialize(reportModel);
+    			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+    			HttpResponseMessage response = await client.PostAsync("/api/SalesRegister/getsalesregister", content);
+    			if (!response.IsSuccessStatusCode)
+    			{
+    				string error = await response.Content.ReadAsStringAsync();
+    				throw new Exception($"Report server error {response.StatusCode}: {error}");
+    			}
+    			return (await response.Content.ReadAsStringAsync()).Trim('"');
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("GetSalesRegisterPDF Exception: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<ConsolidatedListsReportData> GetConsolidatedListsDataAsync(string tenant_code, DateTime fromDate, DateTime toDate, string? type = "ALL", string? search = null)
+    	{
+    		try
+    		{
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			string typeFilter = (type ?? "ALL").Trim().ToUpperInvariant();
+    			bool includeOp = typeFilter == "ALL" || typeFilter == "OP";
+    			bool includeIp = typeFilter == "ALL" || typeFilter == "IP";
+    			bool includeLab = typeFilter == "ALL" || typeFilter == "LAB";
+    			DateTime fDate = AppTimeZoneHelper.ToUtcFromLocal(fromDate.Date);
+    			DateTime tDate = AppTimeZoneHelper.ToUtcFromLocal(toDate.Date.AddDays(1.0));
+    			string companySql = "\r\n\r\n                    SELECT legal_name, address_line1, contact_number, contact_email\r\n\r\n                    FROM mastertenant.tenants\r\n\r\n                    WHERE tenant_code = @tenant_code\r\n\r\n                    LIMIT 1";
+    			object company = await db.QueryFirstOrDefaultAsync<object>(companySql, new { tenant_code });
+    			List<ConsolidatedListRowDto> rows = new List<ConsolidatedListRowDto>();
+    			if (includeOp)
+    			{
+    				string opSql = "\r\n\r\n                        SELECT \r\n\r\n                            'OP' AS Type,\r\n\r\n                            op.op_id::text AS RequestGuid,\r\n\r\n                            COALESCE(NULLIF(op.op_no, ''), op.op_id::text) AS Id,\r\n\r\n                            COALESCE(op.custid, 0) AS CustId,\r\n\r\n                            COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(op.custid::text, ''), '') AS PatientCode,\r\n\r\n                            COALESCE(NULLIF(cm.name, ''), 'Patient') AS PatientName,\r\n\r\n                            CONCAT(COALESCE(cm.ageyears, 0), ' Y ', COALESCE(cm.agemonths, 0), ' M ', COALESCE(cm.agedays, 0), ' D') AS Age,\r\n\r\n                            COALESCE(NULLIF(cm.gender, ''), '') AS Gender,\r\n\r\n                            COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS MobileNo,\r\n\r\n                            COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), 'SELF') AS DoctorName,\r\n\r\n                            '-' AS BedNo,\r\n\r\n                            COALESCE(op.visit_date, NOW()) AS VisitDate,\r\n\r\n                            NULL::timestamp AS DischargeDate,\r\n\r\n                            COALESCE(NULLIF(op.visit_status, ''), 'WAITING') AS Status,\r\n\r\n                            COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) AS TotalAmount,\r\n\r\n                            0 AS DiscountAmount,\r\n\r\n                            COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0) AS PaidAmount\r\n\r\n                        FROM op_registration op\r\n\r\n                        LEFT JOIN customerdb.customer_master cm ON cm.custid = op.custid\r\n\r\n                        LEFT JOIN doctor_master dm ON dm.dcode = op.dcode\r\n\r\n                        LEFT JOIN LATERAL (\r\n\r\n                            SELECT COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc\r\n\r\n                            FROM unbilledcharges uc\r\n\r\n                            WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))\r\n\r\n                        ) uc_agg ON true\r\n\r\n                        LEFT JOIN LATERAL (\r\n\r\n                            SELECT \r\n\r\n                                COALESCE(SUM(COALESCE(lrm.totalamount, 0)), 0) AS total_lrm,\r\n\r\n                                COALESCE(SUM(COALESCE(lrm.paidamount, 0)), 0) AS paid_lrm\r\n\r\n                            FROM lab_request_master lrm\r\n\r\n                            WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)\r\n\r\n                              AND COALESCE(lrm.deleted, false) = false\r\n\r\n                        ) lrm_agg ON true\r\n\r\n                        LEFT JOIN LATERAL (\r\n\r\n                            SELECT \r\n\r\n                                COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,\r\n\r\n                                COALESCE((\r\n\r\n                                    SELECT SUM(COALESCE(bcb.collectedamount, 0))\r\n\r\n                                    FROM balancecollectionby bcb\r\n\r\n                                    WHERE (LOWER(bcb.request_guid) = LOWER(op.op_id::text) OR LOWER(bcb.requestguid) = LOWER(op.op_id::text))\r\n\r\n                                      AND COALESCE(bcb.deleted, false) = false\r\n\r\n                                      AND bcb.request_guid NOT IN (\r\n\r\n                                          SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false\r\n\r\n                                      )\r\n\r\n                                ), 0) AS paid_bcb\r\n\r\n                            FROM receipt_master rm\r\n\r\n                            WHERE (rm.opvisitid = op.op_id::text OR rm.opvisitid = op.op_no)\r\n\r\n                              AND COALESCE(rm.deleted, false) = false\r\n\r\n                              AND rm.receiptguid NOT IN (\r\n\r\n                                  SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL\r\n\r\n                              )\r\n\r\n                        ) paid_agg ON true\r\n\r\n                        WHERE (COALESCE(@tenant_code, '') = '' OR op.tenant_code IS NULL OR op.tenant_code = '' OR op.tenant_code = @tenant_code)\r\n\r\n                          AND COALESCE(op.isdeleted, false) = false\r\n\r\n                          AND op.visit_date >= @fDate AND op.visit_date < @tDate\r\n\r\n                          AND (@search::text IS NULL OR @search::text = '' \r\n\r\n                               OR LOWER(cm.name) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(cm.custcode::text) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(op.op_no) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(cm.mobile) LIKE LOWER(CONCAT('%', @search, '%')))";
+    				List<ConsolidatedListRowDto> opRows = (await db.QueryAsync<ConsolidatedListRowDto>(opSql, new { tenant_code, fDate, tDate, search })).ToList();
+    				foreach (ConsolidatedListRowDto row in opRows)
+    				{
+    					row.NetAmount = row.TotalAmount - row.DiscountAmount;
+    					row.BalanceAmount = Math.Max(0m, row.NetAmount - row.PaidAmount);
+    					ConsolidatedListRowDto consolidatedListRowDto = row;
+    					string paymentStatus;
+    					if (row.BalanceAmount <= 0m && row.NetAmount > 0m)
+    					{
+    						paymentStatus = "PAID";
+    					}
+    					else
+    					{
+    						paymentStatus = ((row.PaidAmount > 0m) ? "PARTIAL" : "UNPAID");
+    					}
+    					consolidatedListRowDto.PaymentStatus = paymentStatus;
+    					row.ServicesOrTests = "OP Consultation & Services";
+    				}
+    				rows.AddRange(opRows);
+    			}
+    			if (includeIp)
+    			{
+    				string ipSql = "\r\n\r\n                        SELECT \r\n\r\n                            'IP' AS Type,\r\n\r\n                            ip.ip_id::text AS RequestGuid,\r\n\r\n                            COALESCE(NULLIF(ip.ip_no, ''), ip.ip_id::text) AS Id,\r\n\r\n                            COALESCE(ip.custid, 0) AS CustId,\r\n\r\n                            COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(ip.custid::text, ''), '') AS PatientCode,\r\n\r\n                            COALESCE(NULLIF(cm.name, ''), 'Patient') AS PatientName,\r\n\r\n                            CONCAT(COALESCE(cm.ageyears, 0), ' Y ', COALESCE(cm.agemonths, 0), ' M ', COALESCE(cm.agedays, 0), ' D') AS Age,\r\n\r\n                            COALESCE(NULLIF(cm.gender, ''), '') AS Gender,\r\n\r\n                            COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS MobileNo,\r\n\r\n                            COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), 'SELF') AS DoctorName,\r\n\r\n                            COALESCE(bm.bedname, ip.bedcode::text, '-') AS BedNo,\r\n\r\n                            COALESCE(ip.admitdate, NOW()) AS VisitDate,\r\n\r\n                            ip.dischargedate AS DischargeDate,\r\n\r\n                            CASE WHEN ip.dischargedate IS NOT NULL THEN 'DISCHARGED' ELSE 'ADMITTED' END AS Status,\r\n\r\n                            COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) AS TotalAmount,\r\n\r\n                            0 AS DiscountAmount,\r\n\r\n                            COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0) AS PaidAmount\r\n\r\n                        FROM ip_registration ip\r\n\r\n                        LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid\r\n\r\n                        LEFT JOIN doctor_master dm ON dm.dcode = ip.dcode\r\n\r\n                        LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = ip.tenant_code OR ip.tenant_code IS NULL)\r\n\r\n                        LEFT JOIN LATERAL (\r\n\r\n                            SELECT COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc\r\n\r\n                            FROM unbilledcharges uc\r\n\r\n                            WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))\r\n\r\n                        ) uc_agg ON true\r\n\r\n                        LEFT JOIN LATERAL (\r\n\r\n                            SELECT \r\n\r\n                                COALESCE(SUM(COALESCE(lrm.totalamount, 0)), 0) AS total_lrm,\r\n\r\n                                COALESCE(SUM(COALESCE(lrm.paidamount, 0)), 0) AS paid_lrm\r\n\r\n                            FROM lab_request_master lrm\r\n\r\n                            WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)\r\n\r\n                              AND COALESCE(lrm.deleted, false) = false\r\n\r\n                        ) lrm_agg ON true\r\n\r\n                        LEFT JOIN LATERAL (\r\n\r\n                            SELECT \r\n\r\n                                COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,\r\n\r\n                                COALESCE((\r\n\r\n                                    SELECT SUM(COALESCE(bcb.collectedamount, 0))\r\n\r\n                                    FROM balancecollectionby bcb\r\n\r\n                                    WHERE (LOWER(bcb.request_guid) = LOWER(ip.ip_id::text) OR LOWER(bcb.requestguid) = LOWER(ip.ip_id::text))\r\n\r\n                                      AND COALESCE(bcb.deleted, false) = false\r\n\r\n                                      AND bcb.request_guid NOT IN (\r\n\r\n                                          SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false\r\n\r\n                                      )\r\n\r\n                                ), 0) AS paid_bcb,\r\n\r\n                                COALESCE((\r\n\r\n                                    SELECT SUM(COALESCE(ra.receiptamount, 0))\r\n\r\n                                    FROM receipt_advances ra\r\n\r\n                                    INNER JOIN receipt_master rm_adv ON ra.receiptguid = rm_adv.receiptguid AND COALESCE(rm_adv.isdeleted, false) = false AND COALESCE(rm_adv.deleted, false) = false\r\n\r\n                                    WHERE rm_adv.custid = ip.custid AND COALESCE(ra.deleted, false) = false AND ra.requestguid IS NULL\r\n\r\n                                ), 0) AS paid_adv\r\n\r\n                            FROM receipt_master rm\r\n\r\n                            WHERE (rm.opvisitid = ip.ip_id::text OR rm.opvisitid = ip.ip_no)\r\n\r\n                              AND COALESCE(rm.deleted, false) = false\r\n\r\n                              AND rm.receiptguid NOT IN (\r\n\r\n                                  SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL\r\n\r\n                              )\r\n\r\n                        ) paid_agg ON true\r\n\r\n                        WHERE (COALESCE(@tenant_code, '') = '' OR ip.tenant_code IS NULL OR ip.tenant_code = '' OR ip.tenant_code = @tenant_code)\r\n\r\n                          AND COALESCE(ip.isdeleted, false) = false\r\n\r\n                          AND ip.admitdate >= @fDate AND ip.admitdate < @tDate\r\n\r\n                          AND (@search::text IS NULL OR @search::text = '' \r\n\r\n                               OR LOWER(cm.name) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(cm.custcode::text) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(ip.ip_no) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(cm.mobile) LIKE LOWER(CONCAT('%', @search, '%')))";
+    				List<ConsolidatedListRowDto> ipRows = (await db.QueryAsync<ConsolidatedListRowDto>(ipSql, new { tenant_code, fDate, tDate, search })).ToList();
+    				foreach (ConsolidatedListRowDto row2 in ipRows)
+    				{
+    					row2.NetAmount = row2.TotalAmount - row2.DiscountAmount;
+    					row2.BalanceAmount = Math.Max(0m, row2.NetAmount - row2.PaidAmount);
+    					ConsolidatedListRowDto consolidatedListRowDto2 = row2;
+    					string paymentStatus2;
+    					if (row2.BalanceAmount <= 0m && row2.NetAmount > 0m)
+    					{
+    						paymentStatus2 = "PAID";
+    					}
+    					else
+    					{
+    						paymentStatus2 = ((row2.PaidAmount > 0m) ? "PARTIAL" : "UNPAID");
+    					}
+    					consolidatedListRowDto2.PaymentStatus = paymentStatus2;
+    					row2.ServicesOrTests = "Inpatient Stay & Room Charges";
+    				}
+    				rows.AddRange(ipRows);
+    			}
+    			if (includeLab)
+    			{
+    				string labSql = "\r\n\r\n                        SELECT \r\n\r\n                            'LAB' AS Type,\r\n\r\n                            lrm.requestguid::text AS RequestGuid,\r\n\r\n                            COALESCE(NULLIF(lrm.requestsno::text, ''), NULLIF(lrm.requestguid::text, ''), 'BILL-001') AS Id,\r\n\r\n                            COALESCE(lrm.custid, 0) AS CustId,\r\n\r\n                            COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(lrm.custid::text, ''), '') AS PatientCode,\r\n\r\n                            COALESCE(NULLIF(lrm.name, ''), NULLIF(cm.name, ''), 'Patient') AS PatientName,\r\n\r\n                            COALESCE(\r\n\r\n                                NULLIF(CONCAT(NULLIF(lrm.ageyears, '0'), ' Y ', NULLIF(lrm.agemonths, '0'), ' M ', NULLIF(lrm.agedays, '0'), ' D'), ' Y  M  D'),\r\n\r\n                                CONCAT(COALESCE(cm.ageyears, 0), ' Y ', COALESCE(cm.agemonths, 0), ' M ', COALESCE(cm.agedays, 0), ' D')\r\n\r\n                            ) AS Age,\r\n\r\n                            COALESCE(NULLIF(lrm.gender, ''), NULLIF(cm.gender, ''), '') AS Gender,\r\n\r\n                            COALESCE(NULLIF(lrm.mobileno, ''), NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS MobileNo,\r\n\r\n                            COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), 'SELF') AS DoctorName,\r\n\r\n                            '-' AS BedNo,\r\n\r\n                            COALESCE(lrm.requestdatetime, lrm.entereddate, NOW()) AS VisitDate,\r\n\r\n                            NULL::timestamp AS DischargeDate,\r\n\r\n                            'COMPLETED' AS Status,\r\n\r\n                            COALESCE(lrm.requestamount, 0) AS TotalAmount,\r\n\r\n                            COALESCE(lrm.discountamount, 0) + COALESCE(lrm.ourdiscount, 0) + COALESCE(lrm.specialdiscount, 0) AS DiscountAmount,\r\n\r\n                            COALESCE(lrm.totalamount, 0) AS NetAmount,\r\n\r\n                            COALESCE(lrm.paidamount, 0) AS PaidAmount,\r\n\r\n                            GREATEST(0, COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)) AS BalanceAmount,\r\n\r\n                            (\r\n\r\n                                SELECT STRING_AGG(DISTINCT tm.name, ', ')\r\n\r\n                                FROM lab_request_details lrd\r\n\r\n                                JOIN test_master tm ON tm.tcode = lrd.tcode\r\n\r\n                                WHERE lrd.requestguid::text = lrm.requestguid::text\r\n\r\n                                  AND COALESCE(lrd.isdeleted, false) = false\r\n\r\n                            ) AS ServicesOrTests\r\n\r\n                        FROM lab_request_master lrm\r\n\r\n                        LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid\r\n\r\n                        LEFT JOIN doctor_master dm ON dm.dcode = lrm.dcode\r\n\r\n                        WHERE (COALESCE(@tenant_code, '') = '' OR lrm.tenant_code IS NULL OR lrm.tenant_code = '' OR lrm.tenant_code = @tenant_code)\r\n\r\n                          AND COALESCE(lrm.deleted, false) = false\r\n\r\n                          AND lrm.requestdatetime >= @fDate AND lrm.requestdatetime < @tDate\r\n\r\n                          AND (@search::text IS NULL OR @search::text = '' \r\n\r\n                               OR LOWER(lrm.name) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(cm.name) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(cm.custcode::text) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(lrm.requestsno::text) LIKE LOWER(CONCAT('%', @search, '%'))\r\n\r\n                               OR LOWER(lrm.mobileno) LIKE LOWER(CONCAT('%', @search, '%')))";
+    				List<ConsolidatedListRowDto> labRows = (await db.QueryAsync<ConsolidatedListRowDto>(labSql, new { tenant_code, fDate, tDate, search })).ToList();
+    				foreach (ConsolidatedListRowDto row3 in labRows)
+    				{
+    					ConsolidatedListRowDto consolidatedListRowDto3 = row3;
+    					string paymentStatus3;
+    					if (row3.BalanceAmount <= 0m)
+    					{
+    						paymentStatus3 = "PAID";
+    					}
+    					else
+    					{
+    						paymentStatus3 = ((row3.PaidAmount > 0m) ? "PARTIAL" : "UNPAID");
+    					}
+    					consolidatedListRowDto3.PaymentStatus = paymentStatus3;
+    					if (string.IsNullOrWhiteSpace(row3.ServicesOrTests))
+    					{
+    						row3.ServicesOrTests = "Laboratory Test Bills";
+    					}
+    				}
+    				rows.AddRange(labRows);
+    			}
+    			foreach (ConsolidatedListRowDto r in rows)
+    			{
+    				r.Age = FormatPatientAge(r.Age);
+    			}
+    			rows = (from consolidatedListRowDto4 in rows
+    				orderby (consolidatedListRowDto4.Type == "IP") ? 1 : ((consolidatedListRowDto4.Type == "OP") ? 2 : 3), consolidatedListRowDto4.VisitDate descending
+    				select consolidatedListRowDto4).ToList();
+    			rows.ForEach((ConsolidatedListRowDto consolidatedListRowDto4) =>
+    			{
+    				consolidatedListRowDto4.VisitDate = AppTimeZoneHelper.ToLocalTimeSafe(consolidatedListRowDto4.VisitDate);
+    				consolidatedListRowDto4.DischargeDate = AppTimeZoneHelper.ToLocalTimeSafe(consolidatedListRowDto4.DischargeDate);
+    			});
+    			ConsolidatedListsSummaryDto summary = new ConsolidatedListsSummaryDto
+    			{
+    				TotalCount = rows.Count,
+    				IpCount = Enumerable.Count(rows, (ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.Type == "IP"),
+    				OpCount = Enumerable.Count(rows, (ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.Type == "OP"),
+    				LabCount = Enumerable.Count(rows, (ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.Type == "LAB"),
+    				IpTotalAmount = rows.Where((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.Type == "IP").Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.TotalAmount),
+    				OpTotalAmount = rows.Where((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.Type == "OP").Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.TotalAmount),
+    				LabTotalAmount = rows.Where((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.Type == "LAB").Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.TotalAmount),
+    				GrandTotalAmount = rows.Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.TotalAmount),
+    				TotalDiscountAmount = rows.Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.DiscountAmount),
+    				TotalNetAmount = rows.Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.NetAmount),
+    				TotalPaidAmount = rows.Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.PaidAmount),
+    				TotalBalanceAmount = rows.Sum((ConsolidatedListRowDto consolidatedListRowDto4) => consolidatedListRowDto4.BalanceAmount)
+    			};
+    			ConsolidatedListsReportData consolidatedListsReportData = new ConsolidatedListsReportData();
+    			consolidatedListsReportData.CompanyName = (string)(((dynamic)company)?.legal_name ?? "");
+    			consolidatedListsReportData.BranchName = "";
+    			consolidatedListsReportData.CompanyAddress = (string)(((dynamic)company)?.address_line1 ?? "");
+    			consolidatedListsReportData.CompanyContactNo = (string)(((dynamic)company)?.contact_number ?? "");
+    			consolidatedListsReportData.CompanyEmail = (string)(((dynamic)company)?.contact_email ?? "");
+    			consolidatedListsReportData.FromDate = fromDate;
+    			consolidatedListsReportData.ToDate = toDate;
+    			consolidatedListsReportData.FilterType = typeFilter;
+    			consolidatedListsReportData.Summary = summary;
+    			consolidatedListsReportData.Rows = rows;
+    			return consolidatedListsReportData;
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("Error in ReportClass.GetConsolidatedListsDataAsync: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string> ConsolidatedListsReportPDF(DateTime fromDate, DateTime toDate, string tenant_code, string? type = "ALL", string? search = null, bool? isletterhead = false)
+    	{
+    		try
+    		{
+    			ConsolidatedListsReportData reportData = await GetConsolidatedListsDataAsync(tenant_code, fromDate, toDate, type, search);
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			LabSettingModel.lab_settings lsConfig = await db.QueryFirstOrDefaultAsync<LabSettingModel.lab_settings>("SELECT * FROM lab_settings WHERE tenant_code = @tenant_code AND COALESCE(deleted, false) = false ORDER BY bh_code LIMIT 1", new { tenant_code });
+    			byte[] headerImage = null;
+    			byte[] footerImage = null;
+    			byte[] logoImage = null;
+    			if (lsConfig != null)
+    			{
+    				string hKey = ((!string.IsNullOrWhiteSpace(lsConfig.header_path)) ? lsConfig.header_path : lsConfig.header_image_path);
+    				string fKey = ((!string.IsNullOrWhiteSpace(lsConfig.footer_path)) ? lsConfig.footer_path : lsConfig.footer_image_path);
+    				if (!string.IsNullOrWhiteSpace(hKey))
+    				{
+    					try
+    					{
+    						(byte[] Data, string ContentType, string FileName)? hRes = await _s3Service.DownloadAsync(hKey);
+    						if (hRes.HasValue)
+    						{
+    							headerImage = hRes.Value.Data;
+    						}
+    					}
+    					catch
+    					{
+    					}
+    				}
+    				if (!string.IsNullOrWhiteSpace(fKey))
+    				{
+    					try
+    					{
+    						(byte[] Data, string ContentType, string FileName)? fRes = await _s3Service.DownloadAsync(fKey);
+    						if (fRes.HasValue)
+    						{
+    							footerImage = fRes.Value.Data;
+    						}
+    					}
+    					catch
+    					{
+    					}
+    				}
+    			}
+    			ConsolidatedListsReportRequest payload = new ConsolidatedListsReportRequest
+    			{
+    				ReportData = reportData,
+    				IsLetterhead = (isletterhead == true),
+    				HeaderImage = headerImage,
+    				FooterImage = footerImage,
+    				LogoImage = logoImage,
+    				show_header_footer_image = true,
+    				TenantId = tenant_code
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			string json = JsonSerializer.Serialize(payload);
+    			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+    			HttpResponseMessage response = await client.PostAsync("/api/ConsolidatedListsReport/getconsolidatedlists", content);
+    			response.EnsureSuccessStatusCode();
+    			return await response.Content.ReadAsStringAsync();
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("Error in ReportClass.ConsolidatedListsReportPDF: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public static string FormatPatientAge(string? rawAge)
+    	{
+    		if (string.IsNullOrWhiteSpace(rawAge))
+    		{
+    			return "0 Y";
+    		}
+    		string text = rawAge.Trim();
+    		int result = 0;
+    		int result2 = 0;
+    		int result3 = 0;
+    		bool flag = false;
+    		bool flag2 = false;
+    		bool flag3 = false;
+    		Match match = Regex.Match(text, "(\\d+)\\s*Y", RegexOptions.IgnoreCase);
+    		if (match.Success && int.TryParse(match.Groups[1].Value, out result))
+    		{
+    			flag = true;
+    		}
+    		Match match2 = Regex.Match(text, "(\\d+)\\s*M", RegexOptions.IgnoreCase);
+    		if (match2.Success && int.TryParse(match2.Groups[1].Value, out result2))
+    		{
+    			flag2 = true;
+    		}
+    		Match match3 = Regex.Match(text, "(\\d+)\\s*D", RegexOptions.IgnoreCase);
+    		if (match3.Success && int.TryParse(match3.Groups[1].Value, out result3))
+    		{
+    			flag3 = true;
+    		}
+    		if (flag | flag2 | flag3)
+    		{
+    			if (result > 0)
+    			{
+    				return $"{result} Y";
+    			}
+    			if (result2 > 0)
+    			{
+    				return $"{result2} M";
+    			}
+    			if (result3 > 0)
+    			{
+    				return $"{result3} D";
+    			}
+    			return "0 Y";
+    		}
+    		if (int.TryParse(text, out var result4))
+    		{
+    			return (result4 > 0) ? $"{result4} Y" : "0 Y";
+    		}
+    		return text;
+    	}
+    
+    	public async Task<List<ItemSalesReportSearchItemDto>> GetItemsForSalesReport(string tenantcode, string? search = null)
+    	{
+    		string inventoryConn = _config.GetConnectionString("inventory_conn");
+    		using IDbConnection db = new NpgsqlConnection(inventoryConn);
+    		string sql = "\r\n                SELECT \r\n                    im.itemcode,\r\n                    im.itemname,\r\n                    im.drugname,\r\n                    im.packaging,\r\n                    COALESCE(NULLIF(im.packsize, 0), 1) AS packsize,\r\n                    COALESCE(im.mrp, 0) AS mrp,\r\n                    COALESCE(im.salesrate, 0) AS salesrate,\r\n                    COALESCE(im.currentstock, 0) AS currentstock\r\n                FROM public.item_master im\r\n                WHERE (im.tenantcode::text = @tenantcode::text OR TRIM(im.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM im.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))\r\n                  AND COALESCE(im.deleted, false) = false\r\n                  AND (\r\n                      @search::text IS NULL OR @search::text = ''\r\n                      OR im.itemname ILIKE '%' || @search::text || '%'\r\n                      OR im.drugname ILIKE '%' || @search::text || '%'\r\n                      OR im.itemcode::text = @search::text\r\n                  )\r\n                ORDER BY im.itemname ASC\r\n                LIMIT 100;";
+    		return (await db.QueryAsync<ItemSalesReportSearchItemDto>(sql, new
+    		{
+    			tenantcode = tenantcode,
+    			search = search?.Trim()
+    		})).ToList();
+    	}
+    
+    	public async Task<ItemSalesReportResponse?> GetItemPatientSalesReport(long itemcode, DateTime? fromdate, DateTime? todate, string? batchno, string? salestype, long? warehousecode, string tenantcode)
+    	{
+    		string inventoryConn = _config.GetConnectionString("inventory_conn");
+    		using IDbConnection db = new NpgsqlConnection(inventoryConn);
+    		string whCodeStr = ((warehousecode.HasValue && warehousecode.Value > 0) ? warehousecode.Value.ToString() : null);
+    		string itemSql = "\r\n                SELECT \r\n                    im.itemcode,\r\n                    im.itemname,\r\n                    im.drugname,\r\n                    im.packaging,\r\n                    COALESCE(NULLIF(im.packsize, 0), 1) AS packsize,\r\n                    COALESCE(im.mrp, 0) AS mrp,\r\n                    COALESCE(im.salesrate, 0) AS salesrate,\r\n                    COALESCE(im.purchaserate, 0) AS purchaserate,\r\n                    COALESCE((\r\n                        SELECT SUM(sm.closingstock)\r\n                        FROM public.stock_master sm\r\n                        WHERE sm.itemcode = im.itemcode \r\n                          AND (sm.tenantcode::text = im.tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(im.tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM im.tenantcode::text)) \r\n                          AND COALESCE(sm.deleted, false) = false\r\n                          AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text)\r\n                    ), im.currentstock, 0) AS currentstock,\r\n                    COALESCE(im.gstpercentage, 0) AS gstpercentage\r\n                FROM public.item_master im\r\n                WHERE im.itemcode = @itemcode\r\n                  AND (im.tenantcode::text = @tenantcode::text OR TRIM(im.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM im.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))\r\n                  AND COALESCE(im.deleted, false) = false;";
+    		DynamicParameters itemParams = new DynamicParameters();
+    		itemParams.Add("itemcode", itemcode, DbType.Int64);
+    		itemParams.Add("tenantcode", tenantcode, DbType.String);
+    		itemParams.Add("warehousecode", whCodeStr, DbType.String);
+    		ItemSalesReportItemHeader item = await db.QueryFirstOrDefaultAsync<ItemSalesReportItemHeader>(itemSql, itemParams);
+    		if (item == null)
+    		{
+    			return null;
+    		}
+    		DateTime? fromUtc = fromdate?.Date;
+    		DateTime? toUtc = todate?.Date.AddDays(1.0).AddSeconds(-1.0);
+    		DynamicParameters p = new DynamicParameters();
+    		p.Add("itemcode", itemcode, DbType.Int64);
+    		p.Add("tenantcode", tenantcode, DbType.String);
+    		p.Add("batchno", string.IsNullOrWhiteSpace(batchno) ? null : batchno.Trim(), DbType.String);
+    		p.Add("salestype", (string.IsNullOrWhiteSpace(salestype) || salestype.Equals("ALL", StringComparison.OrdinalIgnoreCase)) ? null : salestype.Trim(), DbType.String);
+    		p.Add("warehousecode", whCodeStr, DbType.String);
+    		p.Add("fromdate", fromUtc, DbType.DateTime);
+    		p.Add("todate", toUtc, DbType.DateTime);
+    		decimal openingBalance;
+    		if (fromUtc.HasValue)
+    		{
+    			string openSql = "\r\n                    SELECT \r\n                        COALESCE((\r\n                            SELECT SUM(sm.openingstock)\r\n                            FROM public.stock_master sm\r\n                            WHERE sm.itemcode = @itemcode \r\n                              AND (sm.tenantcode::text = @tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))\r\n                              AND COALESCE(sm.deleted, false) = false\r\n                              AND (@batchno::text IS NULL OR sm.batchno = @batchno::text)\r\n                              AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text)\r\n                        ), 0)\r\n                        +\r\n                        COALESCE((\r\n                            SELECT SUM(pd.quantity + COALESCE(pd.freequantity, 0))\r\n                            FROM public.purchase_detail pd\r\n                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode::text = pd.tenantcode::text\r\n                            WHERE pd.itemcode = @itemcode AND (pd.tenantcode::text = @tenantcode::text OR TRIM(pd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM pd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(pm.deleted, false) = false\r\n                              AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)\r\n                              AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)\r\n                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) < @fromdate::timestamp\r\n                        ), 0)\r\n                        +\r\n                        COALESCE((\r\n                            SELECT SUM(COALESCE(srm.totalqty, srm.returnqty, 0))\r\n                            FROM public.sales_return_master srm\r\n                            LEFT JOIN public.sales_master sm ON sm.salescode = srm.salescode AND sm.tenantcode::text = srm.tenantcode::text\r\n                            WHERE srm.itemcode = @itemcode AND (srm.tenantcode::text = @tenantcode::text OR TRIM(srm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM srm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(srm.deleted, false) = false\r\n                              AND (@batchno::text IS NULL OR srm.batchno = @batchno::text)\r\n                              AND (@warehousecode::text IS NULL OR srm.warehousecode IS NULL OR srm.warehousecode::text = @warehousecode::text)\r\n                              AND (\r\n                                  @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'\r\n                                  OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))\r\n                                  OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))\r\n                                  OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype) = ''))\r\n                                  OR UPPER(TRIM(COALESCE(sm.salestype,''))) = UPPER(TRIM(@salestype))\r\n                              )\r\n                              AND COALESCE(srm.createddate, sm.billdate) < @fromdate::timestamp\r\n                        ), 0)\r\n                        -\r\n                        COALESCE((\r\n                            SELECT SUM(sd.quantity)\r\n                            FROM public.sales_detail sd\r\n                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode::text = sd.tenantcode::text\r\n                            WHERE sd.itemcode = @itemcode AND (sd.tenantcode::text = @tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(sm.deleted, false) = false\r\n                              AND (@batchno::text IS NULL OR sd.batchno = @batchno::text)\r\n                              AND (\r\n                                  @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'\r\n                                  OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))\r\n                                  OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))\r\n                                  OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype) = ''))\r\n                                  OR UPPER(TRIM(COALESCE(sm.salestype,''))) = UPPER(TRIM(@salestype))\r\n                              )\r\n                              AND (@warehousecode::text IS NULL OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode::text = @warehousecode::text)\r\n                              AND COALESCE(sm.billdate, sm.invoicedate, sm.createddate) < @fromdate::timestamp\r\n                        ), 0);";
+    			openingBalance = await db.ExecuteScalarAsync<decimal>(openSql, p);
+    		}
+    		else
+    		{
+    			string openInitSql = "\r\n                    SELECT COALESCE(SUM(sm.openingstock), 0)\r\n                    FROM public.stock_master sm\r\n                    WHERE sm.itemcode = @itemcode \r\n                      AND (sm.tenantcode::text = @tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))\r\n                      AND COALESCE(sm.deleted, false) = false\r\n                      AND (@batchno::text IS NULL OR sm.batchno = @batchno::text)\r\n                      AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text);";
+    			openingBalance = await db.ExecuteScalarAsync<decimal>(openInitSql, p);
+    		}
+    		string transSql = "\r\n                SELECT * FROM (\r\n                    -- 1. Patient Sales (ISSUE)\r\n                    SELECT \r\n                        COALESCE(\r\n                            CASE \r\n                                WHEN sm.createddate IS NOT NULL AND sm.createddate::time <> '00:00:00'::time THEN \r\n                                    (COALESCE(sm.billdate::date, sm.createddate::date) + sm.createddate::time)::timestamp\r\n                                WHEN sm.modifieddate IS NOT NULL AND sm.modifieddate::time <> '00:00:00'::time THEN \r\n                                    (COALESCE(sm.billdate::date, sm.modifieddate::date) + sm.modifieddate::time)::timestamp\r\n                                WHEN sm.billdate IS NOT NULL AND sm.billdate::time <> '00:00:00'::time THEN\r\n                                    sm.billdate::timestamp\r\n                                ELSE\r\n                                    COALESCE(sm.billdate, sm.createddate, sm.invoicedate)::timestamp\r\n                            END,\r\n                            sm.billdate::timestamp\r\n                        ) AS trans_date,\r\n                        COALESCE(sm.billno, sm.invoiceno, sm.salescode::text) AS bill_no,\r\n                        'SALES' AS transaction_type,\r\n                        'ISSUE' AS movement_type,\r\n                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), CASE WHEN sm.customercode IS NOT NULL THEN 'Customer #' || sm.customercode::text ELSE NULL END, 'Cash Customer') AS particulars,\r\n                        COALESCE(NULLIF(sm.patientid::text, ''), sm.customercode::text, '') AS patient_id,\r\n                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), 'Cash Customer') AS patient_name,\r\n                        COALESCE(sm.mobileno::text, '') AS mobile_no,\r\n                        COALESCE(sm.consultant::text, '') AS doctor_name,\r\n                        UPPER(COALESCE(NULLIF(TRIM(sm.salestype::text), ''), 'COUNTER')) AS sales_type,\r\n                        sd.batchno AS batch_no,\r\n                        sd.expirydate AS expiry_date,\r\n                        0::numeric AS receive_qty,\r\n                        COALESCE(sd.quantity, 0)::numeric AS issue_qty,\r\n                        COALESCE(sd.rate, 0)::numeric AS rate,\r\n                        COALESCE(sd.totalamount, sd.amount, (COALESCE(sd.rate,0) * COALESCE(sd.quantity,0)))::numeric AS total_amount\r\n                    FROM public.sales_detail sd\r\n                    JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode::text = sd.tenantcode::text\r\n                    WHERE sd.itemcode = @itemcode\r\n                      AND (sd.tenantcode::text = @tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))\r\n                      AND COALESCE(sm.deleted, false) = false\r\n                      AND (@batchno::text IS NULL OR sd.batchno = @batchno::text)\r\n                      AND (\r\n                          @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'\r\n                          OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))\r\n                          OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))\r\n                          OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype::text) = ''))\r\n                          OR UPPER(TRIM(COALESCE(sm.salestype,'')::text)) = UPPER(TRIM(@salestype))\r\n                      )\r\n                      AND (@warehousecode::text IS NULL OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode::text = @warehousecode::text)\r\n                      AND (@fromdate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) >= @fromdate::timestamp)\r\n                      AND (@todate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) <= @todate::timestamp)\r\n\r\n                    UNION ALL\r\n\r\n                    -- 2. Sales Returns from Patients (RECEIVE)\r\n                    SELECT \r\n                        COALESCE(\r\n                            CASE \r\n                                WHEN srm.createddate IS NOT NULL AND srm.createddate::time <> '00:00:00'::time THEN \r\n                                    (COALESCE(srm.createddate::date, sm.billdate::date) + srm.createddate::time)::timestamp\r\n                                WHEN sm.createddate IS NOT NULL AND sm.createddate::time <> '00:00:00'::time THEN \r\n                                    (COALESCE(srm.createddate::date, sm.billdate::date) + sm.createddate::time)::timestamp\r\n                                ELSE\r\n                                    COALESCE(srm.createddate, sm.billdate, sm.createddate)::timestamp\r\n                            END,\r\n                            srm.createddate::timestamp\r\n                        ) AS trans_date,\r\n                        COALESCE(sm.billno, 'RET-' || srm.salesreturncode::text) AS bill_no,\r\n                        'SALES RETURN' AS transaction_type,\r\n                        'RECEIVE' AS movement_type,\r\n                        'Return - ' || COALESCE(NULLIF(TRIM(sm.patientname::text), ''), CASE WHEN srm.customercode IS NOT NULL THEN 'Customer #' || srm.customercode::text WHEN sm.customercode IS NOT NULL THEN 'Customer #' || sm.customercode::text ELSE NULL END, 'Cash Customer') AS particulars,\r\n                        COALESCE(NULLIF(sm.patientid::text, ''), srm.customercode::text, sm.customercode::text, '') AS patient_id,\r\n                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), 'Cash Customer') AS patient_name,\r\n                        COALESCE(sm.mobileno::text, '') AS mobile_no,\r\n                        COALESCE(sm.consultant::text, '') AS doctor_name,\r\n                        UPPER(COALESCE(NULLIF(TRIM(sm.salestype::text), ''), 'COUNTER')) AS sales_type,\r\n                        srm.batchno AS batch_no,\r\n                        sd.expirydate AS expiry_date,\r\n                        COALESCE(srm.totalqty, srm.returnqty, 0)::numeric AS receive_qty,\r\n                        0::numeric AS issue_qty,\r\n                        COALESCE(srm.rate, sd.rate, 0)::numeric AS rate,\r\n                        -(COALESCE(srm.amount, srm.refundamount, (COALESCE(srm.rate,0) * COALESCE(srm.totalqty,0))))::numeric AS total_amount\r\n                    FROM public.sales_return_master srm\r\n                    LEFT JOIN public.sales_detail sd ON sd.salesdetailcode = srm.salesdetailcode AND (sd.tenantcode::text = srm.tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(srm.tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))\r\n                    LEFT JOIN public.sales_master sm ON sm.salescode = srm.salescode AND (sm.tenantcode::text = srm.tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(srm.tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))\r\n                    WHERE srm.itemcode = @itemcode\r\n                      AND (srm.tenantcode::text = @tenantcode::text OR TRIM(srm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM srm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))\r\n                      AND COALESCE(srm.deleted, false) = false\r\n                      AND (@batchno::text IS NULL OR srm.batchno = @batchno::text)\r\n                      AND (\r\n                          @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'\r\n                          OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))\r\n                          OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))\r\n                          OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype::text) = ''))\r\n                          OR UPPER(TRIM(COALESCE(sm.salestype,'')::text)) = UPPER(TRIM(@salestype))\r\n                      )\r\n                      AND (@warehousecode::text IS NULL OR srm.warehousecode IS NULL OR srm.warehousecode::text = @warehousecode::text)\r\n                      AND (@fromdate::timestamp IS NULL OR COALESCE(srm.createddate, sm.billdate, sm.createddate) >= @fromdate::timestamp)\r\n                      AND (@todate::timestamp IS NULL OR COALESCE(srm.createddate, sm.billdate, sm.createddate) <= @todate::timestamp)\r\n\r\n                    UNION ALL\r\n\r\n                    -- 3. Purchases from Suppliers (RECEIVE)\r\n                    SELECT \r\n                        COALESCE(\r\n                            CASE \r\n                                WHEN pm.createddate IS NOT NULL AND pm.createddate::time <> '00:00:00'::time THEN \r\n                                    (COALESCE(pm.billdate::date, pm.createddate::date) + pm.createddate::time)::timestamp\r\n                                WHEN pm.billdate IS NOT NULL AND pm.billdate::time <> '00:00:00'::time THEN\r\n                                    pm.billdate::timestamp\r\n                                ELSE\r\n                                    COALESCE(pm.billdate, pm.invoicedate, pm.createddate)::timestamp\r\n                            END,\r\n                            pm.billdate::timestamp\r\n                        ) AS trans_date,\r\n                        COALESCE(pm.invoiceno, pm.billno, pm.purchasecode::text) AS bill_no,\r\n                        'PURCHASE' AS transaction_type,\r\n                        'RECEIVE' AS movement_type,\r\n                        COALESCE(vm.vendorname, 'Supplier Purchase') AS particulars,\r\n                        '' AS patient_id,\r\n                        '' AS patient_name,\r\n                        COALESCE(vm.phonenumber::text, '') AS mobile_no,\r\n                        '' AS doctor_name,\r\n                        'PURCHASE' AS sales_type,\r\n                        pd.batchno AS batch_no,\r\n                        pd.expirydate AS expiry_date,\r\n                        (COALESCE(pd.quantity, 0) + COALESCE(pd.freequantity, 0))::numeric AS receive_qty,\r\n                        0::numeric AS issue_qty,\r\n                        COALESCE(pd.rate, 0)::numeric AS rate,\r\n                        COALESCE(pd.totalamount, pd.amount, (COALESCE(pd.rate,0) * COALESCE(pd.quantity,0)))::numeric AS total_amount\r\n                    FROM public.purchase_detail pd\r\n                    JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode::text = pd.tenantcode::text\r\n                    LEFT JOIN public.vendor_master vm ON vm.vendorcode = pm.vendorcode AND vm.tenantcode::text = pm.tenantcode::text\r\n                    WHERE pd.itemcode = @itemcode\r\n                      AND (pd.tenantcode::text = @tenantcode::text OR TRIM(pd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM pd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))\r\n                      AND COALESCE(pm.deleted, false) = false\r\n                      AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)\r\n                      AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)\r\n                      AND (@salestype IS NULL) -- Purchases not filtered out by OP/IP\r\n                      AND (@fromdate::timestamp IS NULL OR COALESCE(pm.billdate, pm.invoicedate, pm.createddate) >= @fromdate::timestamp)\r\n                      AND (@todate::timestamp IS NULL OR COALESCE(pm.billdate, pm.invoicedate, pm.createddate) <= @todate::timestamp)\r\n                ) raw_trans\r\n                ORDER BY trans_date ASC, bill_no ASC;";
+    		List<ItemSalesReportRowDto> transactions = (await db.QueryAsync<ItemSalesReportRowDto>(transSql, p)).ToList();
+    		decimal runningBalance = openingBalance;
+    		decimal totalReceived = 0m;
+    		decimal totalIssued = 0m;
+    		decimal totalSalesAmount = 0m;
+    		foreach (ItemSalesReportRowDto row in transactions)
+    		{
+    			runningBalance = (row.balance_qty = runningBalance + row.receive_qty - row.issue_qty);
+    			totalReceived += row.receive_qty;
+    			totalIssued += row.issue_qty;
+    			if (row.transaction_type == "SALES")
+    			{
+    				totalSalesAmount += row.total_amount;
+    			}
+    			else if (row.transaction_type == "SALES RETURN")
+    			{
+    				totalSalesAmount += row.total_amount;
+    			}
+    		}
+    		return new ItemSalesReportResponse
+    		{
+    			Item = item,
+    			Summary = new ItemSalesReportSummary
+    			{
+    				opening_balance = openingBalance,
+    				total_received = totalReceived,
+    				total_issued = totalIssued,
+    				closing_balance = runningBalance,
+    				total_sales_amount = totalSalesAmount
+    			},
+    			Transactions = transactions
+    		};
+    	}
+    
+    	public async Task<string?> GetItemPatientSalesReportPDF(long itemcode, DateTime? fromdate, DateTime? todate, string? batchno, string? salestype, long? warehousecode, string tenant_code)
+    	{
+    		try
+    		{
+    			ItemSalesReportResponse data = await GetItemPatientSalesReport(itemcode, fromdate, todate, batchno, salestype, warehousecode, tenant_code);
+    			if (data == null)
+    			{
+    				return null;
+    			}
+    			warehouse_master warehouse = new warehouse_master();
+    			if (warehousecode.HasValue && warehousecode.Value > 0)
+    			{
+    				using IDbConnection dbInv = new NpgsqlConnection(_config.GetConnectionString("inventory_conn"));
+    				string sqlWh = "SELECT * FROM public.warehouse_master WHERE warehousecode = @warehousecode LIMIT 1";
+    				warehouse = (await dbInv.QueryFirstOrDefaultAsync<warehouse_master>(sqlWh, new { warehousecode })) ?? new warehouse_master();
+    			}
+    			object companyInfo = null;
+    			byte[] logoImage = null;
+    			using (IDbConnection db = new NpgsqlConnection(_conn))
+    			{
+    				string sqlCompany = "SELECT * FROM mastertenant.tenants WHERE (tenant_code::text = @tenant_code::text OR TRIM(tenant_code::text) = TRIM(@tenant_code::text) OR TRIM(LEADING '0' FROM tenant_code::text) = TRIM(LEADING '0' FROM @tenant_code::text)) LIMIT 1";
+    				companyInfo = await db.QueryFirstOrDefaultAsync(sqlCompany, new { tenant_code });
+    				try
+    				{
+    					string sqlLogo = "SELECT file_data FROM mastertenant.upload_file WHERE (tenant_code::text = @tenant_code::text OR TRIM(tenant_code::text) = TRIM(@tenant_code::text) OR TRIM(LEADING '0' FROM tenant_code::text) = TRIM(LEADING '0' FROM @tenant_code::text)) AND is_deleted = false ORDER BY id DESC LIMIT 1";
+    					logoImage = await db.QueryFirstOrDefaultAsync<byte[]>(sqlLogo, new { tenant_code });
+    				}
+    				catch
+    				{
+    				}
+    			}
+    			int sno = 1;
+    			ItemPatientSalesReportPdfModel reportModel = new ItemPatientSalesReportPdfModel
+    			{
+    				Header = new ItemSalesReportHeaderInfo
+    				{
+    					CompanyName = ((dynamic)companyInfo)?.legal_name,
+    					BranchName = (warehouse.warehousename ?? ((dynamic)companyInfo)?.legal_name),
+    					CompanyAddress = ((dynamic)companyInfo)?.address_line1,
+    					CompanyContactNo = ((dynamic)companyInfo)?.contact_number,
+    					CompanyEmail = ((dynamic)companyInfo)?.contact_email,
+    					LogoImage = logoImage,
+    					PharmacyName = ((dynamic)companyInfo)?.legal_name,
+    					LicenseNo = warehouse.pharmacyregistrationno,
+    					PharmacyRCNo = warehouse.pharmacyregistrationno,
+    					GSTNo = warehouse.gstno,
+    					MSMENo = warehouse.msmeno,
+    					Address = ((dynamic)companyInfo)?.address_line1,
+    					Branch = warehouse.warehousename,
+    					WarehouseCode = warehouse.warehousecode,
+    					PeriodFrom = (fromdate ?? DateTime.Today.AddMonths(-1)),
+    					PeriodTo = (todate ?? DateTime.Today),
+    					GeneratedDate = DateTime.Now,
+    					ItemCode = data.Item.itemcode,
+    					ItemName = data.Item.itemname,
+    					DrugName = data.Item.drugname,
+    					Packaging = data.Item.packaging,
+    					PackSize = data.Item.packsize,
+    					Mrp = data.Item.mrp,
+    					SalesRate = data.Item.salesrate,
+    					PurchaseRate = data.Item.purchaserate,
+    					CurrentStock = data.Item.currentstock,
+    					GstPercentage = data.Item.gstpercentage
+    				},
+    				Summary = new ItemSalesReportSummaryInfo
+    				{
+    					OpeningBalance = data.Summary.opening_balance,
+    					TotalReceived = data.Summary.total_received,
+    					TotalIssued = data.Summary.total_issued,
+    					ClosingBalance = data.Summary.closing_balance,
+    					TotalSalesAmount = data.Summary.total_sales_amount
+    				},
+    				Transactions = data.Transactions.Select((ItemSalesReportRowDto t) => new ItemSalesReportRowInfo
+    				{
+    					SNo = sno++,
+    					TransDate = t.trans_date,
+    					BillNo = t.bill_no,
+    					TransactionType = t.transaction_type,
+    					MovementType = t.movement_type,
+    					Particulars = t.particulars,
+    					PatientId = t.patient_id,
+    					PatientName = t.patient_name,
+    					MobileNo = t.mobile_no,
+    					DoctorName = t.doctor_name,
+    					SalesType = t.sales_type,
+    					BatchNo = t.batch_no,
+    					ExpiryDate = t.expiry_date,
+    					ReceiveQty = t.receive_qty,
+    					IssueQty = t.issue_qty,
+    					BalanceQty = t.balance_qty,
+    					Rate = t.rate,
+    					TotalAmount = t.total_amount
+    				}).ToList()
+    			};
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			string json = JsonSerializer.Serialize(reportModel);
+    			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+    			HttpResponseMessage response = await client.PostAsync("/api/ItemPatientSalesReport/getitempatientsalesreport", content);
+    			if (!response.IsSuccessStatusCode)
+    			{
+    				string error = await response.Content.ReadAsStringAsync();
+    				throw new Exception($"Report server error {response.StatusCode}: {error}");
+    			}
+    			return (await response.Content.ReadAsStringAsync()).Trim('"');
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("GetItemPatientSalesReportPDF Exception: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string> GetAccountClosureReportPDF(DateTime fromdate, DateTime todate, string tenant_code, string? dept = "all", int? branchcode = null, bool? isletterhead = false)
+    	{
+    		try
+    		{
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			DateTime fromDateOnly = fromdate.Date;
+    			DateTime toDateOnly = todate.Date.AddDays(1.0).AddTicks(-1L);
+    			dynamic companyInfo = await db.QueryFirstOrDefaultAsync<object>("SELECT t.legal_name, bm.name AS branch_name,\r\n                             CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS address,\r\n                             t.contact_number, t.contact_email, t.logo_url\r\n                      FROM mastertenant.tenants t\r\n                      LEFT JOIN mastertenant.branch_master bm ON bm.tenant_code = t.tenant_code AND (bm.bh_code = @branchcode OR @branchcode IS NULL)\r\n                      WHERE t.tenant_code = @tenant_code LIMIT 1", new { tenant_code, branchcode });
+    			byte[] logoBytes = null;
+    			if (!string.IsNullOrWhiteSpace((string)companyInfo?.logo_url))
+    			{
+    				try
+    				{
+    					string lUrl = companyInfo.logo_url;
+    					if (File.Exists(lUrl))
+    					{
+    						logoBytes = await File.ReadAllBytesAsync(lUrl);
+    					}
+    				}
+    				catch
+    				{
+    				}
+    			}
+    			AccountClosureReportRequest reportModel = new AccountClosureReportRequest
+    			{
+    				tenant_code = tenant_code,
+    				fromdate = fromdate,
+    				todate = todate,
+    				dept = (dept ?? "all"),
+    				branchcode = branchcode,
+    				BranchName = companyInfo?.branch_name,
+    				CompanyName = companyInfo?.legal_name,
+    				CompanyAddress = companyInfo?.address,
+    				CompanyContactNo = companyInfo?.contact_number,
+    				CompanyEmail = companyInfo?.contact_email,
+    				LogoImage = logoBytes
+    			};
+    			object opStats = await db.QueryFirstOrDefaultAsync<object>("SELECT \r\n                        COUNT(*)::int AS op_total,\r\n                        COUNT(CASE WHEN LOWER(COALESCE(visit_type, '')) = 'new' THEN 1 END)::int AS op_new,\r\n                        COUNT(CASE WHEN LOWER(COALESCE(visit_type, '')) != 'new' THEN 1 END)::int AS op_revisit\r\n                      FROM op_registration\r\n                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND visit_date >= @fromDateOnly::date AND visit_date <= @toDateOnly::date\r\n                        AND COALESCE(isdeleted, false) = false", new { tenant_code, fromDateOnly, toDateOnly });
+    			object ipStats = await db.QueryFirstOrDefaultAsync<object>("SELECT \r\n                        COUNT(*)::int AS ip_admit,\r\n                        COUNT(CASE WHEN dischargedate IS NOT NULL AND dischargedate >= @fromdate AND dischargedate <= @todate THEN 1 END)::int AS ip_discharges,\r\n                        COUNT(CASE WHEN admitdate <= @todate AND (dischargedate IS NULL OR dischargedate > @todate) THEN 1 END)::int AS ip_active\r\n                      FROM ip_registration\r\n                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND admitdate >= @fromdate AND admitdate <= @todate\r\n                        AND COALESCE(isdeleted, false) = false", new { tenant_code, fromdate, todate });
+    			object hospCharges = await db.QueryFirstOrDefaultAsync<object>("SELECT \r\n                        COALESCE(SUM(CASE WHEN entrytype IN ('TOKEN', 'REGISTRATION') THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS token_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype = 'CONSULTATION' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS consult_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype = 'SERVICE' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS service_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype = 'DRESSING' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS dressing_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype = 'OBSERVATION' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS observe_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype = 'ROOMRENT' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS room_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype IN ('IP_SERVICE', 'NURSING') THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS nursing_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype LIKE 'OT_%' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS procedure_amt,\r\n                        COALESCE(SUM(CASE WHEN entrytype NOT IN ('TOKEN', 'REGISTRATION', 'CONSULTATION', 'SERVICE', 'DRESSING', 'OBSERVATION', 'ROOMRENT', 'IP_SERVICE', 'NURSING') AND entrytype NOT LIKE 'OT_%' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS other_amt,\r\n                        COALESCE(SUM(COALESCE(amount, 0)), 0)::float8 AS gross_amt,\r\n                        COALESCE(SUM(COALESCE(discount, 0) + COALESCE(charityamount, 0)), 0)::float8 AS conc_amt,\r\n                        COALESCE(SUM(CASE WHEN billedstatus = true THEN COALESCE(billedamount, amount, 0) ELSE 0 END), 0)::float8 AS collected_on_bill\r\n                      FROM unbilledcharges\r\n                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND chargedate >= @fromdate AND chargedate <= @todate", new { tenant_code, fromdate, todate });
+    			object hospReceipts = await db.QueryFirstOrDefaultAsync<object>("SELECT \r\n                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE', 'Patient Advance') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS adv_collected,\r\n                        COALESCE(SUM(COALESCE(amountadjusted, 0)), 0)::float8 AS adv_adjusted,\r\n                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE_REFUND', 'Patient Refund', 'ADVANCE_REVERT') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS refunds,\r\n                        COALESCE(SUM(CASE WHEN receipttype IN ('DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS due_collected\r\n                      FROM receipt_master\r\n                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND receiptdate >= @fromdate AND receiptdate <= @todate\r\n                        AND COALESCE(isdeleted, false) = false", new { tenant_code, fromdate, todate });
+    			HospitalClosureDto hosp = reportModel.Hospital;
+    			hosp.OpVisitsCount = (int)(((dynamic)opStats)?.op_total ?? ((object)0));
+    			hosp.OpNewCount = (int)(((dynamic)opStats)?.op_new ?? ((object)0));
+    			hosp.OpRevisitCount = (int)(((dynamic)opStats)?.op_revisit ?? ((object)0));
+    			hosp.IpAdmissionsCount = (int)(((dynamic)ipStats)?.ip_admit ?? ((object)0));
+    			hosp.IpDischargesCount = (int)(((dynamic)ipStats)?.ip_discharges ?? ((object)0));
+    			hosp.IpActiveCount = (int)(((dynamic)ipStats)?.ip_active ?? ((object)0));
+    			hosp.OpTokenBilled = (double)(((dynamic)hospCharges)?.token_amt ?? ((object)0));
+    			hosp.OpConsultationBilled = (double)(((dynamic)hospCharges)?.consult_amt ?? ((object)0));
+    			hosp.OpServiceBilled = (double)(((dynamic)hospCharges)?.service_amt ?? ((object)0));
+    			hosp.OpDressingBilled = (double)(((dynamic)hospCharges)?.dressing_amt ?? ((object)0));
+    			hosp.OpObservationBilled = (double)(((dynamic)hospCharges)?.observe_amt ?? ((object)0));
+    			hosp.IpRoomBedBilled = (double)(((dynamic)hospCharges)?.room_amt ?? ((object)0));
+    			hosp.IpNursingBilled = (double)(((dynamic)hospCharges)?.nursing_amt ?? ((object)0));
+    			hosp.IpProcedureBilled = (double)(((dynamic)hospCharges)?.procedure_amt ?? ((object)0));
+    			hosp.IpOtherBilled = (double)(((dynamic)hospCharges)?.other_amt ?? ((object)0));
+    			hosp.GrossBilledAmount = (double)(((dynamic)hospCharges)?.gross_amt ?? ((object)0));
+    			hosp.ConcessionsAmount = (double)(((dynamic)hospCharges)?.conc_amt ?? ((object)0));
+    			hosp.NetBilledAmount = Math.Max(0.0, hosp.GrossBilledAmount - hosp.ConcessionsAmount);
+    			hosp.CollectedOnBill = (double)(((dynamic)hospCharges)?.collected_on_bill ?? ((object)0));
+    			hosp.AdvancesCollected = (double)(((dynamic)hospReceipts)?.adv_collected ?? ((object)0));
+    			hosp.AdvancesAdjusted = (double)(((dynamic)hospReceipts)?.adv_adjusted ?? ((object)0));
+    			hosp.DueCollected = (double)(((dynamic)hospReceipts)?.due_collected ?? ((object)0));
+    			hosp.RefundsGiven = (double)(((dynamic)hospReceipts)?.refunds ?? ((object)0));
+    			hosp.NetCollection = hosp.CollectedOnBill + hosp.AdvancesCollected + hosp.DueCollected - hosp.RefundsGiven;
+    			hosp.PendingDue = Math.Max(0.0, hosp.NetBilledAmount - hosp.CollectedOnBill);
+    			object labStats = await db.QueryFirstOrDefaultAsync<object>("SELECT \r\n                        COUNT(*)::int AS req_count,\r\n                        COUNT(DISTINCT custid)::int AS pat_count,\r\n                        COALESCE(SUM(COALESCE(requestamount, totalamount, 0)), 0)::float8 AS gross_amt,\r\n                        COALESCE(SUM(COALESCE(discountamount, 0) + COALESCE(specialdiscount, 0)), 0)::float8 AS conc_amt,\r\n                        COALESCE(SUM(COALESCE(totalamount, 0)), 0)::float8 AS net_amt,\r\n                        COALESCE(SUM(COALESCE(paidamount, 0)), 0)::float8 AS paid_amt,\r\n                        COALESCE(SUM(GREATEST(0, COALESCE(totalamount, 0) - COALESCE(paidamount, 0))), 0)::float8 AS due_amt\r\n                      FROM lab_request_master\r\n                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND requestdatetime >= @fromdate AND requestdatetime <= @todate\r\n                        AND COALESCE(deleted, false) = false\r\n                        AND (bill_category IS NULL OR bill_category != 'HMS')", new { tenant_code, fromdate, todate });
+    			int testCount = await db.ExecuteScalarAsync<int>("SELECT COUNT(lrd.requestdetailsguid)::int\r\n                      FROM lab_request_details lrd\r\n                      JOIN lab_request_master lrm ON lrm.requestguid = lrd.requestguid\r\n                      WHERE (lrm.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND lrm.requestdatetime >= @fromdate AND lrm.requestdatetime <= @todate\r\n                        AND COALESCE(lrm.deleted, false) = false\r\n                        AND (lrm.bill_category IS NULL OR lrm.bill_category != 'HMS')", new { tenant_code, fromdate, todate });
+    			LabClosureDto lab = reportModel.Lab;
+    			lab.TotalRequestsCount = (int)(((dynamic)labStats)?.req_count ?? ((object)0));
+    			lab.TotalPatientsCount = (int)(((dynamic)labStats)?.pat_count ?? ((object)0));
+    			lab.TotalTestsCount = testCount;
+    			lab.GrossBilledAmount = (double)(((dynamic)labStats)?.gross_amt ?? ((object)0));
+    			lab.ConcessionsAmount = (double)(((dynamic)labStats)?.conc_amt ?? ((object)0));
+    			lab.NetBilledAmount = (double)(((dynamic)labStats)?.net_amt ?? ((object)0));
+    			lab.CollectedOnBill = (double)(((dynamic)labStats)?.paid_amt ?? ((object)0));
+    			lab.DueCreated = (double)(((dynamic)labStats)?.due_amt ?? ((object)0));
+    			lab.DueCollected = 0.0;
+    			lab.RefundsGiven = 0.0;
+    			lab.NetCollection = lab.CollectedOnBill + lab.DueCollected - lab.RefundsGiven;
+    			lab.PendingDue = lab.DueCreated;
+    			object pharmStats = await db.QueryFirstOrDefaultAsync<object>("SELECT \r\n                        COUNT(*)::int AS inv_count,\r\n                        COALESCE(SUM(COALESCE(totalamount, is_totamt, 0)), 0)::float8 AS gross_sales,\r\n                        COALESCE(SUM(COALESCE(salesreturnamount, is_returnamt, 0)), 0)::float8 AS sales_ret,\r\n                        COALESCE(SUM(COALESCE(concamount, 0)), 0)::float8 AS conc_amt,\r\n                        COALESCE(SUM(COALESCE(paidonbill, is_totpaid, 0)), 0)::float8 AS paid_amt\r\n                      FROM item_sales_mst\r\n                      WHERE is_dt >= @fromdate AND is_dt <= @todate\r\n                        AND COALESCE(deleted, false) = false", new { fromdate, todate });
+    			PharmacyClosureDto pharm = reportModel.Pharmacy;
+    			pharm.TotalInvoicesCount = (int)(((dynamic)pharmStats)?.inv_count ?? ((object)0));
+    			pharm.GrossSalesAmount = (double)(((dynamic)pharmStats)?.gross_sales ?? ((object)0));
+    			pharm.SalesReturnAmount = (double)(((dynamic)pharmStats)?.sales_ret ?? ((object)0));
+    			pharm.ConcessionsAmount = (double)(((dynamic)pharmStats)?.conc_amt ?? ((object)0));
+    			pharm.NetSalesAmount = Math.Max(0.0, pharm.GrossSalesAmount - pharm.SalesReturnAmount - pharm.ConcessionsAmount);
+    			pharm.CollectedOnBill = (double)(((dynamic)pharmStats)?.paid_amt ?? ((object)0));
+    			pharm.DueCreated = Math.Max(0.0, pharm.NetSalesAmount - pharm.CollectedOnBill);
+    			pharm.DueCollected = 0.0;
+    			pharm.RefundsGiven = pharm.SalesReturnAmount;
+    			pharm.NetCollection = pharm.CollectedOnBill + pharm.DueCollected - pharm.RefundsGiven;
+    			pharm.PendingDue = pharm.DueCreated;
+    			ConsolidatedClosureSummaryDto cons = reportModel.Consolidated;
+    			cons.TotalFootfall = hosp.OpVisitsCount + hosp.IpAdmissionsCount + lab.TotalRequestsCount + pharm.TotalInvoicesCount;
+    			cons.TotalDischarges = hosp.IpDischargesCount;
+    			cons.TotalGrossBilled = hosp.GrossBilledAmount + lab.GrossBilledAmount + pharm.GrossSalesAmount;
+    			cons.TotalConcessions = hosp.ConcessionsAmount + lab.ConcessionsAmount + pharm.ConcessionsAmount;
+    			cons.TotalNetBilled = hosp.NetBilledAmount + lab.NetBilledAmount + pharm.NetSalesAmount;
+    			cons.TotalCollectedOnBill = hosp.CollectedOnBill + lab.CollectedOnBill + pharm.CollectedOnBill;
+    			cons.TotalAdvancesCollected = hosp.AdvancesCollected;
+    			cons.TotalAdvancesAdjusted = hosp.AdvancesAdjusted;
+    			cons.TotalDueCollected = hosp.DueCollected + lab.DueCollected + pharm.DueCollected;
+    			cons.TotalRefundsGiven = hosp.RefundsGiven + lab.RefundsGiven + pharm.RefundsGiven;
+    			cons.GrandNetCollection = hosp.NetCollection + lab.NetCollection + pharm.NetCollection;
+    			cons.GrandPendingDue = hosp.PendingDue + lab.PendingDue + pharm.PendingDue;
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			string json = JsonSerializer.Serialize(reportModel);
+    			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+    			HttpResponseMessage response = await client.PostAsync("/api/ClosureReport/getaccountclosurereport", content);
+    			if (!response.IsSuccessStatusCode)
+    			{
+    				string error = await response.Content.ReadAsStringAsync();
+    				throw new Exception($"Report server error {response.StatusCode}: {error}");
+    			}
+    			return (await response.Content.ReadAsStringAsync()).Trim('"');
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("GetAccountClosureReportPDF Exception: " + ex2.Message);
+    			throw;
+    		}
+    	}
+    
+    	public async Task<string> GetShiftClosureReportPDF(string? cnttid, DateTime? fromdate, DateTime? todate, int? cntcode, int? bhcode, string tenant_code, bool? isletterhead = false)
+    	{
+    		try
+    		{
+    			using IDbConnection db = new NpgsqlConnection(_conn);
+    			object shift = await db.QueryFirstOrDefaultAsync<object>("SELECT c.*, bm.name AS counter_name, u.name AS cashier_name\r\n                      FROM counter_timing c\r\n                      LEFT JOIN billno_master bm ON bm.cntcode = c.cntcode AND (bm.tenant_code = c.tenant_code OR bm.tenant_code IS NULL)\r\n                      LEFT JOIN mastertenant.user_master u ON u.user_code = c.bhcode\r\n                      WHERE (c.cnttid = @cnttid OR @cnttid IS NULL)\r\n                        AND (c.fromdate >= @fromdate OR @fromdate IS NULL)\r\n                        AND (c.fromdate <= @todate OR @todate IS NULL)\r\n                        AND (c.cntcode = @cntcode OR @cntcode IS NULL)\r\n                        AND (c.bhcode = @bhcode OR @bhcode IS NULL)\r\n                        AND (c.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                      ORDER BY c.fromdate DESC LIMIT 1", new { cnttid, fromdate, todate, cntcode, bhcode, tenant_code });
+    			string effectiveCnttid = cnttid ?? ((string)((dynamic)shift)?.cnttid) ?? "";
+    			DateTime shiftFrom = ((dynamic)shift)?.fromdate ?? ((object)(fromdate ?? DateTime.Today));
+    			DateTime shiftTo = ((dynamic)shift)?.todate ?? ((object)(todate ?? DateTime.UtcNow));
+    			dynamic companyInfo = await db.QueryFirstOrDefaultAsync<object>("SELECT t.legal_name, bm.name AS branch_name,\r\n                             CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS address,\r\n                             t.contact_number, t.contact_email, t.logo_url\r\n                      FROM mastertenant.tenants t\r\n                      LEFT JOIN mastertenant.branch_master bm ON bm.tenant_code = t.tenant_code AND (bm.bh_code = @bhcode OR @bhcode IS NULL)\r\n                      WHERE t.tenant_code = @tenant_code LIMIT 1", new { tenant_code, bhcode });
+    			byte[] logoBytes = null;
+    			if (!string.IsNullOrWhiteSpace((string)companyInfo?.logo_url))
+    			{
+    				try
+    				{
+    					string lUrl = companyInfo.logo_url;
+    					if (File.Exists(lUrl))
+    					{
+    						logoBytes = await File.ReadAllBytesAsync(lUrl);
+    					}
+    				}
+    				catch
+    				{
+    				}
+    			}
+    			ShiftClosureReportRequest reportModel = new ShiftClosureReportRequest
+    			{
+    				tenant_code = tenant_code,
+    				BranchName = companyInfo?.branch_name,
+    				CompanyName = companyInfo?.legal_name,
+    				CompanyAddress = companyInfo?.address,
+    				CompanyContactNo = companyInfo?.contact_number,
+    				CompanyEmail = companyInfo?.contact_email,
+    				LogoImage = logoBytes,
+    				cnttid = effectiveCnttid,
+    				CounterName = (((string)((dynamic)shift)?.counter_name) ?? "Main Cash Counter"),
+    				ShiftNo = (int)(((dynamic)shift)?.shiftsno ?? ((object)1)),
+    				ShiftMode = (((string)((dynamic)shift)?.shift_mode) ?? "VARIABLE"),
+    				CashierName = (((string)((dynamic)shift)?.cashier_name) ?? "Staff"),
+    				OpenedAt = ((dynamic)shift)?.fromdate,
+    				ClosedAt = ((dynamic)shift)?.todate,
+    				ShiftStatus = ((((dynamic)shift)?.todate == null) ? "OPEN" : "CLOSED"),
+    				CloseType = (((string)((dynamic)shift)?.close_type) ?? "MANUAL")
+    			};
+    			List<object> modes = (await db.QueryAsync<object>("SELECT \r\n                        COALESCE(NULLIF(pm.name, ''), NULLIF(rm.receipttype, ''), 'Cash') AS modename,\r\n                        COUNT(*)::int AS txn_count,\r\n                        SUM(COALESCE(rm.amountpaid, 0))::float8 AS total_amt\r\n                      FROM receipt_master rm\r\n                      LEFT JOIN paymode_master pm ON pm.pmcode = rm.pmcode\r\n                      WHERE (rm.cnttid = @effectiveCnttid OR (rm.receiptdate >= @shiftFrom AND rm.receiptdate <= @shiftTo))\r\n                        AND (rm.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND COALESCE(rm.isdeleted, false) = false\r\n                        AND COALESCE(rm.isrefund, false) = false\r\n                      GROUP BY COALESCE(NULLIF(pm.name, ''), NULLIF(rm.receipttype, ''), 'Cash')", new { effectiveCnttid, shiftFrom, shiftTo, tenant_code })).ToList();
+    			reportModel.PaymentModes = modes.Select((dynamic m) => new PaymentModeBreakdownDto
+    			{
+    				ModeName = (string)m.modename,
+    				TransactionsCount = (int)m.txn_count,
+    				TotalAmount = (double)m.total_amt
+    			}).ToList();
+    			object txSummary = await db.QueryFirstOrDefaultAsync<object>("SELECT \r\n                        COUNT(*)::int AS bills_count,\r\n                        COALESCE(SUM(CASE WHEN COALESCE(isrefund, false) = false AND receipttype NOT IN ('ADVANCE', 'Patient Advance', 'DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS direct_bills,\r\n                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE', 'Patient Advance') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS adv_amt,\r\n                        COALESCE(SUM(CASE WHEN receipttype IN ('DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS due_amt,\r\n                        COALESCE(SUM(CASE WHEN COALESCE(isrefund, false) = true OR receipttype IN ('ADVANCE_REFUND', 'Patient Refund', 'ADVANCE_REVERT') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS refund_amt\r\n                      FROM receipt_master\r\n                      WHERE (cnttid = @effectiveCnttid OR (receiptdate >= @shiftFrom AND receiptdate <= @shiftTo))\r\n                        AND (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')\r\n                        AND COALESCE(isdeleted, false) = false", new { effectiveCnttid, shiftFrom, shiftTo, tenant_code });
+    			reportModel.TotalBillsCount = (int)(((dynamic)txSummary)?.bills_count ?? ((object)0));
+    			reportModel.DirectBillCollections = (double)(((dynamic)txSummary)?.direct_bills ?? ((object)0));
+    			reportModel.AdvanceCollections = (double)(((dynamic)txSummary)?.adv_amt ?? ((object)0));
+    			reportModel.DueCollections = (double)(((dynamic)txSummary)?.due_amt ?? ((object)0));
+    			reportModel.RefundsIssued = (double)(((dynamic)txSummary)?.refund_amt ?? ((object)0));
+    			reportModel.NetCounterCollection = reportModel.DirectBillCollections + reportModel.AdvanceCollections + reportModel.DueCollections - reportModel.RefundsIssued;
+    			List<object> denomsList = (await db.QueryAsync<object>("SELECT \r\n                        COALESCE(NULLIF(regexp_replace(cm.name, '\\D', '', 'g'), '')::int, 0) AS denom_val,\r\n                        COALESCE(SUM(sd.crcount), 0)::int AS denom_count\r\n                      FROM shiftdenomination sd\r\n                      LEFT JOIN currency_master cm ON cm.crcode = sd.crcode\r\n                      WHERE sd.cnttid = @effectiveCnttid\r\n                      GROUP BY cm.name\r\n                      ORDER BY denom_val DESC", new { effectiveCnttid })).ToList();
+    			reportModel.Denominations = denomsList.Select((dynamic d) => new DenominationItemDto
+    			{
+    				DenominationValue = (int)d.denom_val,
+    				Count = (int)d.denom_count
+    			}).ToList();
+    			double cashModeCollected = reportModel.PaymentModes.Where((PaymentModeBreakdownDto p) => p.ModeName.Contains("Cash", StringComparison.OrdinalIgnoreCase)).Sum((PaymentModeBreakdownDto p) => p.TotalAmount);
+    			reportModel.OpeningFloatAmount = 0.0;
+    			reportModel.CountedPhysicalCash = reportModel.Denominations.Sum((DenominationItemDto d) => d.TotalAmount);
+    			reportModel.ExpectedCashAmount = reportModel.OpeningFloatAmount + cashModeCollected - reportModel.RefundsIssued;
+    			if (reportModel.CountedPhysicalCash == 0.0 && cashModeCollected > 0.0)
+    			{
+    				reportModel.CountedPhysicalCash = reportModel.ExpectedCashAmount;
+    			}
+    			reportModel.CashVarianceAmount = reportModel.CountedPhysicalCash - reportModel.ExpectedCashAmount;
+    			ShiftClosureReportRequest shiftClosureReportRequest = reportModel;
+    			string varianceStatus;
+    			if (reportModel.CashVarianceAmount == 0.0)
+    			{
+    				varianceStatus = "BALANCED";
+    			}
+    			else
+    			{
+    				varianceStatus = ((reportModel.CashVarianceAmount < 0.0) ? "SHORTAGE" : "EXCESS");
+    			}
+    			shiftClosureReportRequest.VarianceStatus = varianceStatus;
+    			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
+    			string json = JsonSerializer.Serialize(reportModel);
+    			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+    			HttpResponseMessage response = await client.PostAsync("/api/ClosureReport/getshiftclosurereport", content);
+    			if (!response.IsSuccessStatusCode)
+    			{
+    				string error = await response.Content.ReadAsStringAsync();
+    				throw new Exception($"Report server error {response.StatusCode}: {error}");
+    			}
+    			return (await response.Content.ReadAsStringAsync()).Trim('"');
+    		}
+    		catch (Exception ex)
+    		{
+    			Exception ex2 = ex;
+    			Console.WriteLine("GetShiftClosureReportPDF Exception: " + ex2.Message);
+    			throw;
+    		}
+    	}
 
+        private static string GetPurchaseDateExpression(string? datefiltertype)
         {
-
-            try
-
+            if (string.Equals(datefiltertype, "invoicedate", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(datefiltertype, "purchase", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(datefiltertype, "vendor", StringComparison.OrdinalIgnoreCase))
             {
-
-                using IDbConnection db = new NpgsqlConnection(_conn);
-
-
-
-                string sql = @"
-
-                    SELECT 
-
-                        COALESCE(op.visit_date, NOW()) AS date,
-
-                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(op.custid::text, ''), '') AS custcode,
-
-                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,
-
-                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,
-
-                        COALESCE(
-
-                            NULLIF(
-
-                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''
-
-                            ),
-
-                            'OP Consultation & Services'
-
-                        ) AS testnames,
-
-                        COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) AS totalamount,
-
-                        COALESCE(op.token_no, '') AS token_no,
-
-COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0), 0) AS token_amount,
-
-                        COALESCE(
-
-                            NULLIF(uc_agg.consult_uc + lrm_agg.consult_lrm, 0),
-
-                            COALESCE(NULLIF(dm.opcharge, 0), 0)
-
-                        ) AS consultation_amount,
-
-                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,
-
-                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,
-
-                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,
-
-                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,
-
-                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0) AS paidamount,
-
-                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0)) AS balanceamount
-
-                    FROM op_registration op
-
-                    LEFT JOIN customerdb.customer_master cm ON cm.custid = op.custid
-
-                    LEFT JOIN doctor_master dm ON dm.dcode = op.dcode
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT dm_sub.doctorfullname, dm_sub.name
-
-                        FROM lab_request_master lrm_doc
-
-                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode
-
-                        WHERE (lrm_doc.opvisitid = op.op_id::text OR lrm_doc.sheet_id = op.op_id::text OR lrm_doc.opvisitid = op.op_no OR lrm_doc.sheet_id = op.op_no)
-
-                          AND COALESCE(lrm_doc.deleted, false) = false
-
-                        LIMIT 1
-
-                    ) dm_lrm ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT COALESCE(NULLIF(uc.particulars, ''), NULLIF(tm.name, ''), NULLIF(dm_uc.doctorfullname, ''), NULLIF(dm_uc.name, ''), uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'TOKEN' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'OBSERVATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
-
-                        FROM unbilledcharges uc
-
-                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text
-
-                        LEFT JOIN doctor_master dm_uc ON dm_uc.dcode::text = uc.tcode::text
-
-                        WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))
-
-                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
-
-                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
-
-                    ) uc_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
-
-                            GREATEST(0, COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) - COALESCE((
-
-                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
-
-                                FROM lab_request_master lrm_p
-
-                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
-
-                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
-
-                                WHERE (lrm_p.opvisitid = op.op_id::text OR lrm_p.sheet_id = op.op_id::text OR lrm_p.opvisitid = op.op_no OR lrm_p.sheet_id = op.op_no)
-
-                                  AND COALESCE(lrm_p.deleted, false) = false
-
-                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
-
-                            ), 0)) AS total_lrm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) AS paid_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
-
-                        FROM lab_request_master lrm
-
-                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false
-
-                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode
-
-                        WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)
-
-                          AND COALESCE(lrm.deleted, false) = false
-
-                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
-
-                    ) lrm_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(bcb.collectedamount, 0))
-
-                                FROM balancecollectionby bcb
-
-                                WHERE (LOWER(bcb.request_guid) = LOWER(op.op_id::text) OR LOWER(bcb.requestguid) = LOWER(op.op_id::text))
-
-                                  AND COALESCE(bcb.deleted, false) = false
-
-                                  AND bcb.request_guid NOT IN (
-
-                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false
-
-                                  )
-
-                            ), 0) AS paid_bcb
-
-                        FROM receipt_master rm
-
-                        WHERE (rm.opvisitid = op.op_id::text OR rm.opvisitid = op.op_no)
-
-                          AND COALESCE(rm.deleted, false) = false
-
-                          AND rm.receiptguid NOT IN (
-
-                              SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL
-
-                          )
-
-                    ) paid_agg ON true
-
-                    WHERE (COALESCE(@tenant_code, '') = '' OR op.tenant_code IS NULL OR op.tenant_code = '' OR op.tenant_code = @tenant_code)
-
-                      AND op.visit_date >= @fromUtc
-                      AND op.visit_date < @toUtc
-                    ORDER BY op.visit_date;
-
-                ";
-
-
-
-                var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
-
-                var rows = (await db.QueryAsync<DailyBillReportModel>(
-
-                    sql,
-
-                    new { fromUtc, toUtc, tenant_code },
-
-                    commandTimeout: 120))
-
-                    .ToList();
-
-
-
-                foreach (var row in rows)
-
-                {
-                    row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
-
-                    row.service_amount += row.other_amount;
-
-                    row.other_amount = 0;
-
-
-
-                    var sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
-
-                    if (sumCats > row.totalamount)
-
-                    {
-
-                        row.totalamount = sumCats;
-
-                    }
-
-                    decimal unallocated = row.totalamount - sumCats;
-
-                    if (unallocated > 0)
-
-                    {
-
-                        row.service_amount += unallocated;
-
-                    }
-
-                    row.balanceamount = Math.Max(0, row.totalamount - row.paidamount);
-
-                }
-
-
-
-                var companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>(
-
-                    @"SELECT legal_name, address_line1, contact_number, contact_email
-
-                      FROM mastertenant.tenants
-
-                      WHERE tenant_code = @tenant_code",
-
-                    new { tenant_code },
-
-                    commandTimeout: 120);
-
-
-
-                var payload = new DailyBillReportRequest
-
-                {
-
-                    statements = rows,
-
-                    fromdate = fromdate,
-
-                    todate = todate,
-
-                    reportTitle = "OP LIST",
-
-                    CompanyName = companyInfo?.legal_name,
-
-                    CompanyAddress = companyInfo?.address_line1,
-
-                    CompanyContactNo = companyInfo?.contact_number,
-
-                    CompanyEmail = companyInfo?.contact_email
-
-                };
-
-
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-
-                var response = await client.PostAsync(
-
-                    "/api/Statement/GetDailyBillReport",
-
-                    new StringContent(
-
-                        System.Text.Json.JsonSerializer.Serialize(payload),
-
-                        Encoding.UTF8,
-
-                        "application/json"));
-
-
-
-                response.EnsureSuccessStatusCode();
-
-                return await response.Content.ReadAsStringAsync();
-
+                return "COALESCE(pm.invoicedate::timestamp, pm.billdate::timestamp, pm.createddate::timestamp)";
             }
 
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.GetOpReportPDF: {ex.Message}");
-
-                throw;
-
-            }
-
+            return "COALESCE(pm.billdate::timestamp, pm.createddate::timestamp)";
         }
 
-
-
-        public async Task<string> GetIpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
-
+        private async Task<(dynamic? companyInfo, byte[]? logoImage)> GetTenantCompanyAndLogoAsync(string tenant_code)
         {
+            using IDbConnection db = new NpgsqlConnection(_conn);
+            const string sqlCompany = @"
+                SELECT legal_name, address_line1, contact_number, contact_email, logo_url
+                FROM mastertenant.tenants
+                WHERE tenant_code = @tenant_code;";
 
-            try
+            var companyInfo = await db.QueryFirstOrDefaultAsync<dynamic>(sqlCompany, new { tenant_code });
+            byte[]? logoImage = null;
 
+            if (companyInfo != null && !string.IsNullOrEmpty((string?)companyInfo.logo_url))
             {
-
-                using IDbConnection db = new NpgsqlConnection(_conn);
-
-
-
-                string sql = @"
-
-                    SELECT 
-
-                        COALESCE(ip.admitdate, NOW()) AS date,
-
-                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(ip.custid::text, ''), '') AS custcode,
-
-                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,
-
-                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,
-
-                        COALESCE(
-
-                            NULLIF(
-
-                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''
-
-                            ),
-
-                            CONCAT_WS(' - ', 'IP Stay & Services', NULLIF(bm.bedname, ''))
-
-                        ) AS testnames,
-
-                        COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) AS totalamount,
-
-                        '' AS token_no,
-
-                        COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0) AS token_amount,
-
-                        COALESCE(uc_agg.consult_uc + lrm_agg.consult_lrm, 0) AS consultation_amount,
-
-                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,
-
-                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,
-
-                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,
-
-                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,
-
-                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0) AS paidamount,
-
-                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0)) AS balanceamount
-
-                    FROM ip_registration ip
-
-                    LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid
-
-                    LEFT JOIN doctor_master dm ON dm.dcode = ip.dcode
-
-                    LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = ip.tenant_code OR ip.tenant_code IS NULL)
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT dm_sub.doctorfullname, dm_sub.name
-
-                        FROM lab_request_master lrm_doc
-
-                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode
-
-                        WHERE (lrm_doc.ip_id::text = ip.ip_id::text OR lrm_doc.sheet_id = ip.ip_id::text OR lrm_doc.ip_id::text = ip.ip_no OR lrm_doc.sheet_id = ip.ip_no)
-
-                          AND COALESCE(lrm_doc.deleted, false) = false
-
-                        LIMIT 1
-
-                    ) dm_lrm ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT COALESCE(NULLIF(tm.name, ''), NULLIF(rm.name, ''), NULLIF(bm_uc.bedname, ''), uc.particulars, uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('TOKEN', 'REGISTRATION', 'ADMISSION') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%admit%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%registration%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%doctor%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%nursing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%room%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%bed%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
-
-                        FROM unbilledcharges uc
-
-                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text
-
-                        LEFT JOIN public.roomtype_master rm ON rm.rmtcode = uc.tcode AND (rm.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)
-
-                        LEFT JOIN public.bed_master bm_uc ON bm_uc.bedcode = uc.bedcode AND (bm_uc.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)
-
-                        WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))
-
-                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
-
-                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
-
-                    ) uc_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
-
-                            GREATEST(0, COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) - COALESCE((
-
-                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
-
-                                FROM lab_request_master lrm_p
-
-                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
-
-                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
-
-                                WHERE (lrm_p.ip_id::text = ip.ip_id::text OR lrm_p.sheet_id = ip.ip_id::text OR lrm_p.ip_id::text = ip.ip_no OR lrm_p.sheet_id = ip.ip_no)
-
-                                  AND COALESCE(lrm_p.deleted, false) = false
-
-                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
-
-                            ), 0)) AS total_lrm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) AS paid_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%admit%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%registration%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%doctor%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%nursing%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%room%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%bed%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
-
-                        FROM lab_request_master lrm
-
-                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false
-
-                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode
-
-                        WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)
-
-                          AND COALESCE(lrm.deleted, false) = false
-
-                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
-
-                    ) lrm_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            0 AS paid_rm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(bcb.collectedamount, 0))
-
-                                FROM balancecollectionby bcb
-
-                                WHERE (LOWER(bcb.request_guid) = LOWER(ip.ip_id::text) OR LOWER(bcb.requestguid) = LOWER(ip.ip_id::text))
-
-                                  AND COALESCE(bcb.deleted, false) = false
-
-                                  AND bcb.request_guid NOT IN (
-
-                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false
-
-                                  )
-
-                            ), 0) AS paid_bcb,
-
-                            0 AS paid_adv
-
-                    ) paid_agg ON true
-
-                    WHERE (COALESCE(@tenant_code, '') = '' OR ip.tenant_code IS NULL OR ip.tenant_code = '' OR ip.tenant_code = @tenant_code)
-
-                      AND ip.admitdate >= @fromUtc
-
-                      AND ip.admitdate < @toUtc
-
-                      AND COALESCE(ip.isdeleted, false) = false
-
-                    ORDER BY ip.admitdate;
-
-                ";
-
-
-
-                var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
-
-                var rows = (await db.QueryAsync<DailyBillReportModel>(
-
-                    sql,
-
-                    new { fromUtc, toUtc, tenant_code, fromdate = fromUtc, todate = toUtc },
-
-                    commandTimeout: 120))
-
-                    .ToList();
-
-
-
-                foreach (var row in rows)
-
-                {
-                    row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
-
-                    row.service_amount += row.other_amount;
-
-                    row.other_amount = 0;
-
-
-
-                    var sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
-
-                    if (sumCats > row.totalamount)
-
-                    {
-
-                        row.totalamount = sumCats;
-
-                    }
-
-                    decimal unallocated = row.totalamount - sumCats;
-
-                    if (unallocated > 0)
-
-                    {
-
-                        row.service_amount += unallocated;
-
-                    }
-
-                    row.balanceamount = Math.Max(0, row.totalamount - row.paidamount);
-
-                }
-
-
-
-                var companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>(
-
-                    @"SELECT legal_name, address_line1, contact_number, contact_email
-
-                      FROM mastertenant.tenants
-
-                      WHERE tenant_code = @tenant_code",
-
-                    new { tenant_code },
-
-                    commandTimeout: 120);
-
-
-
-                var payload = new DailyBillReportRequest
-
-                {
-
-                    statements = rows,
-
-                    fromdate = fromdate,
-
-                    todate = todate,
-
-                    reportTitle = "IP LIST",
-
-                    CompanyName = companyInfo?.legal_name,
-
-                    CompanyAddress = companyInfo?.address_line1,
-
-                    CompanyContactNo = companyInfo?.contact_number,
-
-                    CompanyEmail = companyInfo?.contact_email
-
-                };
-
-
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-
-                var response = await client.PostAsync(
-
-                    "/api/Statement/GetDailyBillReport",
-
-                    new StringContent(
-
-                        System.Text.Json.JsonSerializer.Serialize(payload),
-
-                        Encoding.UTF8,
-
-                        "application/json"));
-
-
-
-                response.EnsureSuccessStatusCode();
-
-                return await response.Content.ReadAsStringAsync();
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.GetIpReportPDF: {ex.Message}");
-
-                throw;
-
-            }
-
-        }
-
-
-
-        public async Task<string> GetDoctorwiseOpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
-
-        {
-
-            try
-
-            {
-
-                using IDbConnection db = new NpgsqlConnection(_conn);
-
-
-
-                string sql = @"
-
-                    SELECT 
-
-                        COALESCE(op.visit_date, NOW()) AS date,
-
-                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(op.custid::text, ''), '') AS custcode,
-
-                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,
-
-                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,
-
-                        COALESCE(
-
-                            NULLIF(
-
-                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''
-
-                            ),
-
-                            'OP Consultation & Services'
-
-                        ) AS testnames,
-
-                        COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) AS totalamount,
-
-                        COALESCE(op.token_no, '') AS token_no,
-
-COALESCE(NULLIF(regexp_replace(op.token_no, '\D', '', 'g'), '')::numeric, COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0), 0) AS token_amount,
-
-                        COALESCE(
-
-                            NULLIF(uc_agg.consult_uc + lrm_agg.consult_lrm, 0),
-
-                            COALESCE(NULLIF(dm.opcharge, 0), 0)
-
-                        ) AS consultation_amount,
-
-                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,
-
-                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,
-
-                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,
-
-                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,
-
-                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0) AS paidamount,
-
-                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0)) AS balanceamount
-
-                    FROM op_registration op
-
-                    LEFT JOIN customerdb.customer_master cm ON cm.custid = op.custid
-
-                    LEFT JOIN doctor_master dm ON dm.dcode = op.dcode
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT dm_sub.doctorfullname, dm_sub.name
-
-                        FROM lab_request_master lrm_doc
-
-                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode
-
-                        WHERE (lrm_doc.opvisitid = op.op_id::text OR lrm_doc.sheet_id = op.op_id::text OR lrm_doc.opvisitid = op.op_no OR lrm_doc.sheet_id = op.op_no)
-
-                          AND COALESCE(lrm_doc.deleted, false) = false
-
-                        LIMIT 1
-
-                    ) dm_lrm ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT COALESCE(NULLIF(uc.particulars, ''), NULLIF(tm.name, ''), NULLIF(dm_uc.doctorfullname, ''), NULLIF(dm_uc.name, ''), uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'TOKEN' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'OBSERVATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
-
-                        FROM unbilledcharges uc
-
-                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text
-
-                        LEFT JOIN doctor_master dm_uc ON dm_uc.dcode::text = uc.tcode::text
-
-                        WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))
-
-                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
-
-                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
-
-                    ) uc_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
-
-                            GREATEST(0, COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) - COALESCE((
-
-                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
-
-                                FROM lab_request_master lrm_p
-
-                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
-
-                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
-
-                                WHERE (lrm_p.opvisitid = op.op_id::text OR lrm_p.sheet_id = op.op_id::text OR lrm_p.opvisitid = op.op_no OR lrm_p.sheet_id = op.op_no)
-
-                                  AND COALESCE(lrm_p.deleted, false) = false
-
-                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
-
-                            ), 0)) AS total_lrm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.opvisitid = op.op_id::text OR lrm_mst.sheet_id = op.op_id::text OR lrm_mst.opvisitid = op.op_no OR lrm_mst.sheet_id = op.op_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) AS paid_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
-
-                        FROM lab_request_master lrm
-
-                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false
-
-                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode
-
-                        WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)
-
-                          AND COALESCE(lrm.deleted, false) = false
-
-                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
-
-                    ) lrm_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(bcb.collectedamount, 0))
-
-                                FROM balancecollectionby bcb
-
-                                WHERE (LOWER(bcb.request_guid) = LOWER(op.op_id::text) OR LOWER(bcb.requestguid) = LOWER(op.op_id::text))
-
-                                  AND COALESCE(bcb.deleted, false) = false
-
-                                  AND bcb.request_guid NOT IN (
-
-                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false
-
-                                  )
-
-                            ), 0) AS paid_bcb
-
-                        FROM receipt_master rm
-
-                        WHERE (rm.opvisitid = op.op_id::text OR rm.opvisitid = op.op_no)
-
-                          AND COALESCE(rm.deleted, false) = false
-
-                          AND rm.receiptguid NOT IN (
-
-                              SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL
-
-                          )
-
-                    ) paid_agg ON true
-
-                    WHERE (COALESCE(@tenant_code, '') = '' OR op.tenant_code IS NULL OR op.tenant_code = '' OR op.tenant_code = @tenant_code)
-
-                      AND op.visit_date >= @fromUtc
-                      AND op.visit_date < @toUtc
-                    ORDER BY dm.doctorfullname, op.visit_date;
-
-                ";
-
-
-
-                var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
-
-                var rows = (await db.QueryAsync<DailyBillReportModel>(
-
-                    sql,
-
-                    new { fromUtc, toUtc, tenant_code },
-
-                    commandTimeout: 120))
-
-                    .ToList();
-
-
-
-                foreach (var row in rows)
-
-                {
-                    row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
-
-                    row.service_amount += row.other_amount;
-
-                    row.other_amount = 0;
-
-
-
-                    var sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
-
-                    if (sumCats > row.totalamount)
-
-                    {
-
-                        row.totalamount = sumCats;
-
-                    }
-
-                    decimal unallocated = row.totalamount - sumCats;
-
-                    if (unallocated > 0)
-
-                    {
-
-                        row.service_amount += unallocated;
-
-                    }
-
-                    row.balanceamount = Math.Max(0, row.totalamount - row.paidamount);
-
-                }
-
-
-
-                var companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>(
-
-                    @"SELECT legal_name, address_line1, contact_number, contact_email
-
-                      FROM mastertenant.tenants
-
-                      WHERE tenant_code = @tenant_code",
-
-                    new { tenant_code },
-
-                    commandTimeout: 120);
-
-
-
-                var payload = new DailyBillReportRequest
-
-                {
-
-                    statements = rows,
-
-                    fromdate = fromdate,
-
-                    todate = todate,
-
-                    reportTitle = "Doctor OP List",
-
-                    CompanyName = companyInfo?.legal_name,
-
-                    CompanyAddress = companyInfo?.address_line1,
-
-                    CompanyContactNo = companyInfo?.contact_number,
-
-                    CompanyEmail = companyInfo?.contact_email
-
-                };
-
-
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-
-                var response = await client.PostAsync(
-
-                    "/api/Statement/GetDailyBillReport",
-
-                    new StringContent(
-
-                        System.Text.Json.JsonSerializer.Serialize(payload),
-
-                        Encoding.UTF8,
-
-                        "application/json"));
-
-
-
-                response.EnsureSuccessStatusCode();
-
-                return await response.Content.ReadAsStringAsync();
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.GetDoctorwiseOpReportPDF: {ex.Message}");
-
-                throw;
-
-            }
-
-        }
-
-
-
-        public async Task<string> GetDoctorwiseIpReportPDF(DateTime fromdate, DateTime todate, string tenant_code)
-
-        {
-
-            try
-
-            {
-
-                using IDbConnection db = new NpgsqlConnection(_conn);
-
-
-
-                string sql = @"
-
-                    SELECT 
-
-                        COALESCE(ip.admitdate, NOW()) AS date,
-
-                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(ip.custid::text, ''), '') AS custcode,
-
-                        COALESCE(NULLIF(cm.name, ''), 'Patient') AS patientname,
-
-                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), NULLIF(dm_lrm.doctorfullname, ''), NULLIF(dm_lrm.name, ''), 'SELF') AS referral,
-
-                        COALESCE(
-
-                            NULLIF(
-
-                                CONCAT_WS(', ', uc_agg.testnames_uc, lrm_agg.testnames_lrm), ''
-
-                            ),
-
-                            CONCAT_WS(' - ', 'IP Stay & Services', NULLIF(bm.bedname, ''))
-
-                        ) AS testnames,
-
-                        COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) AS totalamount,
-
-                        '' AS token_no,
-
-                        COALESCE(uc_agg.token_uc + lrm_agg.token_lrm, 0) AS token_amount,
-
-                        COALESCE(uc_agg.consult_uc + lrm_agg.consult_lrm, 0) AS consultation_amount,
-
-                        COALESCE(uc_agg.dressing_uc + lrm_agg.dressing_lrm, 0) AS dressing_amount,
-
-                        COALESCE(uc_agg.service_uc + lrm_agg.service_lrm, 0) AS service_amount,
-
-                        COALESCE(uc_agg.observe_uc + lrm_agg.observe_lrm, 0) AS observation_amount,
-
-                        COALESCE(uc_agg.other_uc + lrm_agg.other_lrm, 0) AS other_amount,
-
-                        COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0) AS paidamount,
-
-                        GREATEST(0, COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) - COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0)) AS balanceamount
-
-                    FROM ip_registration ip
-
-                    LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid
-
-                    LEFT JOIN doctor_master dm ON dm.dcode = ip.dcode
-
-                    LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = ip.tenant_code OR ip.tenant_code IS NULL)
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT dm_sub.doctorfullname, dm_sub.name
-
-                        FROM lab_request_master lrm_doc
-
-                        JOIN doctor_master dm_sub ON dm_sub.dcode = lrm_doc.dcode
-
-                        WHERE (lrm_doc.ip_id::text = ip.ip_id::text OR lrm_doc.sheet_id = ip.ip_id::text OR lrm_doc.ip_id::text = ip.ip_no OR lrm_doc.sheet_id = ip.ip_no)
-
-                          AND COALESCE(lrm_doc.deleted, false) = false
-
-                        LIMIT 1
-
-                    ) dm_lrm ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT COALESCE(NULLIF(tm.name, ''), NULLIF(rm.name, ''), NULLIF(bm_uc.bedname, ''), uc.particulars, uc.entrytype, uc.tcode::text), ', ') AS testnames_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('TOKEN', 'REGISTRATION', 'ADMISSION') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%token%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%admit%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%registration%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS token_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'CONSULTATION' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%consult%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%doctor%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS consult_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'DRESSING' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%dressing%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%nursing%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS dressing_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) = 'SERVICE' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%service%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%lab%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%scan%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%x-ray%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS service_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND (UPPER(COALESCE(uc.entrytype, '')) IN ('OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') OR LOWER(COALESCE(uc.particulars, '')) LIKE '%observ%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%room%' OR LOWER(COALESCE(uc.particulars, '')) LIKE '%bed%') THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS observe_uc,
-
-                            COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('TOKEN', 'REGISTRATION', 'ADMISSION', 'CONSULTATION', 'DRESSING', 'SERVICE', 'OBSERVATION', 'ROOM', 'BED', 'ROOMRENT') AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%token%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%service%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%room%' AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%bed%' THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS other_uc
-
-                        FROM unbilledcharges uc
-
-                        LEFT JOIN test_master tm ON tm.tcode::text = uc.tcode::text
-
-                        LEFT JOIN public.roomtype_master rm ON rm.rmtcode = uc.tcode AND (rm.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)
-
-                        LEFT JOIN public.bed_master bm_uc ON bm_uc.bedcode = uc.bedcode AND (bm_uc.tenant_code = uc.tenant_code OR uc.tenant_code IS NULL)
-
-                        WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))
-
-                          AND UPPER(COALESCE(uc.entrytype, '')) NOT IN ('PHARMACY', 'MEDICINE', 'MEDICINES', 'DRUG', 'INVENTORY')
-
-                          AND LOWER(COALESCE(uc.particulars, '')) NOT LIKE '%pharmacy%'
-
-                    ) uc_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            STRING_AGG(DISTINCT tm.name, ', ') AS testnames_lrm,
-
-                            GREATEST(0, COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.totalamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) - COALESCE((
-
-                                SELECT SUM(COALESCE(lrd_p.newamount, lrd_p.testamount, 0))
-
-                                FROM lab_request_master lrm_p
-
-                                INNER JOIN lab_request_details lrd_p ON lrd_p.requestguid = lrm_p.requestguid AND COALESCE(lrd_p.isdeleted, false) = false
-
-                                LEFT JOIN test_master tm_p ON tm_p.tcode = lrd_p.tcode
-
-                                WHERE (lrm_p.ip_id::text = ip.ip_id::text OR lrm_p.sheet_id = ip.ip_id::text OR lrm_p.ip_id::text = ip.ip_no OR lrm_p.sheet_id = ip.ip_no)
-
-                                  AND COALESCE(lrm_p.deleted, false) = false
-
-                                  AND LOWER(COALESCE(lrd_p.item_name, tm_p.name, '')) LIKE '%pharmacy%'
-
-                            ), 0)) AS total_lrm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(lrm_mst.paidamount, 0))
-
-                                FROM lab_request_master lrm_mst
-
-                                WHERE (lrm_mst.ip_id::text = ip.ip_id::text OR lrm_mst.sheet_id = ip.ip_id::text OR lrm_mst.ip_id::text = ip.ip_no OR lrm_mst.sheet_id = ip.ip_no)
-
-                                  AND COALESCE(lrm_mst.deleted, false) = false
-
-                            ), 0) AS paid_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%token%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%admit%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%registration%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS token_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%consult%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%doctor%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS consult_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%dressing%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%nursing%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS dressing_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%service%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%lab%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%scan%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%x-ray%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS service_lrm,
-
-                            COALESCE(SUM(CASE WHEN (LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%observ%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%room%' OR LOWER(COALESCE(lrd.item_name, tm.name, '')) LIKE '%bed%') THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS observe_lrm,
-
-                            COALESCE(SUM(CASE WHEN LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%token%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%admit%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%registration%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%consult%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%doctor%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%dressing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%nursing%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%service%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%lab%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%scan%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%x-ray%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%observ%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%room%' AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%bed%' THEN COALESCE(lrd.newamount, lrd.testamount, 0) ELSE 0 END), 0) AS other_lrm
-
-                        FROM lab_request_master lrm
-
-                        LEFT JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND COALESCE(lrd.isdeleted, false) = false
-
-                        LEFT JOIN test_master tm ON tm.tcode = lrd.tcode
-
-                        WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)
-
-                          AND COALESCE(lrm.deleted, false) = false
-
-                          AND LOWER(COALESCE(lrd.item_name, tm.name, '')) NOT LIKE '%pharmacy%'
-
-                    ) lrm_agg ON true
-
-                    LEFT JOIN LATERAL (
-
-                        SELECT 
-
-                            COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(bcb.collectedamount, 0))
-
-                                FROM balancecollectionby bcb
-
-                                WHERE (LOWER(bcb.request_guid) = LOWER(ip.ip_id::text) OR LOWER(bcb.requestguid) = LOWER(ip.ip_id::text))
-
-                                  AND COALESCE(bcb.deleted, false) = false
-
-                                  AND bcb.request_guid NOT IN (
-
-                                      SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false
-
-                                  )
-
-                            ), 0) AS paid_bcb,
-
-                            COALESCE((
-
-                                SELECT SUM(COALESCE(ra.receiptamount, 0))
-
-                                FROM receipt_advances ra
-
-                                INNER JOIN receipt_master rm_adv ON ra.receiptguid = rm_adv.receiptguid AND COALESCE(rm_adv.isdeleted, false) = false AND COALESCE(rm_adv.deleted, false) = false
-
-                                WHERE rm_adv.custid = ip.custid AND COALESCE(ra.deleted, false) = false AND ra.requestguid IS NULL
-
-                            ), 0) AS paid_adv
-
-                        FROM receipt_master rm
-
-                        WHERE (rm.opvisitid = ip.ip_id::text OR rm.opvisitid = ip.ip_no)
-
-                          AND COALESCE(rm.deleted, false) = false
-
-                          AND rm.receiptguid NOT IN (
-
-                              SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL
-
-                          )
-
-                    ) paid_agg ON true
-
-                    WHERE (COALESCE(@tenant_code, '') = '' OR ip.tenant_code IS NULL OR ip.tenant_code = '' OR ip.tenant_code = @tenant_code)
-
-                      AND ip.admitdate >= @fromUtc
-                      AND ip.admitdate < @toUtc
-                    ORDER BY dm.doctorfullname, ip.admitdate;
-
-                ";
-
-
-
-                var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
-                var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
-
-                var rows = (await db.QueryAsync<DailyBillReportModel>(
-
-                    sql,
-
-                    new { fromUtc, toUtc, tenant_code },
-
-                    commandTimeout: 120))
-
-                    .ToList();
-
-
-
-                foreach (var row in rows)
-
-                {
-                    row.date = AppTimeZoneHelper.ToLocalTimeSafe(row.date);
-
-                    row.service_amount += row.other_amount;
-
-                    row.other_amount = 0;
-
-
-
-                    var sumCats = row.token_amount + row.consultation_amount + row.dressing_amount + row.service_amount + row.observation_amount;
-
-                    if (sumCats > row.totalamount)
-
-                    {
-
-                        row.totalamount = sumCats;
-
-                    }
-
-                    decimal unallocated = row.totalamount - sumCats;
-
-                    if (unallocated > 0)
-
-                    {
-
-                        row.service_amount += unallocated;
-
-                    }
-
-                    row.balanceamount = Math.Max(0, row.totalamount - row.paidamount);
-
-                }
-
-
-
-                var companyInfo = await db.QueryFirstOrDefaultAsync<Tenant>(
-
-                    @"SELECT legal_name, address_line1, contact_number, contact_email
-
-                      FROM mastertenant.tenants
-
-                      WHERE tenant_code = @tenant_code",
-
-                    new { tenant_code },
-
-                    commandTimeout: 120);
-
-
-
-                var payload = new DailyBillReportRequest
-
-                {
-
-                    statements = rows,
-
-                    fromdate = fromdate,
-
-                    todate = todate,
-
-                    reportTitle = "Doctor IP List",
-
-                    CompanyName = companyInfo?.legal_name,
-
-                    CompanyAddress = companyInfo?.address_line1,
-
-                    CompanyContactNo = companyInfo?.contact_number,
-
-                    CompanyEmail = companyInfo?.contact_email
-
-                };
-
-
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-
-                var response = await client.PostAsync(
-
-                    "/api/Statement/GetDailyBillReport",
-
-                    new StringContent(
-
-                        System.Text.Json.JsonSerializer.Serialize(payload),
-
-                        Encoding.UTF8,
-
-                        "application/json"));
-
-
-
-                response.EnsureSuccessStatusCode();
-
-                return await response.Content.ReadAsStringAsync();
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.GetDoctorwiseIpReportPDF: {ex.Message}");
-
-                throw;
-
-            }
-
-        }
-
-        public async Task<string?> GetPharmacyBillAsync(string billNo, string tenantCode, string orientation = "portrait")
-
-        {
-
-            try
-
-            {
-
-                var inventoryConn = _config.GetConnectionString("inventory_conn");
-
-                if (string.IsNullOrEmpty(inventoryConn))
-
-                    throw new Exception("Inventory connection string is not configured.");
-
-
-
-                using IDbConnection db = new NpgsqlConnection(inventoryConn);
-
-
-
-                var response = new PharmacyBillResponse();
-
-
-
-                // Get Header & Footer preferences from main DB
-
-                using (IDbConnection mainDb = new NpgsqlConnection(_conn))
-
-                {
-
-                    var labSettings = await mainDb.QueryFirstOrDefaultAsync<LabSettingModel.lab_settings>(
-
-                        "SELECT * FROM lab_settings WHERE tenant_code = @tenantCode AND COALESCE(deleted, false) = false ORDER BY bh_code LIMIT 1",
-
-                        new { tenantCode });
-
-
-
-                    response.ShowHeaderFooter = labSettings?.show_pharmacy_header_footer_image ?? labSettings?.show_bill_header_footer_image ?? true;
-
-
-
-                    if (response.ShowHeaderFooter)
-
-                    {
-
-                        var tenant = await mainDb.QueryFirstOrDefaultAsync<dynamic>(
-
-                            "SELECT logo_url FROM mastertenant.tenants WHERE tenant_code = @tenantCode",
-
-                            new { tenantCode });
-
-
-
-                        response.HeaderImagePath = labSettings?.pharmacy_header_path ?? labSettings?.pharmacy_header_image_path ?? labSettings?.header_path ?? labSettings?.header_image_path ?? tenant?.logo_url;
-
-                        response.FooterImagePath = labSettings?.pharmacy_footer_path ?? labSettings?.pharmacy_footer_image_path ?? labSettings?.footer_path ?? labSettings?.footer_image_path;
-
-                    }
-
-
-
-                    var companyInfo = await mainDb.QueryFirstOrDefaultAsync<dynamic>(@"
-
-                        SELECT
-
-                            legal_name,
-
-                            COALESCE(address_line1,  '') AS address_line1,
-
-                            COALESCE(contact_number, '') AS contact_number,
-
-                            COALESCE(contact_email,  '') AS contact_email,
-
-                            COALESCE(gst_number,     '') AS gst_number
-
-                        FROM mastertenant.tenants
-
-                        WHERE tenant_code = @tenantCode",
-
-                        new { tenantCode });
-
-
-
-                    response.LabName = companyInfo?.legal_name ?? string.Empty;
-
-                    response.BranchName = ""; // Or fetch branch name if necessary
-
-                    response.Address = companyInfo?.address_line1 ?? string.Empty;
-
-                    response.MobileNo = companyInfo?.contact_number ?? string.Empty;
-
-                    response.Email = companyInfo?.contact_email ?? string.Empty;
-
-                    response.GSTNo = companyInfo?.gst_number ?? string.Empty;
-
-                    response.logo = null;
-
-                    response.isletterhead = response.ShowHeaderFooter;
-
-
-
-                    response.billauthorizedby = response.LabName;
-
-                    response.billauthorizesignature = null;
-
-                    response.Orientation = orientation;
-
-                }
-
-
-
-                // Query Sales Master
-
-                string sqlMaster = @"
-
-                    SELECT 
-
-                        salescode, billno, billdate, invoiceno, invoicedate, customercode, 
-
-                        grossamount, discountamount, taxamount, netamount, paymentmode, 
-
-                        paymentstatus, currencycode, isactive, deleted, remarks, createddate, 
-
-                        modifieddate, usercode, tenantcode, branchcode, companycode, ordercode, 
-
-                        salestype, warehousecode, warehousefield, patientid, patientname, address, consultant, bh_code
-
-                    FROM sales_master
-
-                    WHERE billno = @billNo AND tenantcode = @tenantCode AND COALESCE(deleted, false) = false";
-
-
-
-                var master = await db.QueryFirstOrDefaultAsync<SalesMasterModel>(sqlMaster, new { billNo, tenantCode });
-
-
-
-                if (master == null)
-                    return null;
-
-                // sales_master createddate and modifieddate are stored as local timestamps in PostgreSQL (Asia/Kolkata).
-                // Do NOT convert createddate/modifieddate with ToLocalTimeSafe because they are already in local IST time.
-                DateTime? actualTxTime = null;
-                if (master.createddate.HasValue && master.createddate.Value.TimeOfDay != TimeSpan.Zero)
-                {
-                    actualTxTime = master.createddate.Value;
-                }
-                else if (master.modifieddate.HasValue && master.modifieddate.Value.TimeOfDay != TimeSpan.Zero)
-                {
-                    actualTxTime = master.modifieddate.Value;
-                }
-
-                DateTime baseBillDt;
-                if (master.billdate != default)
-                {
-                    // If billdate was stored with 18:30 (midnight UTC shift for Indian timezone), use next day date
-                    if (master.billdate.TimeOfDay == new TimeSpan(18, 30, 0))
-                        baseBillDt = master.billdate.Date.AddDays(1);
-                    else
-                        baseBillDt = master.billdate.Date;
-                }
-                else
-                {
-                    baseBillDt = master.invoicedate?.Date ?? actualTxTime?.Date ?? DateTime.Today;
-                }
-
-                if (actualTxTime.HasValue)
-                {
-                    master.billdate = baseBillDt.Add(actualTxTime.Value.TimeOfDay);
-                }
-                else if (master.billdate != default && master.billdate.TimeOfDay != TimeSpan.Zero && master.billdate.TimeOfDay != new TimeSpan(18, 30, 0))
-                {
-                    // billdate already has non-zero local time
-                }
-                else
-                {
-                    master.billdate = baseBillDt;
-                }
-
-                // Resolve Doctor Name from doctor_master -> name by dcode
-                using (IDbConnection mainDb = new NpgsqlConnection(_conn))
-                {
-                    string? resolvedDoctor = null;
-
-                    // 1. If master.consultant is numeric (dcode)
-                    if (!string.IsNullOrWhiteSpace(master.consultant) && int.TryParse(master.consultant.Trim(), out int docDcode) && docDcode > 0)
-                    {
-                        resolvedDoctor = await mainDb.QueryFirstOrDefaultAsync<string>(@"
-                            SELECT name 
-                            FROM doctor_master 
-                            WHERE dcode = @docDcode AND (tenant_code = @tenantCode OR tenant_code IS NULL) AND COALESCE(deleted, false) = false 
-                            LIMIT 1",
-                            new { docDcode, tenantCode });
-                    }
-
-                    // 2. If not resolved yet (e.g. consultant is 'SELF', empty, or numeric lookup didn't match),
-                    // resolve via patient registration (op_registration or ip_registration) using master.patientid / customercode
-                    if (string.IsNullOrWhiteSpace(resolvedDoctor) &&
-                        (string.IsNullOrWhiteSpace(master.consultant) || master.consultant.Trim().Equals("SELF", StringComparison.OrdinalIgnoreCase) || int.TryParse(master.consultant.Trim(), out _)))
-                    {
-                        var patId = master.patientid?.Trim();
-                        var custCode = master.customercode;
-
-                        if (!string.IsNullOrWhiteSpace(patId) || custCode.HasValue)
-                        {
-                            // Check OP Registration
-                            string opSql = @"
-                                SELECT dm.name
-                                FROM op_registration op
-                                JOIN doctor_master dm ON dm.dcode = op.dcode AND (dm.tenant_code = op.tenant_code OR dm.tenant_code IS NULL)
-                                WHERE (op.op_no = @patId OR op.op_id::text = @patId OR op.custid::text = @patId OR (@custCode IS NOT NULL AND op.custid = @custCode))
-                                  AND op.tenant_code = @tenantCode
-                                  AND COALESCE(op.isdeleted, false) = false
-                                ORDER BY op.created_at DESC
-                                LIMIT 1";
-
-                            resolvedDoctor = await mainDb.QueryFirstOrDefaultAsync<string>(opSql, new { patId = patId ?? "", custCode, tenantCode });
-
-                            // If not found in OP, check IP Registration
-                            if (string.IsNullOrWhiteSpace(resolvedDoctor))
-                            {
-                                string ipSql = @"
-                                    SELECT dm.name
-                                    FROM ip_registration ip
-                                    JOIN doctor_master dm ON dm.dcode = ip.dcode AND (dm.tenant_code = ip.tenant_code OR dm.tenant_code IS NULL)
-                                    WHERE (ip.ip_no = @patId OR ip.ip_id::text = @patId OR ip.custid::text = @patId OR (@custCode IS NOT NULL AND ip.custid = @custCode))
-                                      AND ip.tenant_code = @tenantCode
-                                      AND COALESCE(ip.isdeleted, false) = false
-                                    ORDER BY ip.admitdate DESC
-                                    LIMIT 1";
-
-                                resolvedDoctor = await mainDb.QueryFirstOrDefaultAsync<string>(ipSql, new { patId = patId ?? "", custCode, tenantCode });
-                            }
-                        }
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(resolvedDoctor))
-                    {
-                        master.consultant = resolvedDoctor;
-                    }
-
-                    // Resolve Mobile No from branch_master -> mobileno (mobile / phone)
-                    try
-                    {
-                        int? branchCode = master.bh_code;
-                        if (!branchCode.HasValue && int.TryParse(master.branchcode, out int parsedBc))
-                        {
-                            branchCode = parsedBc;
-                        }
-
-                        string branchSql = @"
-                            SELECT 
-                                COALESCE(NULLIF(mobile, ''), NULLIF(phone, ''), '') AS mobile,
-                                name AS branch_name
-                            FROM mastertenant.branch_master
-                            WHERE tenant_code = @tenantCode 
-                              AND (@branchCode IS NULL OR bh_code = @branchCode)
-                              AND COALESCE(deleted, false) = false
-                            ORDER BY CASE WHEN bh_code = @branchCode THEN 0 ELSE 1 END, bh_code
-                            LIMIT 1";
-
-                        var branchInfo = await mainDb.QueryFirstOrDefaultAsync<dynamic>(branchSql, new { tenantCode, branchCode });
-
-                        if (branchInfo == null)
-                        {
-                            branchInfo = await mainDb.QueryFirstOrDefaultAsync<dynamic>(@"
-                                SELECT 
-                                    COALESCE(NULLIF(mobile, ''), NULLIF(phone, ''), '') AS mobile,
-                                    name AS branch_name
-                                FROM public.branch_master
-                                WHERE tenant_code = @tenantCode 
-                                  AND (@branchCode IS NULL OR bh_code = @branchCode)
-                                  AND COALESCE(deleted, false) = false
-                                ORDER BY CASE WHEN bh_code = @branchCode THEN 0 ELSE 1 END, bh_code
-                                LIMIT 1",
-                                new { tenantCode, branchCode });
-                        }
-
-                        string? branchMobile = branchInfo?.mobile?.ToString();
-                        if (!string.IsNullOrWhiteSpace(branchMobile))
-                        {
-                            response.MobileNo = branchMobile.Trim();
-                        }
-
-                        string? branchName = branchInfo?.branch_name?.ToString();
-                        if (!string.IsNullOrWhiteSpace(branchName) && string.IsNullOrWhiteSpace(response.BranchName))
-                        {
-                            response.BranchName = branchName.Trim();
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"Error resolving branch_master mobile: {ex.Message}");
-                    }
-                }
-
-                response.BillDetails = master;
-
-
-
-                // Query Sales Details
-                // Query Sales Details
-                string sqlDetails = @"
-                    SELECT 
-                        sd.salesdetailcode, sd.salescode, sd.itemcode, sd.quantity, sd.freequantity, 
-                        sd.uomcode, sd.rate, sd.discountpercentage, sd.discountamount, 
-                        COALESCE(
-                            NULLIF(im.gstpercentage, 0),
-                            NULLIF(sd.taxpercentage, 0),
-                            (
-                                SELECT pd.taxpercentage 
-                                FROM public.purchase_detail pd 
-                                WHERE pd.itemcode = sd.itemcode 
-                                  AND (pd.batchno = sd.batchno OR sd.batchno IS NULL OR sd.batchno = '')
-                                  AND COALESCE(pd.taxpercentage, 0) > 0 
-                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)
-                                ORDER BY pd.purchasedetailcode DESC 
-                                LIMIT 1
-                            ),
-                            (
-                                SELECT pd.taxpercentage 
-                                FROM public.purchase_detail pd 
-                                WHERE pd.itemcode = sd.itemcode 
-                                  AND COALESCE(pd.taxpercentage, 0) > 0 
-                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)
-                                ORDER BY pd.purchasedetailcode DESC 
-                                LIMIT 1
-                            ),
-                            0
-                        ) AS taxpercentage,
-                        sd.taxamount, 
-                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS amount, 
-                        COALESCE(sd.totalamount, sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS totalamount, 
-                        sd.batchno, sd.manufacturingdate, 
-                        sd.expirydate, sd.warehousecode, sd.tenantcode, sd.soldqty, sd.returnedqty,
-                        im.itemname
-                    FROM public.sales_detail sd
-                    LEFT JOIN public.item_master im 
-                           ON im.itemcode = sd.itemcode 
-                          AND (im.tenantcode = sd.tenantcode OR im.tenantcode IS NULL)
-                    WHERE sd.salescode = @SalesCode AND sd.tenantcode = @tenantCode
-                    ORDER BY sd.salesdetailcode ASC";
-
-                var details = (await db.QueryAsync<SalesDetailModel>(sqlDetails, new { SalesCode = master.salescode, tenantCode })).ToList();
-
-                foreach (var item in details)
-                {
-                    if ((item.taxpercentage ?? 0) > 0)
-                    {
-                        decimal lineTotal = (item.totalamount ?? 0) > 0
-                            ? item.totalamount.GetValueOrDefault()
-                            : ((item.amount ?? 0) > 0
-                                ? item.amount.GetValueOrDefault()
-                                : ((item.rate ?? 0) * (item.quantity ?? 1) - (item.discountamount ?? 0)));
-
-                        decimal taxable = Math.Round(lineTotal / (1m + (item.taxpercentage.GetValueOrDefault() / 100m)), 2);
-                        item.taxamount = lineTotal - taxable;
-                    }
-                    else
-                    {
-                        item.taxamount = 0;
-                    }
-                }
-
-                if (response.BillDetails != null && (response.BillDetails.taxamount ?? 0) <= 0 && details.Any(i => (i.taxamount ?? 0) > 0))
-                {
-                    response.BillDetails.taxamount = details.Sum(i => i.taxamount ?? 0);
-                }
-
-                response.Items = details;
-
-                // Resolve GST Number & Drug License No from warehouse_master -> gstno, druglicenseno
                 try
                 {
-                    long? whCode = null;
-                    if (long.TryParse(master.warehousecode, out long parsedWh))
-                        whCode = parsedWh;
-                    else if (response.Items != null && response.Items.Any(i => i.warehousecode.HasValue))
-                        whCode = response.Items.FirstOrDefault(i => i.warehousecode.HasValue)?.warehousecode;
-
-                    string? whField = master.warehousefield?.Trim();
-
-                    string whSql = @"
-                        SELECT gstno, druglicenseno 
-                        FROM public.warehouse_master 
-                        WHERE ((@whCode IS NOT NULL AND warehousecode = @whCode) 
-                            OR (@whField IS NOT NULL AND (warehousecode::text = @whField OR LOWER(warehousename) = LOWER(@whField))))
-                          AND (tenantcode = @tenantCode OR tenantcode IS NULL)
-                          AND COALESCE(isdeleted, false) = false
-                        LIMIT 1";
-
-                    var whRow = await db.QueryFirstOrDefaultAsync<dynamic>(whSql, new { whCode, whField, tenantCode });
-
-                    if (whRow == null)
-                    {
-                        whRow = await db.QueryFirstOrDefaultAsync<dynamic>(@"
-                            SELECT gstno, druglicenseno 
-                            FROM public.warehouse_master 
-                            WHERE tenantcode = @tenantCode 
-                              AND COALESCE(isdeleted, false) = false 
-                            ORDER BY warehousecode
-                            LIMIT 1",
-                            new { tenantCode });
-                    }
-
-                    if (whRow != null)
-                    {
-                        string? warehouseGst = whRow.gstno?.ToString();
-                        string? warehouseDl = whRow.druglicenseno?.ToString();
-
-                        if (!string.IsNullOrWhiteSpace(warehouseGst))
-                        {
-                            response.GSTNo = warehouseGst.Trim();
-                        }
-                        if (!string.IsNullOrWhiteSpace(warehouseDl))
-                        {
-                            response.druglicenseno = warehouseDl.Trim();
-                        }
-                    }
-
-                    // Special rule for tenant 0033 Mani Medicals / warehouse code 36
-                    if (tenantCode == "0033")
-                    {
-                        bool isWh36 = whCode == 36 || (whField != null && (whField == "36" || whField.Contains("36") || whField.Contains("mani", StringComparison.OrdinalIgnoreCase))) ||
-                                      (response.Items != null && response.Items.Any(i => i.warehousecode == 36));
-                        if (isWh36)
-                        {
-                            if (string.IsNullOrWhiteSpace(response.druglicenseno))
-                            {
-                                response.druglicenseno = "5202/MDU/20B/21B";
-                            }
-                            if (string.IsNullOrWhiteSpace(response.GSTNo))
-                            {
-                                response.GSTNo = "33ADEPV1391GIZJ";
-                            }
-                        }
-                    }
-
-                    if (response.BillDetails != null)
-                    {
-                        response.BillDetails.druglicenseno = response.druglicenseno;
-                        if (!string.IsNullOrWhiteSpace(response.GSTNo) && string.IsNullOrWhiteSpace(response.BillDetails.GSTNo))
-                        {
-                            response.BillDetails.GSTNo = response.GSTNo;
-                        }
-                    }
+                    var logoRes = await _s3Service.DownloadAsync((string)companyInfo.logo_url);
+                    if (logoRes.HasValue) logoImage = logoRes.Value.Data;
                 }
-                catch (Exception ex)
+                catch
                 {
-                    Console.WriteLine($"Error resolving warehouse_master gstno & druglicenseno: {ex.Message}");
                 }
-
-
-
-                var json = JsonSerializer.Serialize(response);
-
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-                var apiResponse = await client.PostAsync("/api/Statement/GetPharmacyBill", content);
-
-
-
-                apiResponse.EnsureSuccessStatusCode();
-
-                return await apiResponse.Content.ReadAsStringAsync();
-
             }
 
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.GetPharmacyBillAsync: {ex.Message}");
-
-                throw;
-
-            }
-
+            return (companyInfo, logoImage);
         }
 
-
-
-        private static readonly int[] Code128BEncoding = new[]
-
+        private async Task<string> PostReportToServerAsync(string endpoint, object payload)
         {
+            var client = _httpClientFactory.CreateClient("ReportServer");
+            var json = JsonSerializer.Serialize(payload);
+            var content = new StringContent(json, Encoding.UTF8, "application/json");
+            var response = await client.PostAsync(endpoint, content);
 
-            212222, 222122, 222221, 121223, 121322, 131222, 122213, 122312, 132212, 221213,
-
-            221312, 231212, 112232, 122132, 122231, 113222, 123122, 123221, 223211, 221132,
-
-            221231, 213212, 223112, 312131, 311222, 321122, 321221, 312212, 322112, 322211,
-
-            212123, 212321, 232121, 111323, 131123, 131321, 112313, 132113, 132311, 211313,
-
-            231113, 231311, 112133, 112331, 132131, 113123, 113321, 133121, 313121, 211331,
-
-            231131, 213113, 213311, 213131, 311123, 311321, 331121, 312113, 312311, 332111,
-
-            314111, 221411, 431111, 111224, 111422, 121124, 121421, 141122, 141221, 112214,
-
-            112412, 122114, 122411, 142112, 142211, 241211, 221114, 213114, 213411, 221141,
-
-            413111, 141113, 141311, 311141, 411113, 411311, 113141, 114131, 311411, 341111,
-
-            111143, 111341, 131141, 114113, 114311, 411131, 211412, 211214, 211232, 233111,
-
-            200000, 211112, 211211
-
-        };
-
-
-
-        private static readonly int[] Code128Special =
-
-        {
-
-            211412,
-
-            2331112
-
-        };
-
-
-
-        private static byte[] GenerateBarcodePng(string text)
-
-        {
-
-            if (string.IsNullOrWhiteSpace(text)) return GenerateBlankPng();
-
-
-
-            try
-
+            if (!response.IsSuccessStatusCode)
             {
-
-                var bars = new System.Collections.Generic.List<int>();
-
-
-
-                AppendBarPattern(bars, Code128Special[0]);
-
-
-
-                int checksum = 104;
-
-                for (int i = 0; i < text.Length; i++)
-
-                {
-
-                    int code = text[i] - 32;
-
-                    if (code < 0 || code >= Code128BEncoding.Length) code = 0;
-
-                    checksum += code * (i + 1);
-
-                    AppendBarPattern(bars, Code128BEncoding[code]);
-
-                }
-
-
-
-                int checkIdx = Math.Abs(checksum % 103);
-
-                if (checkIdx >= Code128BEncoding.Length) checkIdx = 0;
-
-                AppendBarPattern(bars, Code128BEncoding[checkIdx]);
-
-
-
-                AppendBarPattern(bars, Code128Special[1]);
-
-
-
-                const int barUnit = 3;
-
-                const int quietZone = 14;
-
-                const int barcodeH = 80;
-
-
-
-                int totalBarWidth = bars.Sum() * barUnit;
-
-                int imgW = Math.Max(totalBarWidth + quietZone * 2, 100);
-
-
-
-                using var bitmap = new SkiaSharp.SKBitmap(imgW, barcodeH);
-
-                using var canvas = new SkiaSharp.SKCanvas(bitmap);
-
-                canvas.Clear(SkiaSharp.SKColors.White);
-
-
-
-                using var blackPaint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Black, IsAntialias = false };
-
-
-
-                int x = quietZone;
-
-                for (int i = 0; i < bars.Count; i++)
-
-                {
-
-                    int w = bars[i] * barUnit;
-
-                    if (i % 2 == 0)
-
-                        canvas.DrawRect(x, 0, w, barcodeH, blackPaint);
-
-                    x += w;
-
-                }
-
-
-
-                using var img = SkiaSharp.SKImage.FromBitmap(bitmap);
-
-                using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-
-                return data?.ToArray() ?? GenerateBlankPng();
-
+                var error = await response.Content.ReadAsStringAsync();
+                throw new Exception($"Report server error {response.StatusCode}: {error}");
             }
 
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"[GenerateBarcodePng] Error generating barcode for '{text}': {ex.Message}");
-
-                return GenerateBlankPng();
-
-            }
-
+            var pdfBase64 = await response.Content.ReadAsStringAsync();
+            return pdfBase64.Trim('"');
         }
 
-
-
-        private static void AppendBarPattern(System.Collections.Generic.List<int> bars, int pattern)
-
-        {
-
-            string s = pattern.ToString();
-
-            foreach (char c in s)
-
-                bars.Add(c - '0');
-
-        }
-
-
-
-        private static byte[] GenerateBlankPng()
-
-        {
-
-            using var bmp = new SkiaSharp.SKBitmap(1, 1);
-
-            using var img = SkiaSharp.SKImage.FromBitmap(bmp);
-
-            using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-
-            return data.ToArray();
-
-        }
-
-
-
-        public async Task<string?> GetGstBillPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all")
-
-        {
-
-            try
-
-            {
-
-                string inventoryConn = _config.GetConnectionString("inventory_conn");
-
-                List<GstDetailRow> inwardRows = new List<GstDetailRow>();
-
-                List<GstDetailRow> outwardRows = new List<GstDetailRow>();
-
-
-
-                string btype = (billtype ?? "all").ToLower().Trim();
-
-
-
-                // ───────────────────────────────────────────────────────────────
-
-                // INWARD (Purchases)
-
-                //   Source 1: purchase_master + purchase_detail   (finalized bills)
-
-                //             netted against purchase_return_master
-
-                //   Source 2: purchase_entry_master + purchase_entry_detail (GRNs)
-
-                //             EXCLUDING any GRN already converted into a
-
-                //             purchase_master row (purchase_master.grncode) —
-
-                //             otherwise the same purchase is counted twice.
-
-                //   GST% via: line item % -> ledger_type_master -> ledger_master
-
-                //             (via item.taxcode) -> item_master.gstpercentage
-
-                // ───────────────────────────────────────────────────────────────
-
-                if (btype == "inward" || btype == "all" || btype == "both")
-
-                {
-
-                    using (IDbConnection dbInv = new NpgsqlConnection(inventoryConn))
-
-                    {
-
-                        string sqlPurchase = @"
-
-                    WITH purchase_returns AS (
-
-                        SELECT purchasedetailcode,
-
-                               SUM(COALESCE(amount, returnqty * rate, 0)) AS returnedamount
-
-                        FROM public.purchase_return_master
-
-                        WHERE COALESCE(deleted, false) = false
-
-                          AND tenantcode = @tenant_code
-
-                        GROUP BY purchasedetailcode
-
-                    )
-
-                    SELECT
-
-                        COALESCE(NULLIF(pm.billno, ''), NULLIF(pm.invoiceno, ''), 'BILL') AS BillNo,
-
-                        COALESCE(pm.billdate, pm.createddate) AS BillDate,
-
-                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,
-
-                        COALESCE(vm.gstnumber, '') AS GstNo,
-
-                        COALESCE(
-
-                            NULLIF(pd.taxpercentage, 0),
-
-                            NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0),
-
-                            NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0),
-
-                            NULLIF(im.gstpercentage, 0),
-
-                            0
-
-                        ) AS GstPercentage,
-
-                        GREATEST(
-
-                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)
-
-                            - COALESCE(pr.returnedamount, 0),
-
-                            0
-
-                        ) AS TaxableValue,
-
-                        (GREATEST(
-
-                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)
-
-                            - COALESCE(pr.returnedamount, 0), 0
-
-                        ) * (COALESCE(
-
-                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) / 2.0 AS CgstAmount,
-
-                        (GREATEST(
-
-                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)
-
-                            - COALESCE(pr.returnedamount, 0), 0
-
-                        ) * (COALESCE(
-
-                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) / 2.0 AS SgstAmount,
-
-                        GREATEST(
-
-                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)
-
-                            - COALESCE(pr.returnedamount, 0), 0
-
-                        ) * (COALESCE(
-
-                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0) AS TotalTax,
-
-                        GREATEST(
-
-                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)
-
-                            - COALESCE(pr.returnedamount, 0), 0
-
-                        ) * (1.0 + (COALESCE(
-
-                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) AS NettTotal
-
-                    FROM public.purchase_master pm
-
-                    INNER JOIN public.purchase_detail pd
-
-                            ON pd.purchasecode = pm.purchasecode AND pd.tenantcode = pm.tenantcode
-
-                    LEFT JOIN purchase_returns pr
-
-                           ON pr.purchasedetailcode = pd.purchasedetailcode
-
-                    LEFT JOIN public.item_master im
-
-                           ON im.itemcode = pd.itemcode AND im.tenantcode = pd.tenantcode
-
-                          AND COALESCE(im.deleted, false) = false
-
-                    LEFT JOIN public.ledger_group_master lgm
-
-                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode
-
-                          AND COALESCE(lgm.deleted, false) = false
-
-                    LEFT JOIN public.ledger_type_master ltm
-
-                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode
-
-                          AND COALESCE(ltm.deleted, false) = false
-
-                    LEFT JOIN public.ledger_master lm
-
-                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode
-
-                          AND COALESCE(lm.deleted, false) = false
-
-                    LEFT JOIN public.vendor_master vm
-
-                           ON vm.vendorcode = pm.vendorcode AND vm.tenantcode = pm.tenantcode
-
-                    WHERE COALESCE(pm.deleted, false) = false
-
-                      AND pm.tenantcode = @tenant_code
-
-                      AND pm.billdate >= @fromdate
-
-                      AND pm.billdate < @todate + INTERVAL '1 day'
-
-                    ORDER BY pm.billdate DESC, pm.billno ASC";
-
-
-
-                        var purchaseRows = (await dbInv.QueryAsync<GstDetailRow>(
-
-                            sqlPurchase, new { fromdate, todate, tenant_code })).ToList();
-
-
-
-                        // Source 2: GRNs not yet converted into a purchase_master bill,
-
-                        // and that actually carry a supplier bill/invoice number
-
-                        // (an un-invoiced GRN is a goods receipt, not a taxable supply).
-
-                        string sqlPurchaseEntry = @"
-
-                    SELECT
-
-                        COALESCE(NULLIF(pem.billno, ''), NULLIF(pem.invoiceno, ''), NULLIF(pem.grnno, ''), 'BILL') AS BillNo,
-
-                        COALESCE(pem.billdate, pem.grndate, pem.createddate) AS BillDate,
-
-                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,
-
-                        COALESCE(vm.gstnumber, '') AS GstNo,
-
-                        COALESCE(
-
-                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) AS GstPercentage,
-
-                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) AS TaxableValue,
-
-                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *
-
-                        (COALESCE(
-
-                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) / 2.0 AS CgstAmount,
-
-                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *
-
-                        (COALESCE(
-
-                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) / 2.0 AS SgstAmount,
-
-                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *
-
-                        (COALESCE(
-
-                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0) AS TotalTax,
-
-                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *
-
-                        (1.0 + (COALESCE(
-
-                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) AS NettTotal
-
-                    FROM public.purchase_entry_master pem
-
-                    INNER JOIN public.purchase_entry_detail ped
-
-                            ON ped.purchaseentrycode = pem.purchaseentrycode AND ped.tenantcode = pem.tenantcode
-
-                    LEFT JOIN public.purchase_master pm2
-
-                           ON pm2.grncode = pem.purchaseentrycode AND pm2.tenantcode = pem.tenantcode
-
-                          AND COALESCE(pm2.deleted, false) = false
-
-                    LEFT JOIN public.item_master im
-
-                           ON im.itemcode = ped.itemcode AND im.tenantcode = ped.tenantcode
-
-                          AND COALESCE(im.deleted, false) = false
-
-                    LEFT JOIN public.ledger_group_master lgm
-
-                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode
-
-                          AND COALESCE(lgm.deleted, false) = false
-
-                    LEFT JOIN public.ledger_type_master ltm
-
-                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode
-
-                          AND COALESCE(ltm.deleted, false) = false
-
-                    LEFT JOIN public.ledger_master lm
-
-                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode
-
-                          AND COALESCE(lm.deleted, false) = false
-
-                    LEFT JOIN public.vendor_master vm
-
-                           ON vm.vendorcode = pem.vendorcode AND vm.tenantcode = pem.tenantcode
-
-                    WHERE COALESCE(pem.deleted, false) = false
-
-                      AND pem.tenantcode = @tenant_code
-
-                      AND pm2.purchasecode IS NULL
-
-                      AND (NULLIF(pem.billno, '') IS NOT NULL OR NULLIF(pem.invoiceno, '') IS NOT NULL)
-
-                      AND COALESCE(pem.billdate, pem.grndate) >= @fromdate
-
-                      AND COALESCE(pem.billdate, pem.grndate) < @todate + INTERVAL '1 day'
-
-                    ORDER BY BillDate DESC";
-
-
-
-                        var purchaseEntryRows = (await dbInv.QueryAsync<GstDetailRow>(
-
-                            sqlPurchaseEntry, new { fromdate, todate, tenant_code })).ToList();
-
-
-
-                        inwardRows = purchaseRows.Concat(purchaseEntryRows).ToList();
-
-                    }
-
-                }
-
-
-
-                // ───────────────────────────────────────────────────────────────
-
-                // OUTWARD (Sales): sales_master + sales_detail
-
-                //   GST% via: line item % -> ledger_type_master -> ledger_master
-
-                //             (via item.taxcode) -> item_master.gstpercentage
-
-                //   NOTE: customer_master isn't in the models you've shared, so
-
-                //   the customer GST-number lookup is left out here. Share that
-
-                //   model and I'll wire it back in against the real columns.
-
-                // ───────────────────────────────────────────────────────────────
-
-                if (btype == "outward" || btype == "all" || btype == "both")
-
-                {
-
-                    using (IDbConnection dbInv = new NpgsqlConnection(inventoryConn))
-
-                    {
-
-                        string sqlSalesDetails = @"
-
-                    SELECT
-
-                        COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'BILL') AS BillNo,
-
-                        COALESCE(sm.billdate, sm.createddate) AS BillDate,
-
-                        COALESCE(NULLIF(sm.patientname, ''), 'Customer') AS VendorName,
-
-                        '' AS GstNo,
-
-                        COALESCE(
-
-                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) AS GstPercentage,
-
-                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS TaxableValue,
-
-                        (COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *
-
-                        (COALESCE(
-
-                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) / 2.0 AS CgstAmount,
-
-                        (COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *
-
-                        (COALESCE(
-
-                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) / 2.0 AS SgstAmount,
-
-                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *
-
-                        (COALESCE(
-
-                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0) AS TotalTax,
-
-                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *
-
-                        (1.0 + (COALESCE(
-
-                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
-
-                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),
-
-                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0
-
-                        ) / 100.0)) AS NettTotal
-
-                    FROM public.sales_master sm
-
-                    INNER JOIN public.sales_detail sd
-
-                            ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode
-
-                    LEFT JOIN public.item_master im
-
-                           ON im.itemcode = sd.itemcode AND im.tenantcode = sd.tenantcode
-
-                          AND COALESCE(im.deleted, false) = false
-
-                    LEFT JOIN public.ledger_group_master lgm
-
-                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode
-
-                          AND COALESCE(lgm.deleted, false) = false
-
-                    LEFT JOIN public.ledger_type_master ltm
-
-                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode
-
-                          AND COALESCE(ltm.deleted, false) = false
-
-                    LEFT JOIN public.ledger_master lm
-
-                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode
-
-                          AND COALESCE(lm.deleted, false) = false
-
-                    WHERE COALESCE(sm.deleted, false) = false
-
-                      AND sm.tenantcode = @tenant_code
-
-                      AND sm.billdate >= @fromdate
-
-                      AND sm.billdate < @todate + INTERVAL '1 day'
-
-                    ORDER BY sm.billdate DESC";
-
-
-
-                        try
-
-                        {
-
-                            outwardRows = (await dbInv.QueryAsync<GstDetailRow>(
-
-                                sqlSalesDetails, new { fromdate, todate, tenant_code })).ToList();
-
-                        }
-
-                        catch (Exception exSales)
-
-                        {
-
-                            Console.WriteLine($"Sales GST query note: {exSales.Message}");
-
-                        }
-
-                    }
-
-                }
-
-
-
-                // Compute Summaries
-
-                var inwardSummaryRows = inwardRows
-
-                    .GroupBy(d => d.GstPercentage)
-
-                    .Select(g => new GstSummaryRow
-
-                    {
-
-                        GstPercentage = g.Key,
-
-                        TaxableValue = g.Sum(x => x.TaxableValue),
-
-                        CgstAmount = g.Sum(x => x.CgstAmount),
-
-                        SgstAmount = g.Sum(x => x.SgstAmount),
-
-                        TotalTax = g.Sum(x => x.TotalTax),
-
-                        NettTotal = g.Sum(x => x.NettTotal)
-
-                    })
-
-                    .OrderBy(s => s.GstPercentage)
-
-                    .ToList();
-
-
-
-                var outwardSummaryRows = outwardRows
-
-                    .GroupBy(d => d.GstPercentage)
-
-                    .Select(g => new GstSummaryRow
-
-                    {
-
-                        GstPercentage = g.Key,
-
-                        TaxableValue = g.Sum(x => x.TaxableValue),
-
-                        CgstAmount = g.Sum(x => x.CgstAmount),
-
-                        SgstAmount = g.Sum(x => x.SgstAmount),
-
-                        TotalTax = g.Sum(x => x.TotalTax),
-
-                        NettTotal = g.Sum(x => x.NettTotal)
-
-                    })
-
-                    .OrderBy(s => s.GstPercentage)
-
-                    .ToList();
-
-
-
-                List<GstDetailRow> combinedRows = btype switch
-
-                {
-
-                    "inward" => inwardRows,
-
-                    "outward" => outwardRows,
-
-                    _ => inwardRows.Concat(outwardRows).ToList()
-
-                };
-
-
-
-                int snoSeq = 1;
-
-                foreach (var item in combinedRows)
-
-                {
-
-                    item.SNo = snoSeq++;
-
-                }
-
-
-
-                var summaryRows = combinedRows
-
-                    .GroupBy(d => d.GstPercentage)
-
-                    .Select(g => new GstSummaryRow
-
-                    {
-
-                        GstPercentage = g.Key,
-
-                        TaxableValue = g.Sum(x => x.TaxableValue),
-
-                        CgstAmount = g.Sum(x => x.CgstAmount),
-
-                        SgstAmount = g.Sum(x => x.SgstAmount),
-
-                        TotalTax = g.Sum(x => x.TotalTax),
-
-                        NettTotal = g.Sum(x => x.NettTotal)
-
-                    })
-
-                    .OrderBy(s => s.GstPercentage)
-
-                    .ToList();
-
-
-
-                dynamic? companyInfo = null;
-
-                byte[]? logoImage = null;
-
-
-
-                using (IDbConnection db = new NpgsqlConnection(_conn))
-
-                {
-
-                    string sqlCompany = @"
-
-                SELECT legal_name, address_line1, contact_number, contact_email, logo_url
-
-                FROM mastertenant.tenants
-
-                WHERE tenant_code = @tenant_code";
-
-
-
-                    companyInfo = await db.QueryFirstOrDefaultAsync<dynamic>(sqlCompany, new { tenant_code });
-
-                    if (companyInfo != null && !string.IsNullOrEmpty((string?)companyInfo.logo_url))
-
-                    {
-
-                        try
-
-                        {
-
-                            var logoRes = await _s3Service.DownloadAsync((string)companyInfo.logo_url);
-
-                            if (logoRes.HasValue) logoImage = logoRes.Value.Data;
-
-                        }
-
-                        catch { }
-
-                    }
-
-                }
-
-
-
-                string title = btype switch
-
-                {
-
-                    "inward" => "GST Inward Returns Report",
-
-                    "outward" => "GST Outward Returns Report",
-
-                    _ => "GST Return Summary Report"
-
-                };
-
-
-
-                var payload = new GstReportRequestPayload
-
-                {
-
-                    summary = summaryRows,
-
-                    inward_summary = inwardSummaryRows,
-
-                    outward_summary = outwardSummaryRows,
-
-                    details = combinedRows,
-
-                    LogoImage = logoImage,
-
-                    CompanyName = (string?)(companyInfo?.legal_name),
-
-                    CompanyAddress = (string?)(companyInfo?.address_line1),
-
-                    CompanyContactNo = (string?)(companyInfo?.contact_number),
-
-                    CompanyEmail = (string?)(companyInfo?.contact_email),
-
-                    fromdate = fromdate,
-
-                    todate = todate,
-
-                    billtype = btype,
-
-                    reporttype = title
-
-                };
-
-
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-
-                var json = JsonSerializer.Serialize(payload);
-
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-
-
-                var response = await client.PostAsync("/api/GstReport/getgstbill", content);
-
-                if (!response.IsSuccessStatusCode)
-
-                {
-
-                    var error = await response.Content.ReadAsStringAsync();
-
-                    throw new Exception($"Report server error {response.StatusCode}: {error}");
-
-                }
-
-
-
-                return await response.Content.ReadAsStringAsync();
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.GetGstBillPDF: {ex.Message}");
-
-                throw;
-
-            }
-
-        }
-
-
-
-        public async Task<string?> GetSalesRegisterPDF(DateTime fromdate, DateTime todate, string tenant_code, long? warehousecode = null)
-
-        {
-
-            try
-
-            {
-
-                string inventoryConn = _config.GetConnectionString("inventory_conn");
-
-                List<SalesRegisterDetailRow> details = new List<SalesRegisterDetailRow>();
-
-                warehouse_master warehouse = new warehouse_master();
-
-
-
-                using (IDbConnection dbInv = new NpgsqlConnection(inventoryConn))
-
-                {
-
-                    try
-
-                    {
-
-                        if (warehousecode.HasValue && warehousecode.Value > 0)
-
-                        {
-
-                            try
-
-                            {
-
-                                var sqlWh = "SELECT * FROM public.warehouse_master WHERE warehousecode = @warehousecode Limit 1";
-
-                                warehouse = await dbInv.QueryFirstOrDefaultAsync<warehouse_master>(sqlWh, new { warehousecode });
-
-                            }
-
-                            catch { }
-
-                        }
-
-
-
-                        string sqlSales = @"
-
-                            SELECT 
-
-                                COALESCE(sm.billdate, sm.createddate) AS Date,
-
-                                COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'INV-001') AS BillNo,
-
-                                COALESCE(im.itemname, 'Item') AS ItemName,
-
-                                COALESCE(sd.batchno, '-') AS BatchNo,
-
-                                CASE 
-
-                                    WHEN sd.expirydate IS NOT NULL THEN TO_CHAR(sd.expirydate, 'MM/YYYY')
-
-                                    ELSE '-'
-
-                                END AS Expiry,
-
-                                COALESCE(sd.quantity, 0) AS Qty,
-
-                                COALESCE(im.mrp, sd.rate, 0) AS Mrp,
-
-                                COALESCE(sd.rate, 0) AS SaleRate,
-
-                                COALESCE(sd.discountamount, 0) AS Discount,
-
-                                COALESCE(sd.taxamount, 0) AS Tax,
-
-                                COALESCE(sd.totalamount, sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0) + COALESCE(sd.taxamount, 0), 0) AS NetAmount
-
-                            FROM public.sales_master sm
-
-                            INNER JOIN public.sales_detail sd 
-
-                                    ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode
-
-                            LEFT JOIN public.item_master im 
-
-                                   ON im.itemcode::text = sd.itemcode::text AND im.tenantcode = sd.tenantcode
-
-                            WHERE COALESCE(sm.deleted, false) = false
-
-                              AND sm.tenantcode = @tenant_code
-
-                              AND sm.billdate >= @fromdate
-
-                              AND sm.billdate < @todate + INTERVAL '1 day'
-
-                              AND (@warehousecode IS NULL OR @warehousecode = 0 OR sm.warehousefield::text = @warehousecode::text OR sd.warehousecode = @warehousecode)
-
-                            ORDER BY sm.billdate ASC, sm.billno ASC";
-
-
-
-                        details = (await dbInv.QueryAsync<SalesRegisterDetailRow>(sqlSales, new { fromdate, todate, tenant_code, warehousecode })).ToList();
-
-                    }
-
-                    catch (Exception exSales)
-
-                    {
-
-                        Console.WriteLine($"GetSalesRegisterPDF query note: {exSales.Message}");
-
-                    }
-
-                }
-
-
-
-                int sno = 1;
-
-                foreach (var item in details)
-
-                {
-
-                    item.SNo = sno++;
-
-                }
-
-
-
-                dynamic? companyInfo = null;
-
-                byte[]? logoImage = null;
-
-                using (IDbConnection db = new NpgsqlConnection(_conn))
-
-                {
-
-                    string sqlCompany = @"
-
-                        SELECT legal_name, address_line1, contact_number, contact_email, logo_url
-
-                        FROM mastertenant.tenants
-
-                        WHERE tenant_code = @tenant_code";
-
-
-
-                    companyInfo = await db.QueryFirstOrDefaultAsync<dynamic>(sqlCompany, new { tenant_code });
-
-                    if (companyInfo != null && !string.IsNullOrEmpty((string?)companyInfo.logo_url))
-
-                    {
-
-                        try
-
-                        {
-
-                            var logoRes = await _s3Service.DownloadAsync((string)companyInfo.logo_url);
-
-                            if (logoRes.HasValue) logoImage = logoRes.Value.Data;
-
-                        }
-
-                        catch { }
-
-                    }
-
-                }
-
-
-
-                LabSettingModel.lab_settings? labSetting = null;
-
-                using (IDbConnection db = new NpgsqlConnection(_conn))
-
-                {
-
-                    try
-
-                    {
-
-                        string sqlSetting = "SELECT * FROM lab_settings WHERE tenant_code = @tenant_code AND deleted = false LIMIT 1";
-
-                        labSetting = await db.QueryFirstOrDefaultAsync<LabSettingModel.lab_settings>(sqlSetting, new { tenant_code });
-
-                    }
-
-                    catch { }
-
-                }
-
-
-
-                var header = new SalesRegisterHeader
-
-                {
-
-                    CompanyName = companyInfo?.legal_name,
-
-                    BranchName = warehouse.warehousename ?? labSetting?.company,
-
-                    CompanyAddress = companyInfo?.address_line1,
-
-                    CompanyContactNo = companyInfo?.contact_number,
-
-                    CompanyEmail = companyInfo?.contact_email,
-
-                    LogoImage = logoImage,
-
-
-
-                    PharmacyName = companyInfo?.legal_name,
-
-                    LicenseNo = warehouse.pharmacyregistrationno,
-
-                    PharmacyRCNo = warehouse.pharmacyregistrationno,
-
-                    GSTNo = warehouse.gstno,
-
-                    MSMENo = warehouse.msmeno,
-
-                    Address = companyInfo?.address_line1,
-
-                    Branch = warehouse.warehousename,
-
-                    WarehouseCode = warehouse.warehousecode,
-
-                    PeriodFrom = fromdate,
-
-                    PeriodTo = todate,
-
-                    GeneratedDate = DateTime.Now,
-
-                    RegisterStatus = "Verified",
-
-                    PreparedByName = labSetting?.preparedby_name,
-
-                    PreparedByDescription = labSetting?.preparedby_description,
-
-                    PreparedBySignature = labSetting?.preparedby_signature,
-
-                    InspectedByName = labSetting?.inspectedby_name
-
-                };
-
-
-
-                var reportModel = new SalesRegisterReportModel
-
-                {
-
-                    Header = header,
-
-                    Details = details
-
-                };
-
-
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-
-                var json = JsonSerializer.Serialize(reportModel);
-
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-
-
-                var response = await client.PostAsync("/api/SalesRegister/getsalesregister", content);
-
-                if (!response.IsSuccessStatusCode)
-
-                {
-
-                    var error = await response.Content.ReadAsStringAsync();
-
-                    throw new Exception($"Report server error {response.StatusCode}: {error}");
-
-                }
-
-
-
-                var pdfBase64 = await response.Content.ReadAsStringAsync();
-
-                return pdfBase64.Trim('"');
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"GetSalesRegisterPDF Exception: {ex.Message}");
-
-                throw;
-
-            }
-
-        }
-
-        // ========================================================================
-
-        // CONSOLIDATED LISTS REPORT (IP, OP & LAB) IMPLEMENTATION
-
-        // ========================================================================
-
-
-
-        public async Task<ConsolidatedListsReportData> GetConsolidatedListsDataAsync(
-
-            string tenant_code,
-
-            DateTime fromDate,
-
-            DateTime toDate,
-
-            string? type = "ALL",
-
-            string? search = null)
-
-        {
-
-            try
-
-            {
-
-                using IDbConnection db = new NpgsqlConnection(_conn);
-
-
-
-                string typeFilter = (type ?? "ALL").Trim().ToUpperInvariant();
-
-                bool includeOp = typeFilter == "ALL" || typeFilter == "OP";
-
-                bool includeIp = typeFilter == "ALL" || typeFilter == "IP";
-
-                bool includeLab = typeFilter == "ALL" || typeFilter == "LAB";
-
-
-
-                DateTime fDate = AppTimeZoneHelper.ToUtcFromLocal(fromDate.Date);
-
-                DateTime tDate = AppTimeZoneHelper.ToUtcFromLocal(toDate.Date.AddDays(1));
-
-
-
-                string companySql = @"
-
-                    SELECT legal_name, address_line1, contact_number, contact_email
-
-                    FROM mastertenant.tenants
-
-                    WHERE tenant_code = @tenant_code
-
-                    LIMIT 1";
-
-
-
-                var company = await db.QueryFirstOrDefaultAsync<dynamic>(companySql, new { tenant_code });
-
-
-
-                var rows = new List<ConsolidatedListRowDto>();
-
-
-
-                // 1. OP LISTS QUERY
-
-                if (includeOp)
-
-                {
-
-                    string opSql = @"
-
-                        SELECT 
-
-                            'OP' AS Type,
-
-                            op.op_id::text AS RequestGuid,
-
-                            COALESCE(NULLIF(op.op_no, ''), op.op_id::text) AS Id,
-
-                            COALESCE(op.custid, 0) AS CustId,
-
-                            COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(op.custid::text, ''), '') AS PatientCode,
-
-                            COALESCE(NULLIF(cm.name, ''), 'Patient') AS PatientName,
-
-                            CONCAT(COALESCE(cm.ageyears, 0), ' Y ', COALESCE(cm.agemonths, 0), ' M ', COALESCE(cm.agedays, 0), ' D') AS Age,
-
-                            COALESCE(NULLIF(cm.gender, ''), '') AS Gender,
-
-                            COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS MobileNo,
-
-                            COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), 'SELF') AS DoctorName,
-
-                            '-' AS BedNo,
-
-                            COALESCE(op.visit_date, NOW()) AS VisitDate,
-
-                            NULL::timestamp AS DischargeDate,
-
-                            COALESCE(NULLIF(op.visit_status, ''), 'WAITING') AS Status,
-
-                            COALESCE(NULLIF(uc_agg.total_uc, 0) + NULLIF(lrm_agg.total_lrm, 0), uc_agg.total_uc + lrm_agg.total_lrm, COALESCE(NULLIF(dm.opcharge, 0), 0)) AS TotalAmount,
-
-                            0 AS DiscountAmount,
-
-                            COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb, 0) AS PaidAmount
-
-                        FROM op_registration op
-
-                        LEFT JOIN customerdb.customer_master cm ON cm.custid = op.custid
-
-                        LEFT JOIN doctor_master dm ON dm.dcode = op.dcode
-
-                        LEFT JOIN LATERAL (
-
-                            SELECT COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc
-
-                            FROM unbilledcharges uc
-
-                            WHERE (uc.opvisitid = op.op_id::text OR uc.opvisitid = op.op_no OR LOWER(uc.opvisitid) = LOWER(op.op_id::text) OR LOWER(uc.opvisitid) = LOWER(op.op_no))
-
-                        ) uc_agg ON true
-
-                        LEFT JOIN LATERAL (
-
-                            SELECT 
-
-                                COALESCE(SUM(COALESCE(lrm.totalamount, 0)), 0) AS total_lrm,
-
-                                COALESCE(SUM(COALESCE(lrm.paidamount, 0)), 0) AS paid_lrm
-
-                            FROM lab_request_master lrm
-
-                            WHERE (lrm.opvisitid = op.op_id::text OR lrm.sheet_id = op.op_id::text OR lrm.opvisitid = op.op_no OR lrm.sheet_id = op.op_no)
-
-                              AND COALESCE(lrm.deleted, false) = false
-
-                        ) lrm_agg ON true
-
-                        LEFT JOIN LATERAL (
-
-                            SELECT 
-
-                                COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,
-
-                                COALESCE((
-
-                                    SELECT SUM(COALESCE(bcb.collectedamount, 0))
-
-                                    FROM balancecollectionby bcb
-
-                                    WHERE (LOWER(bcb.request_guid) = LOWER(op.op_id::text) OR LOWER(bcb.requestguid) = LOWER(op.op_id::text))
-
-                                      AND COALESCE(bcb.deleted, false) = false
-
-                                      AND bcb.request_guid NOT IN (
-
-                                          SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false
-
-                                      )
-
-                                ), 0) AS paid_bcb
-
-                            FROM receipt_master rm
-
-                            WHERE (rm.opvisitid = op.op_id::text OR rm.opvisitid = op.op_no)
-
-                              AND COALESCE(rm.deleted, false) = false
-
-                              AND rm.receiptguid NOT IN (
-
-                                  SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL
-
-                              )
-
-                        ) paid_agg ON true
-
-                        WHERE (COALESCE(@tenant_code, '') = '' OR op.tenant_code IS NULL OR op.tenant_code = '' OR op.tenant_code = @tenant_code)
-
-                          AND COALESCE(op.isdeleted, false) = false
-
-                          AND op.visit_date >= @fDate AND op.visit_date < @tDate
-
-                          AND (@search::text IS NULL OR @search::text = '' 
-
-                               OR LOWER(cm.name) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(cm.custcode::text) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(op.op_no) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(cm.mobile) LIKE LOWER(CONCAT('%', @search, '%')))";
-
-
-
-                    var opRows = (await db.QueryAsync<ConsolidatedListRowDto>(opSql, new { tenant_code, fDate, tDate, search })).ToList();
-
-                    foreach (var row in opRows)
-
-                    {
-
-                        row.NetAmount = row.TotalAmount - row.DiscountAmount;
-
-                        row.BalanceAmount = Math.Max(0, row.NetAmount - row.PaidAmount);
-
-                        row.PaymentStatus = row.BalanceAmount <= 0 && row.NetAmount > 0 ? "PAID" : (row.PaidAmount > 0 ? "PARTIAL" : "UNPAID");
-
-                        row.ServicesOrTests = "OP Consultation & Services";
-
-                    }
-
-                    rows.AddRange(opRows);
-
-                }
-
-
-
-                // 2. IP LISTS QUERY
-
-                if (includeIp)
-
-                {
-
-                    string ipSql = @"
-
-                        SELECT 
-
-                            'IP' AS Type,
-
-                            ip.ip_id::text AS RequestGuid,
-
-                            COALESCE(NULLIF(ip.ip_no, ''), ip.ip_id::text) AS Id,
-
-                            COALESCE(ip.custid, 0) AS CustId,
-
-                            COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(ip.custid::text, ''), '') AS PatientCode,
-
-                            COALESCE(NULLIF(cm.name, ''), 'Patient') AS PatientName,
-
-                            CONCAT(COALESCE(cm.ageyears, 0), ' Y ', COALESCE(cm.agemonths, 0), ' M ', COALESCE(cm.agedays, 0), ' D') AS Age,
-
-                            COALESCE(NULLIF(cm.gender, ''), '') AS Gender,
-
-                            COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS MobileNo,
-
-                            COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), 'SELF') AS DoctorName,
-
-                            COALESCE(bm.bedname, ip.bedcode::text, '-') AS BedNo,
-
-                            COALESCE(ip.admitdate, NOW()) AS VisitDate,
-
-                            ip.dischargedate AS DischargeDate,
-
-                            CASE WHEN ip.dischargedate IS NOT NULL THEN 'DISCHARGED' ELSE 'ADMITTED' END AS Status,
-
-                            COALESCE(NULLIF(uc_agg.total_uc + lrm_agg.total_lrm, 0), COALESCE(ip.insurance_approved_amount, 0)) AS TotalAmount,
-
-                            0 AS DiscountAmount,
-
-                            COALESCE(lrm_agg.paid_lrm + paid_agg.paid_rm + paid_agg.paid_bcb + paid_agg.paid_adv, 0) AS PaidAmount
-
-                        FROM ip_registration ip
-
-                        LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid
-
-                        LEFT JOIN doctor_master dm ON dm.dcode = ip.dcode
-
-                        LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = ip.tenant_code OR ip.tenant_code IS NULL)
-
-                        LEFT JOIN LATERAL (
-
-                            SELECT COALESCE(SUM(CASE WHEN (COALESCE(uc.billedstatus, false) = false OR uc.billid IS NULL) THEN CASE WHEN uc.amount = 0 THEN COALESCE(uc.quantity, 1) * COALESCE(uc.rate, 0) ELSE uc.amount END ELSE 0 END), 0) AS total_uc
-
-                            FROM unbilledcharges uc
-
-                            WHERE (TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_id::text)) OR TRIM(LOWER(uc.ip_id::text)) = TRIM(LOWER(ip.ip_no)))
-
-                        ) uc_agg ON true
-
-                        LEFT JOIN LATERAL (
-
-                            SELECT 
-
-                                COALESCE(SUM(COALESCE(lrm.totalamount, 0)), 0) AS total_lrm,
-
-                                COALESCE(SUM(COALESCE(lrm.paidamount, 0)), 0) AS paid_lrm
-
-                            FROM lab_request_master lrm
-
-                            WHERE (lrm.ip_id::text = ip.ip_id::text OR lrm.sheet_id = ip.ip_id::text OR lrm.ip_id::text = ip.ip_no OR lrm.sheet_id = ip.ip_no)
-
-                              AND COALESCE(lrm.deleted, false) = false
-
-                        ) lrm_agg ON true
-
-                        LEFT JOIN LATERAL (
-
-                            SELECT 
-
-                                COALESCE(SUM(COALESCE(rm.amountpaid, 0)), 0) AS paid_rm,
-
-                                COALESCE((
-
-                                    SELECT SUM(COALESCE(bcb.collectedamount, 0))
-
-                                    FROM balancecollectionby bcb
-
-                                    WHERE (LOWER(bcb.request_guid) = LOWER(ip.ip_id::text) OR LOWER(bcb.requestguid) = LOWER(ip.ip_id::text))
-
-                                      AND COALESCE(bcb.deleted, false) = false
-
-                                      AND bcb.request_guid NOT IN (
-
-                                          SELECT lrm_b.requestguid::text FROM lab_request_master lrm_b WHERE COALESCE(lrm_b.deleted, false) = false
-
-                                      )
-
-                                ), 0) AS paid_bcb,
-
-                                COALESCE((
-
-                                    SELECT SUM(COALESCE(ra.receiptamount, 0))
-
-                                    FROM receipt_advances ra
-
-                                    INNER JOIN receipt_master rm_adv ON ra.receiptguid = rm_adv.receiptguid AND COALESCE(rm_adv.isdeleted, false) = false AND COALESCE(rm_adv.deleted, false) = false
-
-                                    WHERE rm_adv.custid = ip.custid AND COALESCE(ra.deleted, false) = false AND ra.requestguid IS NULL
-
-                                ), 0) AS paid_adv
-
-                            FROM receipt_master rm
-
-                            WHERE (rm.opvisitid = ip.ip_id::text OR rm.opvisitid = ip.ip_no)
-
-                              AND COALESCE(rm.deleted, false) = false
-
-                              AND rm.receiptguid NOT IN (
-
-                                  SELECT rd_b.receiptguid FROM receipt_details rd_b JOIN lab_request_master lrm_b ON lrm_b.requestguid = rd_b.requestguid WHERE COALESCE(lrm_b.deleted, false) = false AND rd_b.receiptguid IS NOT NULL
-
-                              )
-
-                        ) paid_agg ON true
-
-                        WHERE (COALESCE(@tenant_code, '') = '' OR ip.tenant_code IS NULL OR ip.tenant_code = '' OR ip.tenant_code = @tenant_code)
-
-                          AND COALESCE(ip.isdeleted, false) = false
-
-                          AND ip.admitdate >= @fDate AND ip.admitdate < @tDate
-
-                          AND (@search::text IS NULL OR @search::text = '' 
-
-                               OR LOWER(cm.name) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(cm.custcode::text) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(ip.ip_no) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(cm.mobile) LIKE LOWER(CONCAT('%', @search, '%')))";
-
-
-
-                    var ipRows = (await db.QueryAsync<ConsolidatedListRowDto>(ipSql, new { tenant_code, fDate, tDate, search })).ToList();
-
-                    foreach (var row in ipRows)
-
-                    {
-
-                        row.NetAmount = row.TotalAmount - row.DiscountAmount;
-
-                        row.BalanceAmount = Math.Max(0, row.NetAmount - row.PaidAmount);
-
-                        row.PaymentStatus = row.BalanceAmount <= 0 && row.NetAmount > 0 ? "PAID" : (row.PaidAmount > 0 ? "PARTIAL" : "UNPAID");
-
-                        row.ServicesOrTests = "Inpatient Stay & Room Charges";
-
-                    }
-
-                    rows.AddRange(ipRows);
-
-                }
-
-
-
-                // 3. LAB LISTS QUERY
-
-                if (includeLab)
-
-                {
-
-                    string labSql = @"
-
-                        SELECT 
-
-                            'LAB' AS Type,
-
-                            lrm.requestguid::text AS RequestGuid,
-
-                            COALESCE(NULLIF(lrm.requestsno::text, ''), NULLIF(lrm.requestguid::text, ''), 'BILL-001') AS Id,
-
-                            COALESCE(lrm.custid, 0) AS CustId,
-
-                            COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(lrm.custid::text, ''), '') AS PatientCode,
-
-                            COALESCE(NULLIF(lrm.name, ''), NULLIF(cm.name, ''), 'Patient') AS PatientName,
-
-                            COALESCE(
-
-                                NULLIF(CONCAT(NULLIF(lrm.ageyears, '0'), ' Y ', NULLIF(lrm.agemonths, '0'), ' M ', NULLIF(lrm.agedays, '0'), ' D'), ' Y  M  D'),
-
-                                CONCAT(COALESCE(cm.ageyears, 0), ' Y ', COALESCE(cm.agemonths, 0), ' M ', COALESCE(cm.agedays, 0), ' D')
-
-                            ) AS Age,
-
-                            COALESCE(NULLIF(lrm.gender, ''), NULLIF(cm.gender, ''), '') AS Gender,
-
-                            COALESCE(NULLIF(lrm.mobileno, ''), NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS MobileNo,
-
-                            COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), 'SELF') AS DoctorName,
-
-                            '-' AS BedNo,
-
-                            COALESCE(lrm.requestdatetime, lrm.entereddate, NOW()) AS VisitDate,
-
-                            NULL::timestamp AS DischargeDate,
-
-                            'COMPLETED' AS Status,
-
-                            COALESCE(lrm.requestamount, 0) AS TotalAmount,
-
-                            COALESCE(lrm.discountamount, 0) + COALESCE(lrm.ourdiscount, 0) + COALESCE(lrm.specialdiscount, 0) AS DiscountAmount,
-
-                            COALESCE(lrm.totalamount, 0) AS NetAmount,
-
-                            COALESCE(lrm.paidamount, 0) AS PaidAmount,
-
-                            GREATEST(0, COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)) AS BalanceAmount,
-
-                            (
-
-                                SELECT STRING_AGG(DISTINCT tm.name, ', ')
-
-                                FROM lab_request_details lrd
-
-                                JOIN test_master tm ON tm.tcode = lrd.tcode
-
-                                WHERE lrd.requestguid::text = lrm.requestguid::text
-
-                                  AND COALESCE(lrd.isdeleted, false) = false
-
-                            ) AS ServicesOrTests
-
-                        FROM lab_request_master lrm
-
-                        LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid
-
-                        LEFT JOIN doctor_master dm ON dm.dcode = lrm.dcode
-
-                        WHERE (COALESCE(@tenant_code, '') = '' OR lrm.tenant_code IS NULL OR lrm.tenant_code = '' OR lrm.tenant_code = @tenant_code)
-
-                          AND COALESCE(lrm.deleted, false) = false
-
-                          AND lrm.requestdatetime >= @fDate AND lrm.requestdatetime < @tDate
-
-                          AND (@search::text IS NULL OR @search::text = '' 
-
-                               OR LOWER(lrm.name) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(cm.name) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(cm.custcode::text) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(lrm.requestsno::text) LIKE LOWER(CONCAT('%', @search, '%'))
-
-                               OR LOWER(lrm.mobileno) LIKE LOWER(CONCAT('%', @search, '%')))";
-
-
-
-                    var labRows = (await db.QueryAsync<ConsolidatedListRowDto>(labSql, new { tenant_code, fDate, tDate, search })).ToList();
-
-                    foreach (var row in labRows)
-
-                    {
-
-                        row.PaymentStatus = row.BalanceAmount <= 0 ? "PAID" : (row.PaidAmount > 0 ? "PARTIAL" : "UNPAID");
-
-                        if (string.IsNullOrWhiteSpace(row.ServicesOrTests)) row.ServicesOrTests = "Laboratory Test Bills";
-
-                    }
-
-                    rows.AddRange(labRows);
-
-                }
-
-
-
-                foreach (var r in rows)
-
-                {
-
-                    r.Age = FormatPatientAge(r.Age);
-
-                }
-
-
-
-                rows = rows
-
-                    .OrderBy(r => r.Type == "IP" ? 1 : (r.Type == "OP" ? 2 : 3))
-
-                    .ThenByDescending(r => r.VisitDate)
-
-                    .ToList();
-
-
-
-                rows.ForEach(r => {
-                    r.VisitDate = AppTimeZoneHelper.ToLocalTimeSafe(r.VisitDate);
-                    r.DischargeDate = AppTimeZoneHelper.ToLocalTimeSafe(r.DischargeDate);
-                });
-
-                var summary = new ConsolidatedListsSummaryDto
-
-                {
-
-                    TotalCount = rows.Count,
-
-                    IpCount = rows.Count(r => r.Type == "IP"),
-
-                    OpCount = rows.Count(r => r.Type == "OP"),
-
-                    LabCount = rows.Count(r => r.Type == "LAB"),
-
-                    IpTotalAmount = rows.Where(r => r.Type == "IP").Sum(r => r.TotalAmount),
-
-                    OpTotalAmount = rows.Where(r => r.Type == "OP").Sum(r => r.TotalAmount),
-
-                    LabTotalAmount = rows.Where(r => r.Type == "LAB").Sum(r => r.TotalAmount),
-
-                    GrandTotalAmount = rows.Sum(r => r.TotalAmount),
-
-                    TotalDiscountAmount = rows.Sum(r => r.DiscountAmount),
-
-                    TotalNetAmount = rows.Sum(r => r.NetAmount),
-
-                    TotalPaidAmount = rows.Sum(r => r.PaidAmount),
-
-                    TotalBalanceAmount = rows.Sum(r => r.BalanceAmount)
-
-                };
-
-
-
-                return new ConsolidatedListsReportData
-
-                {
-
-                    CompanyName = (string)(company?.legal_name ?? ""),
-
-                    BranchName = "",
-
-                    CompanyAddress = (string)(company?.address_line1 ?? ""),
-
-                    CompanyContactNo = (string)(company?.contact_number ?? ""),
-
-                    CompanyEmail = (string)(company?.contact_email ?? ""),
-
-                    FromDate = fromDate,
-
-                    ToDate = toDate,
-
-                    FilterType = typeFilter,
-
-                    Summary = summary,
-
-                    Rows = rows
-
-                };
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.GetConsolidatedListsDataAsync: {ex.Message}");
-
-                throw;
-
-            }
-
-        }
-
-
-
-        public async Task<string> ConsolidatedListsReportPDF(
-
-            DateTime fromDate,
-
-            DateTime toDate,
-
-            string tenant_code,
-
-            string? type = "ALL",
-
-            string? search = null,
-
-            bool? isletterhead = false)
-
-        {
-
-            try
-
-            {
-
-                var reportData = await GetConsolidatedListsDataAsync(tenant_code, fromDate, toDate, type, search);
-
-
-
-                using IDbConnection db = new NpgsqlConnection(_conn);
-
-
-
-                var lsConfig = await db.QueryFirstOrDefaultAsync<LabSettingModel.lab_settings>(
-
-                    @"SELECT * FROM lab_settings WHERE tenant_code = @tenant_code AND COALESCE(deleted, false) = false ORDER BY bh_code LIMIT 1",
-
-                    new { tenant_code });
-
-
-
-                byte[]? headerImage = null;
-
-                byte[]? footerImage = null;
-
-                byte[]? logoImage = null;
-
-
-
-                if (lsConfig != null)
-
-                {
-
-                    string? hKey = !string.IsNullOrWhiteSpace(lsConfig.header_path) ? lsConfig.header_path : lsConfig.header_image_path;
-
-                    string? fKey = !string.IsNullOrWhiteSpace(lsConfig.footer_path) ? lsConfig.footer_path : lsConfig.footer_image_path;
-
-
-
-                    if (!string.IsNullOrWhiteSpace(hKey))
-
-                    {
-
-                        try { var hRes = await _s3Service.DownloadAsync(hKey); if (hRes.HasValue) headerImage = hRes.Value.Data; } catch { }
-
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(fKey))
-
-                    {
-
-                        try { var fRes = await _s3Service.DownloadAsync(fKey); if (fRes.HasValue) footerImage = fRes.Value.Data; } catch { }
-
-                    }
-
-                }
-
-
-
-                var payload = new ConsolidatedListsReportRequest
-
-                {
-
-                    ReportData = reportData,
-
-                    IsLetterhead = isletterhead ?? false,
-
-                    HeaderImage = headerImage,
-
-                    FooterImage = footerImage,
-
-                    LogoImage = logoImage,
-
-                    show_header_footer_image = true,
-
-                    TenantId = tenant_code
-
-                };
-
-
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-
-                var json = JsonSerializer.Serialize(payload);
-
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-
-
-                var response = await client.PostAsync("/api/ConsolidatedListsReport/getconsolidatedlists", content);
-
-                response.EnsureSuccessStatusCode();
-
-
-
-                return await response.Content.ReadAsStringAsync();
-
-            }
-
-            catch (Exception ex)
-
-            {
-
-                Console.WriteLine($"Error in ReportClass.ConsolidatedListsReportPDF: {ex.Message}");
-
-                throw;
-
-            }
-
-        }
-
-
-
-        public static string FormatPatientAge(string? rawAge)
-
-        {
-
-            if (string.IsNullOrWhiteSpace(rawAge)) return "0 Y";
-
-
-
-            string str = rawAge.Trim();
-
-            int yVal = 0, mVal = 0, dVal = 0;
-
-            bool hasY = false, hasM = false, hasD = false;
-
-
-
-            var matchY = System.Text.RegularExpressions.Regex.Match(str, @"(\d+)\s*Y", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-            if (matchY.Success && int.TryParse(matchY.Groups[1].Value, out yVal))
-
-            {
-
-                hasY = true;
-
-            }
-
-
-
-            var matchM = System.Text.RegularExpressions.Regex.Match(str, @"(\d+)\s*M", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-            if (matchM.Success && int.TryParse(matchM.Groups[1].Value, out mVal))
-
-            {
-
-                hasM = true;
-
-            }
-
-
-
-            var matchD = System.Text.RegularExpressions.Regex.Match(str, @"(\d+)\s*D", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-            if (matchD.Success && int.TryParse(matchD.Groups[1].Value, out dVal))
-
-            {
-
-                hasD = true;
-
-            }
-
-
-
-            if (hasY || hasM || hasD)
-
-            {
-
-                if (yVal > 0) return $"{yVal} Y";
-
-                if (mVal > 0) return $"{mVal} M";
-
-                if (dVal > 0) return $"{dVal} D";
-
-                return "0 Y";
-
-            }
-
-
-
-            if (int.TryParse(str, out int numericAge))
-
-            {
-
-                return numericAge > 0 ? $"{numericAge} Y" : "0 Y";
-
-            }
-
-
-
-            return str;
-
-        }
-
-
-        // â”€â”€â”€ ITEM-WISE PATIENT SALES / MOVEMENT REPORT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        public async Task<List<ItemSalesReportSearchItemDto>> GetItemsForSalesReport(string tenantcode, string? search = null)
-        {
-            string inventoryConn = _config.GetConnectionString("inventory_conn");
-            using IDbConnection db = new NpgsqlConnection(inventoryConn);
-            string sql = @"
-                SELECT 
-                    im.itemcode,
-                    im.itemname,
-                    im.drugname,
-                    im.packaging,
-                    COALESCE(NULLIF(im.packsize, 0), 1) AS packsize,
-                    COALESCE(im.mrp, 0) AS mrp,
-                    COALESCE(im.salesrate, 0) AS salesrate,
-                    COALESCE(im.currentstock, 0) AS currentstock
-                FROM public.item_master im
-                WHERE (im.tenantcode::text = @tenantcode::text OR TRIM(im.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM im.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
-                  AND COALESCE(im.deleted, false) = false
-                  AND (
-                      @search::text IS NULL OR @search::text = ''
-                      OR im.itemname ILIKE '%' || @search::text || '%'
-                      OR im.drugname ILIKE '%' || @search::text || '%'
-                      OR im.itemcode::text = @search::text
-                  )
-                ORDER BY im.itemname ASC
-                LIMIT 100;";
-            return (await db.QueryAsync<ItemSalesReportSearchItemDto>(sql, new { tenantcode, search = search?.Trim() })).ToList();
-        }
-
-        public async Task<ItemSalesReportResponse?> GetItemPatientSalesReport(
-            long itemcode,
-            DateTime? fromdate,
-            DateTime? todate,
-            string? batchno,
-            string? salestype,
-            long? warehousecode,
-            string tenantcode)
-        {
-            string inventoryConn = _config.GetConnectionString("inventory_conn");
-            using IDbConnection db = new NpgsqlConnection(inventoryConn);
-            string? whCodeStr = (warehousecode.HasValue && warehousecode.Value > 0) ? warehousecode.Value.ToString() : null;
-
-            // A. Fetch Item Header
-            string itemSql = @"
-                SELECT 
-                    im.itemcode,
-                    im.itemname,
-                    im.drugname,
-                    im.packaging,
-                    COALESCE(NULLIF(im.packsize, 0), 1) AS packsize,
-                    COALESCE(im.mrp, 0) AS mrp,
-                    COALESCE(im.salesrate, 0) AS salesrate,
-                    COALESCE(im.purchaserate, 0) AS purchaserate,
-                    COALESCE((
-                        SELECT SUM(sm.closingstock)
-                        FROM public.stock_master sm
-                        WHERE sm.itemcode = im.itemcode 
-                          AND (sm.tenantcode::text = im.tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(im.tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM im.tenantcode::text)) 
-                          AND COALESCE(sm.deleted, false) = false
-                          AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text)
-                    ), im.currentstock, 0) AS currentstock,
-                    COALESCE(im.gstpercentage, 0) AS gstpercentage
-                FROM public.item_master im
-                WHERE im.itemcode = @itemcode
-                  AND (im.tenantcode::text = @tenantcode::text OR TRIM(im.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM im.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
-                  AND COALESCE(im.deleted, false) = false;";
-            var itemParams = new DynamicParameters();
-            itemParams.Add("itemcode", itemcode, System.Data.DbType.Int64);
-            itemParams.Add("tenantcode", tenantcode, System.Data.DbType.String);
-            itemParams.Add("warehousecode", whCodeStr, System.Data.DbType.String);
-            var item = await db.QueryFirstOrDefaultAsync<ItemSalesReportItemHeader>(itemSql, itemParams);
-            if (item == null) return null;
-
-            // Normalizing dates
-            DateTime? fromUtc = fromdate?.Date;
-            DateTime? toUtc = todate?.Date.AddDays(1).AddSeconds(-1);
-            var p = new DynamicParameters();
-            p.Add("itemcode", itemcode, System.Data.DbType.Int64);
-            p.Add("tenantcode", tenantcode, System.Data.DbType.String);
-            p.Add("batchno", string.IsNullOrWhiteSpace(batchno) ? null : batchno.Trim(), System.Data.DbType.String);
-            p.Add("salestype", string.IsNullOrWhiteSpace(salestype) || salestype.Equals("ALL", StringComparison.OrdinalIgnoreCase) ? null : salestype.Trim(), System.Data.DbType.String);
-            p.Add("warehousecode", whCodeStr, System.Data.DbType.String);
-            p.Add("fromdate", fromUtc, System.Data.DbType.DateTime);
-            p.Add("todate", toUtc, System.Data.DbType.DateTime);
-
-            // B. Calculate Opening Balance before fromdate
-            decimal openingBalance = 0;
-            if (fromUtc.HasValue)
-            {
-                string openSql = @"
-                    SELECT 
-                        COALESCE((
-                            SELECT SUM(sm.openingstock)
-                            FROM public.stock_master sm
-                            WHERE sm.itemcode = @itemcode 
-                              AND (sm.tenantcode::text = @tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
-                              AND COALESCE(sm.deleted, false) = false
-                              AND (@batchno::text IS NULL OR sm.batchno = @batchno::text)
-                              AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text)
-                        ), 0)
-                        +
-                        COALESCE((
-                            SELECT SUM(pd.quantity + COALESCE(pd.freequantity, 0))
-                            FROM public.purchase_detail pd
-                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode::text = pd.tenantcode::text
-                            WHERE pd.itemcode = @itemcode AND (pd.tenantcode::text = @tenantcode::text OR TRIM(pd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM pd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(pm.deleted, false) = false
-                              AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)
-                              AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)
-                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) < @fromdate::timestamp
-                        ), 0)
-                        +
-                        COALESCE((
-                            SELECT SUM(COALESCE(srm.totalqty, srm.returnqty, 0))
-                            FROM public.sales_return_master srm
-                            LEFT JOIN public.sales_master sm ON sm.salescode = srm.salescode AND sm.tenantcode::text = srm.tenantcode::text
-                            WHERE srm.itemcode = @itemcode AND (srm.tenantcode::text = @tenantcode::text OR TRIM(srm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM srm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(srm.deleted, false) = false
-                              AND (@batchno::text IS NULL OR srm.batchno = @batchno::text)
-                              AND (@warehousecode::text IS NULL OR srm.warehousecode IS NULL OR srm.warehousecode::text = @warehousecode::text)
-                              AND (
-                                  @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
-                                  OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
-                                  OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
-                                  OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype) = ''))
-                                  OR UPPER(TRIM(COALESCE(sm.salestype,''))) = UPPER(TRIM(@salestype))
-                              )
-                              AND COALESCE(srm.createddate, sm.billdate) < @fromdate::timestamp
-                        ), 0)
-                        -
-                        COALESCE((
-                            SELECT SUM(sd.quantity)
-                            FROM public.sales_detail sd
-                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode::text = sd.tenantcode::text
-                            WHERE sd.itemcode = @itemcode AND (sd.tenantcode::text = @tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text)) AND COALESCE(sm.deleted, false) = false
-                              AND (@batchno::text IS NULL OR sd.batchno = @batchno::text)
-                              AND (
-                                  @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
-                                  OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
-                                  OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
-                                  OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype) = ''))
-                                  OR UPPER(TRIM(COALESCE(sm.salestype,''))) = UPPER(TRIM(@salestype))
-                              )
-                              AND (@warehousecode::text IS NULL OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode::text = @warehousecode::text)
-                              AND COALESCE(sm.billdate, sm.invoicedate, sm.createddate) < @fromdate::timestamp
-                        ), 0);";
-                openingBalance = await db.ExecuteScalarAsync<decimal>(openSql, p);
-            }
-            else
-            {
-                string openInitSql = @"
-                    SELECT COALESCE(SUM(sm.openingstock), 0)
-                    FROM public.stock_master sm
-                    WHERE sm.itemcode = @itemcode 
-                      AND (sm.tenantcode::text = @tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
-                      AND COALESCE(sm.deleted, false) = false
-                      AND (@batchno::text IS NULL OR sm.batchno = @batchno::text)
-                      AND (@warehousecode::text IS NULL OR sm.warehousecode::text = @warehousecode::text);";
-                openingBalance = await db.ExecuteScalarAsync<decimal>(openInitSql, p);
-            }
-
-            // C. Query Transactions: Patient Sales (ISSUE) + Sales Returns (RECEIVE) + Purchases (RECEIVE)
-            string transSql = @"
-                SELECT * FROM (
-                    -- 1. Patient Sales (ISSUE)
-                    SELECT 
-                        COALESCE(
-                            CASE 
-                                WHEN sm.createddate IS NOT NULL AND sm.createddate::time <> '00:00:00'::time THEN 
-                                    (COALESCE(sm.billdate::date, sm.createddate::date) + sm.createddate::time)::timestamp
-                                WHEN sm.modifieddate IS NOT NULL AND sm.modifieddate::time <> '00:00:00'::time THEN 
-                                    (COALESCE(sm.billdate::date, sm.modifieddate::date) + sm.modifieddate::time)::timestamp
-                                WHEN sm.billdate IS NOT NULL AND sm.billdate::time <> '00:00:00'::time THEN
-                                    sm.billdate::timestamp
-                                ELSE
-                                    COALESCE(sm.billdate, sm.createddate, sm.invoicedate)::timestamp
-                            END,
-                            sm.billdate::timestamp
-                        ) AS trans_date,
-                        COALESCE(sm.billno, sm.invoiceno, sm.salescode::text) AS bill_no,
-                        'SALES' AS transaction_type,
-                        'ISSUE' AS movement_type,
-                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), CASE WHEN sm.customercode IS NOT NULL THEN 'Customer #' || sm.customercode::text ELSE NULL END, 'Cash Customer') AS particulars,
-                        COALESCE(NULLIF(sm.patientid::text, ''), sm.customercode::text, '') AS patient_id,
-                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), 'Cash Customer') AS patient_name,
-                        COALESCE(sm.mobileno::text, '') AS mobile_no,
-                        COALESCE(sm.consultant::text, '') AS doctor_name,
-                        UPPER(COALESCE(NULLIF(TRIM(sm.salestype::text), ''), 'COUNTER')) AS sales_type,
-                        sd.batchno AS batch_no,
-                        sd.expirydate AS expiry_date,
-                        0::numeric AS receive_qty,
-                        COALESCE(sd.quantity, 0)::numeric AS issue_qty,
-                        COALESCE(sd.rate, 0)::numeric AS rate,
-                        COALESCE(sd.totalamount, sd.amount, (COALESCE(sd.rate,0) * COALESCE(sd.quantity,0)))::numeric AS total_amount
-                    FROM public.sales_detail sd
-                    JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode::text = sd.tenantcode::text
-                    WHERE sd.itemcode = @itemcode
-                      AND (sd.tenantcode::text = @tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
-                      AND COALESCE(sm.deleted, false) = false
-                      AND (@batchno::text IS NULL OR sd.batchno = @batchno::text)
-                      AND (
-                          @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
-                          OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
-                          OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
-                          OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype::text) = ''))
-                          OR UPPER(TRIM(COALESCE(sm.salestype,'')::text)) = UPPER(TRIM(@salestype))
-                      )
-                      AND (@warehousecode::text IS NULL OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode::text = @warehousecode::text)
-                      AND (@fromdate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) >= @fromdate::timestamp)
-                      AND (@todate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) <= @todate::timestamp)
-
-                    UNION ALL
-
-                    -- 2. Sales Returns from Patients (RECEIVE)
-                    SELECT 
-                        COALESCE(
-                            CASE 
-                                WHEN srm.createddate IS NOT NULL AND srm.createddate::time <> '00:00:00'::time THEN 
-                                    (COALESCE(srm.createddate::date, sm.billdate::date) + srm.createddate::time)::timestamp
-                                WHEN sm.createddate IS NOT NULL AND sm.createddate::time <> '00:00:00'::time THEN 
-                                    (COALESCE(srm.createddate::date, sm.billdate::date) + sm.createddate::time)::timestamp
-                                ELSE
-                                    COALESCE(srm.createddate, sm.billdate, sm.createddate)::timestamp
-                            END,
-                            srm.createddate::timestamp
-                        ) AS trans_date,
-                        COALESCE(sm.billno, 'RET-' || srm.salesreturncode::text) AS bill_no,
-                        'SALES RETURN' AS transaction_type,
-                        'RECEIVE' AS movement_type,
-                        'Return - ' || COALESCE(NULLIF(TRIM(sm.patientname::text), ''), CASE WHEN srm.customercode IS NOT NULL THEN 'Customer #' || srm.customercode::text WHEN sm.customercode IS NOT NULL THEN 'Customer #' || sm.customercode::text ELSE NULL END, 'Cash Customer') AS particulars,
-                        COALESCE(NULLIF(sm.patientid::text, ''), srm.customercode::text, sm.customercode::text, '') AS patient_id,
-                        COALESCE(NULLIF(TRIM(sm.patientname::text), ''), 'Cash Customer') AS patient_name,
-                        COALESCE(sm.mobileno::text, '') AS mobile_no,
-                        COALESCE(sm.consultant::text, '') AS doctor_name,
-                        UPPER(COALESCE(NULLIF(TRIM(sm.salestype::text), ''), 'COUNTER')) AS sales_type,
-                        srm.batchno AS batch_no,
-                        sd.expirydate AS expiry_date,
-                        COALESCE(srm.totalqty, srm.returnqty, 0)::numeric AS receive_qty,
-                        0::numeric AS issue_qty,
-                        COALESCE(srm.rate, sd.rate, 0)::numeric AS rate,
-                        -(COALESCE(srm.amount, srm.refundamount, (COALESCE(srm.rate,0) * COALESCE(srm.totalqty,0))))::numeric AS total_amount
-                    FROM public.sales_return_master srm
-                    LEFT JOIN public.sales_detail sd ON sd.salesdetailcode = srm.salesdetailcode AND (sd.tenantcode::text = srm.tenantcode::text OR TRIM(sd.tenantcode::text) = TRIM(srm.tenantcode::text) OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))
-                    LEFT JOIN public.sales_master sm ON sm.salescode = srm.salescode AND (sm.tenantcode::text = srm.tenantcode::text OR TRIM(sm.tenantcode::text) = TRIM(srm.tenantcode::text) OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))
-                    WHERE srm.itemcode = @itemcode
-                      AND (srm.tenantcode::text = @tenantcode::text OR TRIM(srm.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM srm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
-                      AND COALESCE(srm.deleted, false) = false
-                      AND (@batchno::text IS NULL OR srm.batchno = @batchno::text)
-                      AND (
-                          @salestype::text IS NULL OR @salestype = '' OR UPPER(@salestype) = 'ALL'
-                          OR (UPPER(@salestype) = 'OP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'OP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'OUTPATIENT%'))
-                          OR (UPPER(@salestype) = 'IP' AND (UPPER(COALESCE(sm.salestype,'')) LIKE 'IP%' OR UPPER(COALESCE(sm.salestype,'')) LIKE 'INPATIENT%'))
-                          OR (UPPER(@salestype) = 'COUNTER' AND (UPPER(COALESCE(sm.salestype,'')) LIKE '%COUNTER%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%WALKIN%' OR UPPER(COALESCE(sm.salestype,'')) LIKE '%CASH%' OR sm.salestype IS NULL OR TRIM(sm.salestype::text) = ''))
-                          OR UPPER(TRIM(COALESCE(sm.salestype,'')::text)) = UPPER(TRIM(@salestype))
-                      )
-                      AND (@warehousecode::text IS NULL OR srm.warehousecode IS NULL OR srm.warehousecode::text = @warehousecode::text)
-                      AND (@fromdate::timestamp IS NULL OR COALESCE(srm.createddate, sm.billdate, sm.createddate) >= @fromdate::timestamp)
-                      AND (@todate::timestamp IS NULL OR COALESCE(srm.createddate, sm.billdate, sm.createddate) <= @todate::timestamp)
-
-                    UNION ALL
-
-                    -- 3. Purchases from Suppliers (RECEIVE)
-                    SELECT 
-                        COALESCE(
-                            CASE 
-                                WHEN pm.createddate IS NOT NULL AND pm.createddate::time <> '00:00:00'::time THEN 
-                                    (COALESCE(pm.billdate::date, pm.createddate::date) + pm.createddate::time)::timestamp
-                                WHEN pm.billdate IS NOT NULL AND pm.billdate::time <> '00:00:00'::time THEN
-                                    pm.billdate::timestamp
-                                ELSE
-                                    COALESCE(pm.billdate, pm.invoicedate, pm.createddate)::timestamp
-                            END,
-                            pm.billdate::timestamp
-                        ) AS trans_date,
-                        COALESCE(pm.invoiceno, pm.billno, pm.purchasecode::text) AS bill_no,
-                        'PURCHASE' AS transaction_type,
-                        'RECEIVE' AS movement_type,
-                        COALESCE(vm.vendorname, 'Supplier Purchase') AS particulars,
-                        '' AS patient_id,
-                        '' AS patient_name,
-                        COALESCE(vm.phonenumber::text, '') AS mobile_no,
-                        '' AS doctor_name,
-                        'PURCHASE' AS sales_type,
-                        pd.batchno AS batch_no,
-                        pd.expirydate AS expiry_date,
-                        (COALESCE(pd.quantity, 0) + COALESCE(pd.freequantity, 0))::numeric AS receive_qty,
-                        0::numeric AS issue_qty,
-                        COALESCE(pd.rate, 0)::numeric AS rate,
-                        COALESCE(pd.totalamount, pd.amount, (COALESCE(pd.rate,0) * COALESCE(pd.quantity,0)))::numeric AS total_amount
-                    FROM public.purchase_detail pd
-                    JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode::text = pd.tenantcode::text
-                    LEFT JOIN public.vendor_master vm ON vm.vendorcode = pm.vendorcode AND vm.tenantcode::text = pm.tenantcode::text
-                    WHERE pd.itemcode = @itemcode
-                      AND (pd.tenantcode::text = @tenantcode::text OR TRIM(pd.tenantcode::text) = TRIM(@tenantcode::text) OR TRIM(LEADING '0' FROM pd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
-                      AND COALESCE(pm.deleted, false) = false
-                      AND (@batchno::text IS NULL OR pd.batchno = @batchno::text)
-                      AND (@warehousecode::text IS NULL OR pd.warehousecode IS NULL OR pd.warehousecode::text = @warehousecode::text)
-                      AND (@salestype IS NULL) -- Purchases not filtered out by OP/IP
-                      AND (@fromdate::timestamp IS NULL OR COALESCE(pm.billdate, pm.invoicedate, pm.createddate) >= @fromdate::timestamp)
-                      AND (@todate::timestamp IS NULL OR COALESCE(pm.billdate, pm.invoicedate, pm.createddate) <= @todate::timestamp)
-                ) raw_trans
-                ORDER BY trans_date ASC, bill_no ASC;";
-
-            var transactions = (await db.QueryAsync<ItemSalesReportRowDto>(transSql, p)).ToList();
-
-            // D. Calculate Running Balance
-            decimal runningBalance = openingBalance;
-            decimal totalReceived = 0;
-            decimal totalIssued = 0;
-            decimal totalSalesAmount = 0;
-            foreach (var row in transactions)
-            {
-                runningBalance = runningBalance + row.receive_qty - row.issue_qty;
-                row.balance_qty = runningBalance;
-                totalReceived += row.receive_qty;
-                totalIssued += row.issue_qty;
-                if (row.transaction_type == "SALES")
-                {
-                    totalSalesAmount += row.total_amount;
-                }
-                else if (row.transaction_type == "SALES RETURN")
-                {
-                    totalSalesAmount += row.total_amount;
-                }
-            }
-
-            return new ItemSalesReportResponse
-            {
-                Item = item,
-                Summary = new ItemSalesReportSummary
-                {
-                    opening_balance = openingBalance,
-                    total_received = totalReceived,
-                    total_issued = totalIssued,
-                    closing_balance = runningBalance,
-                    total_sales_amount = totalSalesAmount
-                },
-                Transactions = transactions
-            };
-        }
-
-
-        public async Task<string?> GetItemPatientSalesReportPDF(
-            long itemcode,
-            DateTime? fromdate,
-            DateTime? todate,
-            string? batchno,
-            string? salestype,
-            long? warehousecode,
-            string tenant_code)
-        {
-            try
-            {
-                var data = await GetItemPatientSalesReport(itemcode, fromdate, todate, batchno, salestype, warehousecode, tenant_code);
-                if (data == null) return null;
-
-                warehouse_master warehouse = new warehouse_master();
-                if (warehousecode.HasValue && warehousecode.Value > 0)
-                {
-                    using (IDbConnection dbInv = new NpgsqlConnection(_config.GetConnectionString("inventory_conn")))
-                    {
-                        var sqlWh = "SELECT * FROM public.warehouse_master WHERE warehousecode = @warehousecode LIMIT 1";
-                        warehouse = await dbInv.QueryFirstOrDefaultAsync<warehouse_master>(sqlWh, new { warehousecode }) ?? new warehouse_master();
-                    }
-                }
-
-                dynamic? companyInfo = null;
-                byte[]? logoImage = null;
-                using (IDbConnection db = new NpgsqlConnection(_conn))
-                {
-                    string sqlCompany = "SELECT * FROM mastertenant.tenants WHERE (tenant_code::text = @tenant_code::text OR TRIM(tenant_code::text) = TRIM(@tenant_code::text) OR TRIM(LEADING '0' FROM tenant_code::text) = TRIM(LEADING '0' FROM @tenant_code::text)) LIMIT 1";
-                    companyInfo = await db.QueryFirstOrDefaultAsync(sqlCompany, new { tenant_code });
-
-                    try
-                    {
-                        var sqlLogo = "SELECT file_data FROM mastertenant.upload_file WHERE (tenant_code::text = @tenant_code::text OR TRIM(tenant_code::text) = TRIM(@tenant_code::text) OR TRIM(LEADING '0' FROM tenant_code::text) = TRIM(LEADING '0' FROM @tenant_code::text)) AND is_deleted = false ORDER BY id DESC LIMIT 1";
-                        logoImage = await db.QueryFirstOrDefaultAsync<byte[]>(sqlLogo, new { tenant_code });
-                    }
-                    catch { }
-                }
-
-                int sno = 1;
-                var reportModel = new ItemPatientSalesReportPdfModel
-                {
-                    Header = new ItemSalesReportHeaderInfo
-                    {
-                        CompanyName = companyInfo?.legal_name,
-                        BranchName = warehouse.warehousename ?? companyInfo?.legal_name,
-                        CompanyAddress = companyInfo?.address_line1,
-                        CompanyContactNo = companyInfo?.contact_number,
-                        CompanyEmail = companyInfo?.contact_email,
-                        LogoImage = logoImage,
-
-                        PharmacyName = companyInfo?.legal_name,
-                        LicenseNo = warehouse.pharmacyregistrationno,
-                        PharmacyRCNo = warehouse.pharmacyregistrationno,
-                        GSTNo = warehouse.gstno,
-                        MSMENo = warehouse.msmeno,
-                        Address = companyInfo?.address_line1,
-                        Branch = warehouse.warehousename,
-                        WarehouseCode = warehouse.warehousecode,
-                        PeriodFrom = fromdate ?? DateTime.Today.AddMonths(-1),
-                        PeriodTo = todate ?? DateTime.Today,
-                        GeneratedDate = DateTime.Now,
-
-                        ItemCode = data.Item.itemcode,
-                        ItemName = data.Item.itemname,
-                        DrugName = data.Item.drugname,
-                        Packaging = data.Item.packaging,
-                        PackSize = data.Item.packsize,
-                        Mrp = data.Item.mrp,
-                        SalesRate = data.Item.salesrate,
-                        PurchaseRate = data.Item.purchaserate,
-                        CurrentStock = data.Item.currentstock,
-                        GstPercentage = data.Item.gstpercentage
-                    },
-                    Summary = new ItemSalesReportSummaryInfo
-                    {
-                        OpeningBalance = data.Summary.opening_balance,
-                        TotalReceived = data.Summary.total_received,
-                        TotalIssued = data.Summary.total_issued,
-                        ClosingBalance = data.Summary.closing_balance,
-                        TotalSalesAmount = data.Summary.total_sales_amount
-                    },
-                    Transactions = data.Transactions.Select(t => new ItemSalesReportRowInfo
-                    {
-                        SNo = sno++,
-                        TransDate = t.trans_date,
-                        BillNo = t.bill_no,
-                        TransactionType = t.transaction_type,
-                        MovementType = t.movement_type,
-                        Particulars = t.particulars,
-                        PatientId = t.patient_id,
-                        PatientName = t.patient_name,
-                        MobileNo = t.mobile_no,
-                        DoctorName = t.doctor_name,
-                        SalesType = t.sales_type,
-                        BatchNo = t.batch_no,
-                        ExpiryDate = t.expiry_date,
-                        ReceiveQty = t.receive_qty,
-                        IssueQty = t.issue_qty,
-                        BalanceQty = t.balance_qty,
-                        Rate = t.rate,
-                        TotalAmount = t.total_amount
-                    }).ToList()
-                };
-
-                var client = _httpClientFactory.CreateClient("ReportServer");
-                var json = JsonSerializer.Serialize(reportModel);
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-                var response = await client.PostAsync("/api/ItemPatientSalesReport/getitempatientsalesreport", content);
-                if (!response.IsSuccessStatusCode)
-                {
-                    var error = await response.Content.ReadAsStringAsync();
-                    throw new Exception($"Report server error {response.StatusCode}: {error}");
-                }
-
-                var pdfBase64 = await response.Content.ReadAsStringAsync();
-                return pdfBase64.Trim('"');
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"GetItemPatientSalesReportPDF Exception: {ex.Message}");
-                throw;
-            }
-        }
-
-        public async Task<string> GetAccountClosureReportPDF(
+        public async Task<List<PurchaseStatementModel>> GetPurchaseStatementDataAsync(
             DateTime fromdate,
             DateTime todate,
             string tenant_code,
-            string? dept = "all",
-            int? branchcode = null,
-            bool? isletterhead = false)
+            long? vendorcode = null,
+            string? vendorname = null,
+            bool detailed = false,
+            string? datefiltertype = "billdate")
         {
-            try
+            string inventoryConn = _config.GetConnectionString("inventory_conn") ?? "";
+            string dateExpr = GetPurchaseDateExpression(datefiltertype);
+
+            using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
+
+            string sqlMaster = $@"
+                SELECT
+                    pm.purchasecode,
+                    pm.billno,
+                    pm.billdate::timestamp AS billdate,
+                    pm.invoiceno,
+                    pm.invoicedate::timestamp AS invoicedate,
+                    pm.vendorcode,
+                    COALESCE(vm.vendorname, 'Supplier') AS vendorname,
+                    COALESCE(vm.phonenumber, '') AS vendorphone,
+                    COALESCE(vm.gstnumber, '') AS vendorgst,
+                    COALESCE(pm.grossamount, 0) AS grossamount,
+                    COALESCE(pm.overalldiscount, 0) AS overalldiscount,
+                    COALESCE(pm.discountamount, 0) AS discountamount,
+                    COALESCE(pd_agg.itemdiscountamount, 0) AS itemdiscountamount,
+                    CASE
+                        WHEN COALESCE(pm.discountamount, 0) > 0 THEN pm.discountamount
+                        ELSE COALESCE(pd_agg.itemdiscountamount, 0)
+                    END AS totaldiscount,
+                    COALESCE(pm.taxamount, 0) AS taxamount,
+                    COALESCE(pm.netamount, 0) AS netamount,
+                    pm.paymentmode,
+                    pm.paymentstatus
+                FROM public.purchase_master pm
+                LEFT JOIN public.vendor_master vm
+                       ON vm.vendorcode = pm.vendorcode
+                      AND vm.tenantcode = pm.tenantcode
+                LEFT JOIN (
+                    SELECT
+                        pd.purchasecode,
+                        pd.tenantcode,
+                        COALESCE(SUM(COALESCE(pd.discountamount, 0)), 0) AS itemdiscountamount
+                    FROM public.purchase_detail pd
+                    WHERE pd.tenantcode = @tenant_code
+                    GROUP BY pd.purchasecode, pd.tenantcode
+                ) pd_agg
+                       ON pd_agg.purchasecode = pm.purchasecode
+                      AND pd_agg.tenantcode = pm.tenantcode
+                WHERE COALESCE(pm.deleted, false) = false
+                  AND COALESCE(pm.isdraft, false) = false
+                  AND pm.tenantcode = @tenant_code
+                  AND {dateExpr} >= @fromdate
+                  AND {dateExpr} < @todate + INTERVAL '1 day'
+                  AND (@vendorcode::bigint IS NULL OR pm.vendorcode = @vendorcode::bigint)
+                  AND (
+                        @vendorname::text IS NULL
+                     OR TRIM(@vendorname::text) = ''
+                     OR LOWER(COALESCE(vm.vendorname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                     OR LOWER(COALESCE(vm.shortname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                     OR pm.vendorcode::text = TRIM(@vendorname::text)
+                  )
+                ORDER BY {dateExpr} ASC, pm.purchasecode ASC;";
+
+            var rows = (await dbInv.QueryAsync<PurchaseStatementModel>(
+                sqlMaster,
+                new { fromdate = fromdate.Date, todate = todate.Date, tenant_code, vendorcode, vendorname })).ToList();
+
+            if (detailed && rows.Count > 0)
             {
-                using IDbConnection db = new NpgsqlConnection(_conn);
+                var purchaseCodes = rows.Select(r => r.purchasecode).Distinct().ToArray();
 
-                DateTime fromDateOnly = fromdate.Date;
-                DateTime toDateOnly = todate.Date.AddDays(1).AddTicks(-1);
+                const string sqlDetails = @"
+                    SELECT
+                        pd.purchasedetailcode,
+                        pd.purchasecode,
+                        pd.itemcode,
+                        COALESCE(im.itemname, 'Item #' || pd.itemcode::text) AS itemname,
+                        COALESCE(um.name, '') AS uomname,
+                        pd.batchno,
+                        pd.expirydate::timestamp AS expirydate,
+                        COALESCE(pd.quantity, 0) AS quantity,
+                        COALESCE(pd.freequantity, 0) AS freequantity,
+                        COALESCE(pd.rate, 0) AS rate,
+                        COALESCE(pd.mrp, 0) AS mrp,
+                        COALESCE(pd.discountpercentage, 0) AS discountpercentage,
+                        COALESCE(pd.discountamount, 0) AS discountamount,
+                        COALESCE(pd.taxpercentage, 0) AS taxpercentage,
+                        COALESCE(pd.taxamount, 0) AS taxamount,
+                        COALESCE(pd.amount, 0) AS amount,
+                        COALESCE(pd.totalamount, 0) AS totalamount
+                    FROM public.purchase_detail pd
+                    LEFT JOIN public.item_master im
+                           ON im.itemcode = pd.itemcode
+                          AND im.tenantcode = pd.tenantcode
+                    LEFT JOIN public.uom_master um
+                           ON um.ucode = COALESCE(pd.uomcode, im.uomcode)
+                    WHERE (pd.tenantcode = @tenant_code OR pd.tenantcode IS NULL)
+                      AND pd.purchasecode = ANY(@purchaseCodes)
+                    ORDER BY pd.purchasecode ASC, pd.purchasedetailcode ASC;";
 
-                var companyInfo = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT t.legal_name, bm.name AS branch_name,
-                             CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS address,
-                             t.contact_number, t.contact_email, t.logo_url
-                      FROM mastertenant.tenants t
-                      LEFT JOIN mastertenant.branch_master bm ON bm.tenant_code = t.tenant_code AND (bm.bh_code = @branchcode OR @branchcode IS NULL)
-                      WHERE t.tenant_code = @tenant_code LIMIT 1",
-                    new { tenant_code, branchcode });
+                var detailRows = (await dbInv.QueryAsync<PurchaseStatementItemModel>(
+                    sqlDetails,
+                    new { tenant_code, purchaseCodes })).ToList();
 
-                byte[]? logoBytes = null;
-                if (!string.IsNullOrWhiteSpace((string?)companyInfo?.logo_url))
+                var detailMap = detailRows
+                    .GroupBy(d => d.purchasecode)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                foreach (var row in rows)
                 {
-                    try
-                    {
-                        string lUrl = companyInfo.logo_url;
-                        if (File.Exists(lUrl)) logoBytes = await File.ReadAllBytesAsync(lUrl);
-                    }
-                    catch { }
+                    if (detailMap.TryGetValue(row.purchasecode, out var items))
+                        row.items = items;
                 }
-
-                var reportModel = new AccountClosureReportRequest
-                {
-                    tenant_code = tenant_code,
-                    fromdate = fromdate,
-                    todate = todate,
-                    dept = dept ?? "all",
-                    branchcode = branchcode,
-                    BranchName = companyInfo?.branch_name,
-                    CompanyName = companyInfo?.legal_name,
-                    CompanyAddress = companyInfo?.address,
-                    CompanyContactNo = companyInfo?.contact_number,
-                    CompanyEmail = companyInfo?.contact_email,
-                    LogoImage = logoBytes
-                };
-
-                // ── 1. HOSPITAL DEPT ────────────────────────────────────────────────
-                var opStats = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT 
-                        COUNT(*)::int AS op_total,
-                        COUNT(CASE WHEN LOWER(COALESCE(visit_type, '')) = 'new' THEN 1 END)::int AS op_new,
-                        COUNT(CASE WHEN LOWER(COALESCE(visit_type, '')) != 'new' THEN 1 END)::int AS op_revisit
-                      FROM op_registration
-                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND visit_date >= @fromDateOnly::date AND visit_date <= @toDateOnly::date
-                        AND COALESCE(isdeleted, false) = false",
-                    new { tenant_code, fromDateOnly, toDateOnly });
-
-                var ipStats = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT 
-                        COUNT(*)::int AS ip_admit,
-                        COUNT(CASE WHEN dischargedate IS NOT NULL AND dischargedate >= @fromdate AND dischargedate <= @todate THEN 1 END)::int AS ip_discharges,
-                        COUNT(CASE WHEN admitdate <= @todate AND (dischargedate IS NULL OR dischargedate > @todate) THEN 1 END)::int AS ip_active
-                      FROM ip_registration
-                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND admitdate >= @fromdate AND admitdate <= @todate
-                        AND COALESCE(isdeleted, false) = false",
-                    new { tenant_code, fromdate, todate });
-
-                var hospCharges = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT 
-                        COALESCE(SUM(CASE WHEN entrytype IN ('TOKEN', 'REGISTRATION') THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS token_amt,
-                        COALESCE(SUM(CASE WHEN entrytype = 'CONSULTATION' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS consult_amt,
-                        COALESCE(SUM(CASE WHEN entrytype = 'SERVICE' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS service_amt,
-                        COALESCE(SUM(CASE WHEN entrytype = 'DRESSING' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS dressing_amt,
-                        COALESCE(SUM(CASE WHEN entrytype = 'OBSERVATION' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS observe_amt,
-                        COALESCE(SUM(CASE WHEN entrytype = 'ROOMRENT' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS room_amt,
-                        COALESCE(SUM(CASE WHEN entrytype IN ('IP_SERVICE', 'NURSING') THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS nursing_amt,
-                        COALESCE(SUM(CASE WHEN entrytype LIKE 'OT_%' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS procedure_amt,
-                        COALESCE(SUM(CASE WHEN entrytype NOT IN ('TOKEN', 'REGISTRATION', 'CONSULTATION', 'SERVICE', 'DRESSING', 'OBSERVATION', 'ROOMRENT', 'IP_SERVICE', 'NURSING') AND entrytype NOT LIKE 'OT_%' THEN COALESCE(amount, 0) ELSE 0 END), 0)::float8 AS other_amt,
-                        COALESCE(SUM(COALESCE(amount, 0)), 0)::float8 AS gross_amt,
-                        COALESCE(SUM(COALESCE(discount, 0) + COALESCE(charityamount, 0)), 0)::float8 AS conc_amt,
-                        COALESCE(SUM(CASE WHEN billedstatus = true THEN COALESCE(billedamount, amount, 0) ELSE 0 END), 0)::float8 AS collected_on_bill
-                      FROM unbilledcharges
-                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND chargedate >= @fromdate AND chargedate <= @todate",
-                    new { tenant_code, fromdate, todate });
-
-                var hospReceipts = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT 
-                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE', 'Patient Advance') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS adv_collected,
-                        COALESCE(SUM(COALESCE(amountadjusted, 0)), 0)::float8 AS adv_adjusted,
-                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE_REFUND', 'Patient Refund', 'ADVANCE_REVERT') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS refunds,
-                        COALESCE(SUM(CASE WHEN receipttype IN ('DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS due_collected
-                      FROM receipt_master
-                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND receiptdate >= @fromdate AND receiptdate <= @todate
-                        AND COALESCE(isdeleted, false) = false",
-                    new { tenant_code, fromdate, todate });
-
-                var hosp = reportModel.Hospital;
-                hosp.OpVisitsCount = (int)(opStats?.op_total ?? 0);
-                hosp.OpNewCount = (int)(opStats?.op_new ?? 0);
-                hosp.OpRevisitCount = (int)(opStats?.op_revisit ?? 0);
-                hosp.IpAdmissionsCount = (int)(ipStats?.ip_admit ?? 0);
-                hosp.IpDischargesCount = (int)(ipStats?.ip_discharges ?? 0);
-                hosp.IpActiveCount = (int)(ipStats?.ip_active ?? 0);
-
-                hosp.OpTokenBilled = (double)(hospCharges?.token_amt ?? 0);
-                hosp.OpConsultationBilled = (double)(hospCharges?.consult_amt ?? 0);
-                hosp.OpServiceBilled = (double)(hospCharges?.service_amt ?? 0);
-                hosp.OpDressingBilled = (double)(hospCharges?.dressing_amt ?? 0);
-                hosp.OpObservationBilled = (double)(hospCharges?.observe_amt ?? 0);
-                hosp.IpRoomBedBilled = (double)(hospCharges?.room_amt ?? 0);
-                hosp.IpNursingBilled = (double)(hospCharges?.nursing_amt ?? 0);
-                hosp.IpProcedureBilled = (double)(hospCharges?.procedure_amt ?? 0);
-                hosp.IpOtherBilled = (double)(hospCharges?.other_amt ?? 0);
-
-                hosp.GrossBilledAmount = (double)(hospCharges?.gross_amt ?? 0);
-                hosp.ConcessionsAmount = (double)(hospCharges?.conc_amt ?? 0);
-                hosp.NetBilledAmount = Math.Max(0, hosp.GrossBilledAmount - hosp.ConcessionsAmount);
-                hosp.CollectedOnBill = (double)(hospCharges?.collected_on_bill ?? 0);
-
-                hosp.AdvancesCollected = (double)(hospReceipts?.adv_collected ?? 0);
-                hosp.AdvancesAdjusted = (double)(hospReceipts?.adv_adjusted ?? 0);
-                hosp.DueCollected = (double)(hospReceipts?.due_collected ?? 0);
-                hosp.RefundsGiven = (double)(hospReceipts?.refunds ?? 0);
-                hosp.NetCollection = (hosp.CollectedOnBill + hosp.AdvancesCollected + hosp.DueCollected) - hosp.RefundsGiven;
-                hosp.PendingDue = Math.Max(0, hosp.NetBilledAmount - hosp.CollectedOnBill);
-
-                // ── 2. LABORATORY DEPT ──────────────────────────────────────────────
-                var labStats = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT 
-                        COUNT(*)::int AS req_count,
-                        COUNT(DISTINCT custid)::int AS pat_count,
-                        COALESCE(SUM(COALESCE(requestamount, totalamount, 0)), 0)::float8 AS gross_amt,
-                        COALESCE(SUM(COALESCE(discountamount, 0) + COALESCE(specialdiscount, 0)), 0)::float8 AS conc_amt,
-                        COALESCE(SUM(COALESCE(totalamount, 0)), 0)::float8 AS net_amt,
-                        COALESCE(SUM(COALESCE(paidamount, 0)), 0)::float8 AS paid_amt,
-                        COALESCE(SUM(GREATEST(0, COALESCE(totalamount, 0) - COALESCE(paidamount, 0))), 0)::float8 AS due_amt
-                      FROM lab_request_master
-                      WHERE (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND requestdatetime >= @fromdate AND requestdatetime <= @todate
-                        AND COALESCE(deleted, false) = false
-                        AND (bill_category IS NULL OR bill_category != 'HMS')",
-                    new { tenant_code, fromdate, todate });
-
-                int testCount = await db.ExecuteScalarAsync<int>(
-                    @"SELECT COUNT(lrd.requestdetailsguid)::int
-                      FROM lab_request_details lrd
-                      JOIN lab_request_master lrm ON lrm.requestguid = lrd.requestguid
-                      WHERE (lrm.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND lrm.requestdatetime >= @fromdate AND lrm.requestdatetime <= @todate
-                        AND COALESCE(lrm.deleted, false) = false
-                        AND (lrm.bill_category IS NULL OR lrm.bill_category != 'HMS')",
-                    new { tenant_code, fromdate, todate });
-
-                var lab = reportModel.Lab;
-                lab.TotalRequestsCount = (int)(labStats?.req_count ?? 0);
-                lab.TotalPatientsCount = (int)(labStats?.pat_count ?? 0);
-                lab.TotalTestsCount = testCount;
-                lab.GrossBilledAmount = (double)(labStats?.gross_amt ?? 0);
-                lab.ConcessionsAmount = (double)(labStats?.conc_amt ?? 0);
-                lab.NetBilledAmount = (double)(labStats?.net_amt ?? 0);
-                lab.CollectedOnBill = (double)(labStats?.paid_amt ?? 0);
-                lab.DueCreated = (double)(labStats?.due_amt ?? 0);
-                lab.DueCollected = 0;
-                lab.RefundsGiven = 0;
-                lab.NetCollection = (lab.CollectedOnBill + lab.DueCollected) - lab.RefundsGiven;
-                lab.PendingDue = lab.DueCreated;
-
-                // ── 3. PHARMACY DEPT ────────────────────────────────────────────────
-                var pharmStats = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT 
-                        COUNT(*)::int AS inv_count,
-                        COALESCE(SUM(COALESCE(totalamount, is_totamt, 0)), 0)::float8 AS gross_sales,
-                        COALESCE(SUM(COALESCE(salesreturnamount, is_returnamt, 0)), 0)::float8 AS sales_ret,
-                        COALESCE(SUM(COALESCE(concamount, 0)), 0)::float8 AS conc_amt,
-                        COALESCE(SUM(COALESCE(paidonbill, is_totpaid, 0)), 0)::float8 AS paid_amt
-                      FROM item_sales_mst
-                      WHERE is_dt >= @fromdate AND is_dt <= @todate
-                        AND COALESCE(deleted, false) = false",
-                    new { fromdate, todate });
-
-                var pharm = reportModel.Pharmacy;
-                pharm.TotalInvoicesCount = (int)(pharmStats?.inv_count ?? 0);
-                pharm.GrossSalesAmount = (double)(pharmStats?.gross_sales ?? 0);
-                pharm.SalesReturnAmount = (double)(pharmStats?.sales_ret ?? 0);
-                pharm.ConcessionsAmount = (double)(pharmStats?.conc_amt ?? 0);
-                pharm.NetSalesAmount = Math.Max(0, pharm.GrossSalesAmount - pharm.SalesReturnAmount - pharm.ConcessionsAmount);
-                pharm.CollectedOnBill = (double)(pharmStats?.paid_amt ?? 0);
-                pharm.DueCreated = Math.Max(0, pharm.NetSalesAmount - pharm.CollectedOnBill);
-                pharm.DueCollected = 0;
-                pharm.RefundsGiven = pharm.SalesReturnAmount;
-                pharm.NetCollection = (pharm.CollectedOnBill + pharm.DueCollected) - pharm.RefundsGiven;
-                pharm.PendingDue = pharm.DueCreated;
-
-                // ── 4. CONSOLIDATED SUMMARY ─────────────────────────────────────────
-                var cons = reportModel.Consolidated;
-                cons.TotalFootfall = hosp.OpVisitsCount + hosp.IpAdmissionsCount + lab.TotalRequestsCount + pharm.TotalInvoicesCount;
-                cons.TotalDischarges = hosp.IpDischargesCount;
-                cons.TotalGrossBilled = hosp.GrossBilledAmount + lab.GrossBilledAmount + pharm.GrossSalesAmount;
-                cons.TotalConcessions = hosp.ConcessionsAmount + lab.ConcessionsAmount + pharm.ConcessionsAmount;
-                cons.TotalNetBilled = hosp.NetBilledAmount + lab.NetBilledAmount + pharm.NetSalesAmount;
-                cons.TotalCollectedOnBill = hosp.CollectedOnBill + lab.CollectedOnBill + pharm.CollectedOnBill;
-                cons.TotalAdvancesCollected = hosp.AdvancesCollected;
-                cons.TotalAdvancesAdjusted = hosp.AdvancesAdjusted;
-                cons.TotalDueCollected = hosp.DueCollected + lab.DueCollected + pharm.DueCollected;
-                cons.TotalRefundsGiven = hosp.RefundsGiven + lab.RefundsGiven + pharm.RefundsGiven;
-                cons.GrandNetCollection = hosp.NetCollection + lab.NetCollection + pharm.NetCollection;
-                cons.GrandPendingDue = hosp.PendingDue + lab.PendingDue + pharm.PendingDue;
-
-                // Send to ReportServer
-                var client = _httpClientFactory.CreateClient("ReportServer");
-                var json = JsonSerializer.Serialize(reportModel);
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-                var response = await client.PostAsync("/api/ClosureReport/getaccountclosurereport", content);
-                if (!response.IsSuccessStatusCode)
-                {
-                    var error = await response.Content.ReadAsStringAsync();
-                    throw new Exception($"Report server error {response.StatusCode}: {error}");
-                }
-
-                var pdfBase64 = await response.Content.ReadAsStringAsync();
-                return pdfBase64.Trim('"');
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"GetAccountClosureReportPDF Exception: {ex.Message}");
-                throw;
-            }
+
+            return rows;
         }
 
-        public async Task<string> GetShiftClosureReportPDF(
-            string? cnttid,
-            DateTime? fromdate,
-            DateTime? todate,
-            int? cntcode,
-            int? bhcode,
+        public async Task<string?> PurchaseStatementPDF(
+            DateTime fromdate,
+            DateTime todate,
             string tenant_code,
-            bool? isletterhead = false)
+            long? vendorcode = null,
+            string? vendorname = null,
+            bool detailed = false,
+            string? datefiltertype = "billdate")
         {
-            try
+            var statements = await GetPurchaseStatementDataAsync(
+                fromdate, todate, tenant_code, vendorcode, vendorname, detailed, datefiltertype);
+
+            var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenant_code);
+
+            var payload = new PurchaseStatementRequest
             {
-                using IDbConnection db = new NpgsqlConnection(_conn);
+                statements = statements,
+                LogoImage = logoImage,
+                CompanyName = companyInfo?.legal_name,
+                CompanyAddress = companyInfo?.address_line1,
+                CompanyContactNo = companyInfo?.contact_number,
+                CompanyEmail = companyInfo?.contact_email,
+                fromdate = fromdate,
+                todate = todate,
+                vendorcode = vendorcode,
+                vendorname = vendorname,
+                detailed = detailed,
+                datefiltertype = datefiltertype,
+                tenant_code = tenant_code
+            };
 
-                var shift = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT c.*, bm.name AS counter_name, u.name AS cashier_name
-                      FROM counter_timing c
-                      LEFT JOIN billno_master bm ON bm.cntcode = c.cntcode AND (bm.tenant_code = c.tenant_code OR bm.tenant_code IS NULL)
-                      LEFT JOIN mastertenant.user_master u ON u.user_code = c.bhcode
-                      WHERE (c.cnttid = @cnttid OR @cnttid IS NULL)
-                        AND (c.fromdate >= @fromdate OR @fromdate IS NULL)
-                        AND (c.fromdate <= @todate OR @todate IS NULL)
-                        AND (c.cntcode = @cntcode OR @cntcode IS NULL)
-                        AND (c.bhcode = @bhcode OR @bhcode IS NULL)
-                        AND (c.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                      ORDER BY c.fromdate DESC LIMIT 1",
-                    new { cnttid, fromdate, todate, cntcode, bhcode, tenant_code });
-
-                string effectiveCnttid = cnttid ?? (string?)shift?.cnttid ?? "";
-                DateTime shiftFrom = shift?.fromdate ?? fromdate ?? DateTime.Today;
-                DateTime shiftTo = shift?.todate ?? todate ?? DateTime.UtcNow;
-
-                var companyInfo = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT t.legal_name, bm.name AS branch_name,
-                             CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS address,
-                             t.contact_number, t.contact_email, t.logo_url
-                      FROM mastertenant.tenants t
-                      LEFT JOIN mastertenant.branch_master bm ON bm.tenant_code = t.tenant_code AND (bm.bh_code = @bhcode OR @bhcode IS NULL)
-                      WHERE t.tenant_code = @tenant_code LIMIT 1",
-                    new { tenant_code, bhcode });
-
-                byte[]? logoBytes = null;
-                if (!string.IsNullOrWhiteSpace((string?)companyInfo?.logo_url))
-                {
-                    try
-                    {
-                        string lUrl = companyInfo.logo_url;
-                        if (File.Exists(lUrl)) logoBytes = await File.ReadAllBytesAsync(lUrl);
-                    }
-                    catch { }
-                }
-
-                var reportModel = new ShiftClosureReportRequest
-                {
-                    tenant_code = tenant_code,
-                    BranchName = companyInfo?.branch_name,
-                    CompanyName = companyInfo?.legal_name,
-                    CompanyAddress = companyInfo?.address,
-                    CompanyContactNo = companyInfo?.contact_number,
-                    CompanyEmail = companyInfo?.contact_email,
-                    LogoImage = logoBytes,
-
-                    cnttid = effectiveCnttid,
-                    CounterName = (string?)shift?.counter_name ?? "Main Cash Counter",
-                    ShiftNo = (int)(shift?.shiftsno ?? 1),
-                    ShiftMode = (string?)shift?.shift_mode ?? "VARIABLE",
-                    CashierName = (string?)shift?.cashier_name ?? "Staff",
-                    OpenedAt = shift?.fromdate,
-                    ClosedAt = shift?.todate,
-                    ShiftStatus = shift?.todate == null ? "OPEN" : "CLOSED",
-                    CloseType = (string?)shift?.close_type ?? "MANUAL"
-                };
-
-                // Payment Modes
-                var modes = (await db.QueryAsync<dynamic>(
-                    @"SELECT 
-                        COALESCE(NULLIF(pm.name, ''), NULLIF(rm.receipttype, ''), 'Cash') AS modename,
-                        COUNT(*)::int AS txn_count,
-                        SUM(COALESCE(rm.amountpaid, 0))::float8 AS total_amt
-                      FROM receipt_master rm
-                      LEFT JOIN paymode_master pm ON pm.pmcode = rm.pmcode
-                      WHERE (rm.cnttid = @effectiveCnttid OR (rm.receiptdate >= @shiftFrom AND rm.receiptdate <= @shiftTo))
-                        AND (rm.tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND COALESCE(rm.isdeleted, false) = false
-                        AND COALESCE(rm.isrefund, false) = false
-                      GROUP BY COALESCE(NULLIF(pm.name, ''), NULLIF(rm.receipttype, ''), 'Cash')",
-                    new { effectiveCnttid, shiftFrom, shiftTo, tenant_code })).ToList();
-
-                reportModel.PaymentModes = modes.Select(m => new PaymentModeBreakdownDto
-                {
-                    ModeName = (string)m.modename,
-                    TransactionsCount = (int)m.txn_count,
-                    TotalAmount = (double)m.total_amt
-                }).ToList();
-
-                // Transactions Summary
-                var txSummary = await db.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT 
-                        COUNT(*)::int AS bills_count,
-                        COALESCE(SUM(CASE WHEN COALESCE(isrefund, false) = false AND receipttype NOT IN ('ADVANCE', 'Patient Advance', 'DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS direct_bills,
-                        COALESCE(SUM(CASE WHEN receipttype IN ('ADVANCE', 'Patient Advance') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS adv_amt,
-                        COALESCE(SUM(CASE WHEN receipttype IN ('DUE', 'Patient Bill Payment') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS due_amt,
-                        COALESCE(SUM(CASE WHEN COALESCE(isrefund, false) = true OR receipttype IN ('ADVANCE_REFUND', 'Patient Refund', 'ADVANCE_REVERT') THEN COALESCE(amountpaid, 0) ELSE 0 END), 0)::float8 AS refund_amt
-                      FROM receipt_master
-                      WHERE (cnttid = @effectiveCnttid OR (receiptdate >= @shiftFrom AND receiptdate <= @shiftTo))
-                        AND (tenant_code = @tenant_code OR @tenant_code IS NULL OR @tenant_code = '')
-                        AND COALESCE(isdeleted, false) = false",
-                    new { effectiveCnttid, shiftFrom, shiftTo, tenant_code });
-
-                reportModel.TotalBillsCount = (int)(txSummary?.bills_count ?? 0);
-                reportModel.DirectBillCollections = (double)(txSummary?.direct_bills ?? 0);
-                reportModel.AdvanceCollections = (double)(txSummary?.adv_amt ?? 0);
-                reportModel.DueCollections = (double)(txSummary?.due_amt ?? 0);
-                reportModel.RefundsIssued = (double)(txSummary?.refund_amt ?? 0);
-                reportModel.NetCounterCollection = (reportModel.DirectBillCollections + reportModel.AdvanceCollections + reportModel.DueCollections) - reportModel.RefundsIssued;
-
-                // Denominations
-                var denomsList = (await db.QueryAsync<dynamic>(
-                    @"SELECT 
-                        COALESCE(NULLIF(regexp_replace(cm.name, '\D', '', 'g'), '')::int, 0) AS denom_val,
-                        COALESCE(SUM(sd.crcount), 0)::int AS denom_count
-                      FROM shiftdenomination sd
-                      LEFT JOIN currency_master cm ON cm.crcode = sd.crcode
-                      WHERE sd.cnttid = @effectiveCnttid
-                      GROUP BY cm.name
-                      ORDER BY denom_val DESC",
-                    new { effectiveCnttid })).ToList();
-
-                reportModel.Denominations = denomsList.Select(d => new DenominationItemDto
-                {
-                    DenominationValue = (int)d.denom_val,
-                    Count = (int)d.denom_count
-                }).ToList();
-
-                double cashModeCollected = reportModel.PaymentModes
-                    .Where(p => p.ModeName.Contains("Cash", StringComparison.OrdinalIgnoreCase))
-                    .Sum(p => p.TotalAmount);
-
-                reportModel.OpeningFloatAmount = 0.0;
-                reportModel.CountedPhysicalCash = reportModel.Denominations.Sum(d => d.TotalAmount);
-                reportModel.ExpectedCashAmount = reportModel.OpeningFloatAmount + cashModeCollected - reportModel.RefundsIssued;
-                if (reportModel.CountedPhysicalCash == 0 && cashModeCollected > 0)
-                {
-                    reportModel.CountedPhysicalCash = reportModel.ExpectedCashAmount;
-                }
-
-                reportModel.CashVarianceAmount = reportModel.CountedPhysicalCash - reportModel.ExpectedCashAmount;
-                reportModel.VarianceStatus = reportModel.CashVarianceAmount == 0 ? "BALANCED" : (reportModel.CashVarianceAmount < 0 ? "SHORTAGE" : "EXCESS");
-
-                // Send to ReportServer
-                var client = _httpClientFactory.CreateClient("ReportServer");
-                var json = JsonSerializer.Serialize(reportModel);
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
-
-                var response = await client.PostAsync("/api/ClosureReport/getshiftclosurereport", content);
-                if (!response.IsSuccessStatusCode)
-                {
-                    var error = await response.Content.ReadAsStringAsync();
-                    throw new Exception($"Report server error {response.StatusCode}: {error}");
-                }
-
-                var pdfBase64 = await response.Content.ReadAsStringAsync();
-                return pdfBase64.Trim('"');
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"GetShiftClosureReportPDF Exception: {ex.Message}");
-                throw;
-            }
+            return await PostReportToServerAsync("/api/summary/purchase-statement", payload);
         }
+
+        public async Task<List<PurchaseSummaryModel>> GetPurchaseSummaryDataAsync(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            string? periodtype = "date-wise",
+            long? vendorcode = null,
+            string? vendorname = null,
+            bool detailed = false,
+            string? datefiltertype = "billdate")
+        {
+            string inventoryConn = _config.GetConnectionString("inventory_conn") ?? "";
+            string dateExpr = GetPurchaseDateExpression(datefiltertype);
+
+            string groupExpression = $"DATE({dateExpr})";
+            if (string.Equals(periodtype, "month-wise", StringComparison.OrdinalIgnoreCase))
+                groupExpression = $"DATE_TRUNC('month', {dateExpr})";
+            else if (string.Equals(periodtype, "year-wise", StringComparison.OrdinalIgnoreCase))
+                groupExpression = $"DATE_TRUNC('year', {dateExpr})";
+
+            using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
+
+            string sqlSummary = $@"
+                SELECT
+                    {groupExpression}::timestamp AS date,
+                    COUNT(DISTINCT pm.purchasecode) AS billed,
+                    COALESCE(SUM(COALESCE(pm.grossamount, 0)), 0) AS grossamount,
+                    COALESCE(SUM(
+                        CASE
+                            WHEN COALESCE(pm.discountamount, 0) > 0 THEN pm.discountamount
+                            ELSE COALESCE(pd_agg.itemdiscountamount, 0)
+                        END
+                    ), 0) AS discount,
+                    COALESCE(SUM(COALESCE(pm.taxamount, 0)), 0) AS taxamount,
+                    COALESCE(SUM(COALESCE(pm.netamount, 0)), 0) AS netamount
+                FROM public.purchase_master pm
+                LEFT JOIN public.vendor_master vm
+                       ON vm.vendorcode = pm.vendorcode
+                      AND vm.tenantcode = pm.tenantcode
+                LEFT JOIN (
+                    SELECT
+                        pd.purchasecode,
+                        pd.tenantcode,
+                        COALESCE(SUM(COALESCE(pd.discountamount, 0)), 0) AS itemdiscountamount
+                    FROM public.purchase_detail pd
+                    WHERE pd.tenantcode = @tenant_code
+                    GROUP BY pd.purchasecode, pd.tenantcode
+                ) pd_agg
+                       ON pd_agg.purchasecode = pm.purchasecode
+                      AND pd_agg.tenantcode = pm.tenantcode
+                WHERE COALESCE(pm.deleted, false) = false
+                  AND COALESCE(pm.isdraft, false) = false
+                  AND pm.tenantcode = @tenant_code
+                  AND {dateExpr} >= @fromdate
+                  AND {dateExpr} < @todate + INTERVAL '1 day'
+                  AND (@vendorcode::bigint IS NULL OR pm.vendorcode = @vendorcode::bigint)
+                  AND (
+                        @vendorname::text IS NULL
+                     OR TRIM(@vendorname::text) = ''
+                     OR LOWER(COALESCE(vm.vendorname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                     OR LOWER(COALESCE(vm.shortname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                     OR pm.vendorcode::text = TRIM(@vendorname::text)
+                  )
+                GROUP BY {groupExpression}
+                ORDER BY date ASC;";
+
+            var summaryRows = (await dbInv.QueryAsync<PurchaseSummaryModel>(
+                sqlSummary,
+                new { fromdate = fromdate.Date, todate = todate.Date, tenant_code, vendorcode, vendorname })).ToList();
+
+            if (detailed && summaryRows.Count > 0)
+            {
+                string sqlDetails = $@"
+                    SELECT
+                        {groupExpression}::timestamp AS perioddate,
+                        pm.purchasecode,
+                        pm.billno,
+                        pm.billdate::timestamp AS billdate,
+                        pm.invoiceno,
+                        pm.invoicedate::timestamp AS invoicedate,
+                        pm.vendorcode,
+                        COALESCE(vm.vendorname, 'Supplier') AS vendorname,
+                        COALESCE(pm.grossamount, 0) AS grossamount,
+                        COALESCE(pm.overalldiscount, 0) AS overalldiscount,
+                        CASE
+                            WHEN COALESCE(pm.discountamount, 0) > 0 THEN pm.discountamount
+                            ELSE COALESCE(pd_agg.itemdiscountamount, 0)
+                        END AS discountamount,
+                        COALESCE(pm.taxamount, 0) AS taxamount,
+                        COALESCE(pm.netamount, 0) AS netamount
+                    FROM public.purchase_master pm
+                    LEFT JOIN public.vendor_master vm
+                           ON vm.vendorcode = pm.vendorcode
+                          AND vm.tenantcode = pm.tenantcode
+                    LEFT JOIN (
+                        SELECT
+                            pd.purchasecode,
+                            pd.tenantcode,
+                            COALESCE(SUM(COALESCE(pd.discountamount, 0)), 0) AS itemdiscountamount
+                        FROM public.purchase_detail pd
+                        WHERE pd.tenantcode = @tenant_code
+                        GROUP BY pd.purchasecode, pd.tenantcode
+                    ) pd_agg
+                           ON pd_agg.purchasecode = pm.purchasecode
+                          AND pd_agg.tenantcode = pm.tenantcode
+                    WHERE COALESCE(pm.deleted, false) = false
+                      AND COALESCE(pm.isdraft, false) = false
+                      AND pm.tenantcode = @tenant_code
+                      AND {dateExpr} >= @fromdate
+                      AND {dateExpr} < @todate + INTERVAL '1 day'
+                      AND (@vendorcode::bigint IS NULL OR pm.vendorcode = @vendorcode::bigint)
+                      AND (
+                            @vendorname::text IS NULL
+                         OR TRIM(@vendorname::text) = ''
+                         OR LOWER(COALESCE(vm.vendorname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                         OR LOWER(COALESCE(vm.shortname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                         OR pm.vendorcode::text = TRIM(@vendorname::text)
+                      )
+                    ORDER BY perioddate ASC, pm.purchasecode ASC;";
+
+                var detailRows = (await dbInv.QueryAsync<PurchaseSummaryDetailModel>(
+                    sqlDetails,
+                    new { fromdate = fromdate.Date, todate = todate.Date, tenant_code, vendorcode, vendorname })).ToList();
+
+                var detailMap = detailRows
+                    .GroupBy(d => d.perioddate)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                foreach (var row in summaryRows)
+                {
+                    if (detailMap.TryGetValue(row.date, out var details))
+                        row.details = details;
+                }
+            }
+
+            return summaryRows;
+        }
+
+        public async Task<string?> PurchaseSummaryPDF(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            string? periodtype = "date-wise",
+            long? vendorcode = null,
+            string? vendorname = null,
+            bool detailed = false,
+            string? datefiltertype = "billdate")
+        {
+            var summary = await GetPurchaseSummaryDataAsync(
+                fromdate, todate, tenant_code, periodtype, vendorcode, vendorname, detailed, datefiltertype);
+
+            var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenant_code);
+
+            var payload = new PurchaseSummaryRequest
+            {
+                summary = summary,
+                LogoImage = logoImage,
+                CompanyName = companyInfo?.legal_name,
+                CompanyAddress = companyInfo?.address_line1,
+                CompanyContactNo = companyInfo?.contact_number,
+                CompanyEmail = companyInfo?.contact_email,
+                fromdate = fromdate,
+                todate = todate,
+                periodtype = periodtype,
+                vendorcode = vendorcode,
+                vendorname = vendorname,
+                detailed = detailed,
+                datefiltertype = datefiltertype,
+                tenant_code = tenant_code
+            };
+
+            return await PostReportToServerAsync("/api/summary/purchase-summary", payload);
+        }
+    
     }
 }

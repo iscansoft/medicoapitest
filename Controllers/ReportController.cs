@@ -804,5 +804,88 @@ namespace medico_backend.Controllers
                 return BadRequest(new { Status = "Failed", Message = ex.Message });
             }
         }
+
+        [HttpGet("getpurchasestatement")]
+        public async Task<IActionResult> GetPurchaseStatement(
+            [FromQuery] DateTime fromdate,
+            [FromQuery] DateTime todate,
+            [FromQuery] long? vendorcode = null,
+            [FromQuery] string? vendorname = null,
+            [FromQuery] string? vendor = null,
+            [FromQuery] bool detailed = false,
+            [FromQuery] bool? detailedBreakup = null,
+            [FromQuery] string? datefiltertype = "billdate",
+            [FromQuery] string? format = "base64")
+        {
+            if (string.IsNullOrWhiteSpace(T))
+                return BadRequest(new { success = false, message = "tenant_code header required" });
+
+            bool isDetailed = detailed || (detailedBreakup ?? false);
+            string? resolvedVendorName = !string.IsNullOrWhiteSpace(vendorname) ? vendorname : vendor;
+
+            if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                var data = await _reportClass.GetPurchaseStatementDataAsync(
+                    fromdate, todate, T, vendorcode, resolvedVendorName, isDetailed, datefiltertype);
+                return Ok(new { Status = "Success", Data = data });
+            }
+
+            var pdfBase64 = await _reportClass.PurchaseStatementPDF(
+                fromdate, todate, T, vendorcode, resolvedVendorName, isDetailed, datefiltertype);
+
+            if (string.IsNullOrWhiteSpace(pdfBase64))
+                return NotFound(new { Status = "Failed", Message = "Failed to generate Purchase Statement PDF." });
+
+            if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                var bytes = Convert.FromBase64String(pdfBase64);
+                return File(bytes, "application/pdf", $"PurchaseStatement_{fromdate:yyyyMMdd}_{todate:yyyyMMdd}.pdf");
+            }
+
+            return Ok(pdfBase64);
+        }
+
+        [HttpGet("getpurchasesummary")]
+        public async Task<IActionResult> GetPurchaseSummary(
+            [FromQuery] DateTime fromdate,
+            [FromQuery] DateTime todate,
+            [FromQuery] string? periodtype = "date-wise",
+            [FromQuery] long? vendorcode = null,
+            [FromQuery] string? vendorname = null,
+            [FromQuery] string? vendor = null,
+            [FromQuery] bool detailed = false,
+            [FromQuery] bool? detailedBreakup = null,
+            [FromQuery] string? datefiltertype = "billdate",
+            [FromQuery] string? format = "base64")
+        {
+            if (string.IsNullOrWhiteSpace(T))
+                return BadRequest(new { success = false, message = "tenant_code header required" });
+
+            bool isDetailed = detailed || (detailedBreakup ?? false);
+            string? resolvedVendorName = !string.IsNullOrWhiteSpace(vendorname) ? vendorname : vendor;
+
+            if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                var data = await _reportClass.GetPurchaseSummaryDataAsync(
+                    fromdate, todate, T, periodtype, vendorcode, resolvedVendorName, isDetailed, datefiltertype);
+                return Ok(new { Status = "Success", Data = data });
+            }
+
+            var pdfBase64 = await _reportClass.PurchaseSummaryPDF(
+                fromdate, todate, T, periodtype, vendorcode, resolvedVendorName, isDetailed, datefiltertype);
+
+            if (string.IsNullOrWhiteSpace(pdfBase64))
+                return NotFound(new { Status = "Failed", Message = "Failed to generate Purchase Summary PDF." });
+
+            if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                var bytes = Convert.FromBase64String(pdfBase64);
+                return File(bytes, "application/pdf", $"PurchaseSummary_{fromdate:yyyyMMdd}_{todate:yyyyMMdd}.pdf");
+            }
+
+            return Ok(pdfBase64);
+        }
     }
 }
