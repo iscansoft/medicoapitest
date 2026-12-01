@@ -229,6 +229,8 @@ builder.Services.AddScoped<OpStatusMasterController>();
 builder.Services.AddScoped<HealthController>();
 builder.Services.AddScoped<DoctorCashAdviceClass>();
 builder.Services.AddScoped<DoctorCashAdviceController>();
+builder.Services.AddScoped<DoctorScheduleClass>();
+builder.Services.AddScoped<DoctorScheduleController>();
 
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {
