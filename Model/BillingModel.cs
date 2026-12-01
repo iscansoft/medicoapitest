@@ -1533,5 +1533,30 @@ namespace medico_backend.Model
         public double cancelled_bill_amount { get; set; }
         public List<HmsCancelledRow> cancelled_bills { get; set; } = new();
         public bool all_tallied { get; set; }
+
+        // ── Separate: Doctor Cash Advice ──
+        public double doctor_cash_advice_amount { get; set; }
+        public HmsDoctorCashAdviceSummary doctor_cash_advice { get; set; } = new();
+    }
+
+    public class HmsDoctorCashAdviceSummary
+    {
+        public double total_amount { get; set; }
+        public double cash_amount { get; set; }
+        public double card_amount { get; set; }
+        public double upi_amount { get; set; }
+        public int count { get; set; }
+        public List<HmsDoctorCashAdviceRow> doctors { get; set; } = new();
+    }
+
+    public class HmsDoctorCashAdviceRow
+    {
+        public int dcode { get; set; }
+        public string doctor_name { get; set; } = string.Empty;
+        public double amount { get; set; }
+        public double cash_amount { get; set; }
+        public double card_amount { get; set; }
+        public double upi_amount { get; set; }
+        public int count { get; set; }
     }
 }

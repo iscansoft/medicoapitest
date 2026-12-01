@@ -75,6 +75,7 @@ namespace medico_backend.Class
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS is_pharmacy_payment_required BOOLEAN DEFAULT false;
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS pharmacy_purchase_against_master BOOLEAN DEFAULT false;
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS status_change_on_casesheet_save BOOLEAN DEFAULT false;
+                    ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS is_net_payable_required BOOLEAN DEFAULT true;
                     
                 ";
                 await db.ExecuteAsync(sql);

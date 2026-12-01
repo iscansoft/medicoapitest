@@ -380,13 +380,43 @@ bill_lines AS (
                    AND (@cnt IS NULL OR rm.cntcode = @cnt)
                  ORDER BY rm.receiptdate DESC";
 
-            var tLines  = Run<LineRow>(linesSql);
-            var tPay    = Run<PayRow>(paySql);
-            var tDue    = Run<DueRow>(dueSql);
-            var tCancel = Run<CancelRow>(cancelSql);
-            var tAdv    = Run<AdvRow>(advSql);
-            var tAdvDet = Run<AdvDetailRow>(advDetailSql);
-            await Task.WhenAll(tLines, tPay, tDue, tCancel, tAdv, tAdvDet);
+            // 7) Doctor Cash Advice (separate summary, does not alter department/net cash totals)
+            string docAdviceSql = @"
+                SELECT dca.dcode,
+                       COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '') AS doctor_name,
+                       COALESCE(SUM(dca.amount), 0)::float8      AS amount,
+                       COALESCE(SUM(dca.pmc1_amount), 0)::float8 AS cash_amount,
+                       COALESCE(SUM(dca.pmc2_amount), 0)::float8 AS card_amount,
+                       COALESCE(SUM(dca.pmc3_amount), 0)::float8 AS upi_amount,
+                       COUNT(*)::int                             AS count
+                  FROM doctor_cash_advice dca
+                  LEFT JOIN doctor_master dm ON dm.dcode = dca.dcode
+                 WHERE COALESCE(dca.deleted, false) = false
+                   AND (dca.tenant_code = @t OR dca.tenant_code IS NULL)
+                 GROUP BY dca.dcode, COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '')
+                 ORDER BY amount DESC";
+
+            async Task<List<DocAdviceRow>> RunDocAdvice(string sql)
+            {
+                try
+                {
+                    using var c = new NpgsqlConnection(db_conn);
+                    return (await c.QueryAsync<DocAdviceRow>(sql, P())).ToList();
+                }
+                catch
+                {
+                    return new List<DocAdviceRow>();
+                }
+            }
+
+            var tLines     = Run<LineRow>(linesSql);
+            var tPay       = Run<PayRow>(paySql);
+            var tDue       = Run<DueRow>(dueSql);
+            var tCancel    = Run<CancelRow>(cancelSql);
+            var tAdv       = Run<AdvRow>(advSql);
+            var tAdvDet    = Run<AdvDetailRow>(advDetailSql);
+            var tDocAdvice = RunDocAdvice(docAdviceSql);
+            await Task.WhenAll(tLines, tPay, tDue, tCancel, tAdv, tAdvDet, tDocAdvice);
 
             // ── assemble ──
             var depts = new Dictionary<decimal, DepartmentCollectionItem>();
@@ -549,6 +579,29 @@ bill_lines AS (
             response.total_net_cash_in = response.total_collected_amount + response.total_old_due_collected
                                        + adv.deposited - adv.refunded;
 
+            // ── doctor cash advice (separate) ──
+            var docAdviceItems = tDocAdvice.Result.Select(x => new DepartmentDoctorCashAdviceItem
+            {
+                dcode = x.dcode,
+                doctor_name = x.doctor_name,
+                amount = M(x.amount),
+                cash_amount = M(x.cash_amount),
+                card_amount = M(x.card_amount),
+                upi_amount = M(x.upi_amount),
+                count = x.count
+            }).ToList();
+
+            response.doctor_cash_advice = new DepartmentDoctorCashAdviceSummary
+            {
+                total_amount = docAdviceItems.Sum(x => x.amount),
+                cash_amount = docAdviceItems.Sum(x => x.cash_amount),
+                card_amount = docAdviceItems.Sum(x => x.card_amount),
+                upi_amount = docAdviceItems.Sum(x => x.upi_amount),
+                count = docAdviceItems.Sum(x => x.count),
+                doctors = docAdviceItems
+            };
+            response.total_doctor_cash_advice_amount = response.doctor_cash_advice.total_amount;
+
             return response;
         }
 
@@ -614,6 +667,16 @@ bill_lines AS (
             public string paymode { get; set; } = "";
             public string? reference_no { get; set; }
             public double amount { get; set; }
+        }
+        private class DocAdviceRow
+        {
+            public int dcode { get; set; }
+            public string doctor_name { get; set; } = "";
+            public double amount { get; set; }
+            public double cash_amount { get; set; }
+            public double card_amount { get; set; }
+            public double upi_amount { get; set; }
+            public int count { get; set; }
         }
     }
 }

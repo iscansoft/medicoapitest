@@ -9946,6 +9946,7 @@ AND COALESCE(billed_status, false) = false",
 
         // ─── GET ALL (with OP Sales / IP Sales / Counter Sales filter) ──────────────
         // Old rows with a null / old-style salestype are treated by RowSalesType().
+        // Only old bill collections (bill date strictly before collection requestdate) are displayed.
         public async Task<IEnumerable<due_collection_request>> GetAllDueCollections(
             string tenantcode, string? salestype = null, DateTime? fromdate = null, DateTime? todate = null)
         {
@@ -9964,18 +9965,56 @@ AND COALESCE(billed_status, false) = false",
                 && (fromdate == null || m.requestdate.Date >= fromdate.Value.Date)
                 && (todate == null || m.requestdate.Date <= todate.Value.Date)).ToList();
 
+            // Query details for old bills only (bill date strictly before collection requestdate)
             var details = (await db.QueryAsync<due_collection_detail>(@"
-        SELECT d.* FROM public.due_collection_detail d
+        SELECT d.duecollectiondetailcode,
+               d.duecollectioncode,
+               d.salescode,
+               COALESCE(NULLIF(d.billno, ''), sm.billno, sm.invoiceno, d.salescode::text) AS billno,
+               COALESCE(d.billdate, sm.billdate, sm.createddate) AS billdate,
+               COALESCE(d.salestype, sm.salestype) AS salestype,
+               COALESCE(d.billamount, sm.netamount, 0) AS billamount,
+               d.previouslypaidamount,
+               d.dueamount,
+               d.collectedamount,
+               d.remainingamount,
+               d.paymentstatus,
+               d.remarks,
+               d.tenantcode
+        FROM public.due_collection_detail d
         JOIN public.due_collection_master m ON m.duecollectioncode = d.duecollectioncode
-        WHERE m.deleted = false AND d.tenantcode = @tenantcode
+        LEFT JOIN public.sales_master sm ON sm.salescode = d.salescode AND sm.tenantcode = d.tenantcode
+        WHERE m.deleted = false 
+          AND d.tenantcode = @tenantcode
+          AND COALESCE(d.billdate, sm.billdate, sm.createddate)::date < m.requestdate::date
         ORDER BY d.duecollectiondetailcode;",
                 new { tenantcode })).ToList();
 
-            return masters.Select(m => new due_collection_request
+            var result = new List<due_collection_request>();
+
+            foreach (var m in masters)
             {
-                master = m,
-                details = details.Where(d => d.duecollectioncode == m.duecollectioncode).ToList()
-            });
+                var mDetails = details.Where(d =>
+                    d.duecollectioncode == m.duecollectioncode
+                    && d.billdate.HasValue
+                    && d.billdate.Value.Date < m.requestdate.Date).ToList();
+
+                if (mDetails.Count == 0) continue; // Only old bill collections displayed
+
+                // Recalculate summary totals to reflect only old bill collections
+                m.totalbills = mDetails.Count;
+                m.totaldueamount = mDetails.Sum(d => d.dueamount);
+                m.totalcollectedamount = mDetails.Sum(d => d.collectedamount);
+                m.totalremainingamount = mDetails.Sum(d => d.remainingamount);
+
+                result.Add(new due_collection_request
+                {
+                    master = m,
+                    details = mDetails
+                });
+            }
+
+            return result;
         }
 
         // ─── GET BY CODE ────────────────────────────────────────────────────────────

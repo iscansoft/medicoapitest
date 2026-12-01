@@ -5444,7 +5444,8 @@ namespace medico_backend.Class
             var tOut = GetHospitalOutstanding(P());
             var tCancel = GetCancelledBills(P());
             var tPharm = GetPharmacyData(P());
-            await Task.WhenAll(tVisits, tLedger, tAdv, tOut, tCancel, tPharm);
+            var tDocAdvice = GetDoctorCashAdvice(P());
+            await Task.WhenAll(tVisits, tLedger, tAdv, tOut, tCancel, tPharm, tDocAdvice);
 
             var visits = tVisits.Result;
             var pharm = tPharm.Result;
@@ -5603,8 +5604,51 @@ namespace medico_backend.Class
                 cancelled_bill_count = cancelled.Count,
                 cancelled_bill_amount = Rnd(cancelled.Sum(x => x.amount)),
                 cancelled_bills = cancelled,
-                all_tallied = depts.All(d => Math.Abs(d.tally_diff) < 0.05 && Math.Abs(d.paymode_diff) < 0.05)
+                all_tallied = depts.All(d => Math.Abs(d.tally_diff) < 0.05 && Math.Abs(d.paymode_diff) < 0.05),
+
+                // ── Separate: Doctor Cash Advice ──
+                doctor_cash_advice_amount = tDocAdvice.Result.total_amount,
+                doctor_cash_advice = tDocAdvice.Result
             };
+        }
+
+        private async Task<HmsDoctorCashAdviceSummary> GetDoctorCashAdvice(DynamicParameters p)
+        {
+            try
+            {
+                using var db = GetConnection();
+                const string sql = @"
+                    SELECT dca.dcode,
+                           COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '') AS doctor_name,
+                           COALESCE(SUM(dca.amount), 0)::float8      AS amount,
+                           COALESCE(SUM(dca.pmc1_amount), 0)::float8 AS cash_amount,
+                           COALESCE(SUM(dca.pmc2_amount), 0)::float8 AS card_amount,
+                           COALESCE(SUM(dca.pmc3_amount), 0)::float8 AS upi_amount,
+                           COUNT(*)::int                             AS count
+                      FROM doctor_cash_advice dca
+                      LEFT JOIN doctor_master dm ON dm.dcode = dca.dcode
+                     WHERE COALESCE(dca.deleted, false) = false
+                       AND (dca.tenant_code = @t OR dca.tenant_code IS NULL)
+                       AND (@dcode IS NULL OR dca.dcode = @dcode)
+                     GROUP BY dca.dcode, COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '')
+                     ORDER BY amount DESC";
+
+                var rows = (await db.QueryAsync<HmsDoctorCashAdviceRow>(sql, p)).ToList();
+                return new HmsDoctorCashAdviceSummary
+                {
+                    total_amount = Rnd(rows.Sum(x => x.amount)),
+                    cash_amount = Rnd(rows.Sum(x => x.cash_amount)),
+                    card_amount = Rnd(rows.Sum(x => x.card_amount)),
+                    upi_amount = Rnd(rows.Sum(x => x.upi_amount)),
+                    count = rows.Sum(x => x.count),
+                    doctors = rows
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to retrieve doctor cash advice summary.");
+                return new HmsDoctorCashAdviceSummary();
+            }
         }
     }
 }
