@@ -196,8 +196,6 @@ builder.Services.AddScoped<DoctorCurrentStatusClass>();
 builder.Services.AddScoped<DoctorCurrentStatusController>();
 builder.Services.AddScoped<DischargeSummaryClass>();
 builder.Services.AddScoped<DischargeSummaryController>();
-builder.Services.AddScoped<MedicalCertificateClass>();
-builder.Services.AddScoped<MedicalCertificateController>();
 builder.Services.AddScoped<LabSettingClass>();
 builder.Services.AddScoped<LabSettingController>();
 builder.Services.AddScoped<LabResultClass>();

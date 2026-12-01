@@ -285,5 +285,8 @@ public class LabSettingModel
 
         // Change patient/OP status automatically when a case sheet is saved
         public bool? status_change_on_casesheet_save { get; set; } = false;
+
+        // Billing portal: true = Net Payable is required/shown, false = not required
+        public bool? is_net_payable_required { get; set; } = true;
     }
 }
