@@ -393,6 +393,8 @@ bill_lines AS (
                   LEFT JOIN doctor_master dm ON dm.dcode = dca.dcode
                  WHERE COALESCE(dca.deleted, false) = false
                    AND (dca.tenant_code = @t OR dca.tenant_code IS NULL)
+                   AND dca.entereddate >= @fromUtc
+                   AND dca.entereddate <  @toUtc
                  GROUP BY dca.dcode, COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '')
                  ORDER BY amount DESC";
 

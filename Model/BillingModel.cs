@@ -1339,6 +1339,7 @@ namespace medico_backend.Model
         public int bill_count { get; set; }
         public double gross_amount { get; set; }
         public double discount_amount { get; set; }
+        public double roundoff { get; set; }
         public double net_amount { get; set; }
         public double collected_amount { get; set; }        // collected on bills of this period
         public double due_collected { get; set; }           // old-bill dues collected in this period
@@ -1475,6 +1476,7 @@ namespace medico_backend.Model
     {
         public double gross_amount { get; set; }
         public double discount_amount { get; set; }
+        public double roundoff { get; set; }
         public double net_amount { get; set; }
         public double bill_collected { get; set; }
         public double due_collected { get; set; }
@@ -1529,6 +1531,7 @@ namespace medico_backend.Model
         public double pharmacy_due_collected { get; set; }
         public double hospital_due_collection { get; set; }
         public double pharmacy_due_collection { get; set; }
+        public double pharmacy_roundoff { get; set; }
         public int cancelled_bill_count { get; set; }
         public double cancelled_bill_amount { get; set; }
         public List<HmsCancelledRow> cancelled_bills { get; set; } = new();

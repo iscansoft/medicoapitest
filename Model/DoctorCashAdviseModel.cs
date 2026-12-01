@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace Medico_Backend.Model
 {
@@ -29,6 +29,10 @@ namespace Medico_Backend.Model
         public string? tenant_code { get; set; }
 
         public int usercode { get; set; } = 1;
+
+        public DateTime entereddate { get; set; }
+
+        public DateTime ibsdate { get; set; }
     }
 
     // Common response wrapper used by the class + controller

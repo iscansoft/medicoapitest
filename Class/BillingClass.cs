@@ -5338,12 +5338,13 @@ namespace medico_backend.Class
                                                 ELSE COALESCE(sm.netamount,0) END)";
                 const string DueExpr = "(COALESCE(sm.netamount,0) - " + PaidExpr + ")";
 
-                // summary (bills of the period)
+                // summary (bills of the period) — exact bill amounts without rounding off, plus roundoff separately
                 var s = await db.QueryFirstOrDefaultAsync<HmsDeptSummaryRow>($@"
                     SELECT COUNT(*)::int AS bill_count,
                            COUNT(DISTINCT COALESCE(NULLIF(sm.patientid,''), sm.salescode::text))::int AS visit_count,
                            COALESCE(SUM(COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)))),0)::float8 AS gross_amount,
                            COALESCE(SUM(ABS(COALESCE(sm.discountamount,0))),0)::float8 AS discount_amount,
+                           COALESCE(SUM(COALESCE(sm.roundoff,0)),0)::float8 AS roundoff,
                            COALESCE(SUM(sm.netamount),0)::float8 AS net_amount,
                            COALESCE(SUM({PaidExpr}),0)::float8   AS collected_amount,
                            COALESCE(SUM({DueExpr}),0)::float8    AS due_amount
@@ -5419,12 +5420,14 @@ namespace medico_backend.Class
         private static bool IsMoneyIn(string s) => s is "BILL" or "DUE" or "ADVANCE_DEPOSIT";
         private static bool IsMoneyOut(string s) => s is "ADVANCE_REFUND" or "SALES_RETURN";
 
-        private static List<HmsOpPaymodeAmount> PaymodeSum(IEnumerable<HmsLedgerRow> rows, bool signed)
+        private static List<HmsOpPaymodeAmount> PaymodeSum(IEnumerable<HmsLedgerRow> rows, bool signed, bool round = true)
             => rows.GroupBy(x => x.paymode)
                    .Select(g => new HmsOpPaymodeAmount
                    {
                        paymode = g.Key,
-                       amount = Rnd(g.Sum(x => signed && IsMoneyOut(x.source) ? -x.amount : x.amount)),
+                       amount = round
+                           ? Rnd(g.Sum(x => signed && IsMoneyOut(x.source) ? -x.amount : x.amount))
+                           : g.Sum(x => signed && IsMoneyOut(x.source) ? -x.amount : x.amount),
                        bill_count = g.Sum(x => x.bill_count)
                    })
                    .Where(x => Math.Abs(x.amount) > 0.004)
@@ -5496,11 +5499,12 @@ namespace medico_backend.Class
                         d.due_amount = Rnd(Math.Max(d.net_amount - d.collected_amount - d.advance_used, 0));
                     }
                 }
-                d.due_collected = Rnd(l.Where(x => x.source == "DUE").Sum(x => x.amount));
-                d.sales_return = Rnd(l.Where(x => x.source == "SALES_RETURN").Sum(x => x.amount));
-                d.total_collected = Rnd(d.collected_amount + d.due_collected);
-                d.outstanding_due_overall = Rnd(outstanding.Where(o => o.dept == d.dept).Sum(o => o.amount));
-                d.paymodes = PaymodeSum(l.Where(x => x.source is "BILL" or "DUE" or "ADVANCE_USED"), false);
+                bool isPharm = d.dept == "PHARMACY";
+                d.due_collected = isPharm ? l.Where(x => x.source == "DUE").Sum(x => x.amount) : Rnd(l.Where(x => x.source == "DUE").Sum(x => x.amount));
+                d.sales_return = isPharm ? l.Where(x => x.source == "SALES_RETURN").Sum(x => x.amount) : Rnd(l.Where(x => x.source == "SALES_RETURN").Sum(x => x.amount));
+                d.total_collected = isPharm ? d.collected_amount + d.due_collected : Rnd(d.collected_amount + d.due_collected);
+                d.outstanding_due_overall = isPharm ? outstanding.Where(o => o.dept == d.dept).Sum(o => o.amount) : Rnd(outstanding.Where(o => o.dept == d.dept).Sum(o => o.amount));
+                d.paymodes = PaymodeSum(l.Where(x => x.source is "BILL" or "DUE" or "ADVANCE_USED"), false, !isPharm);
 
                 // Advance deposited / refunded per department (IP & OP)
                 if (d.dept == "IP")
@@ -5533,6 +5537,7 @@ namespace medico_backend.Class
             {
                 gross_amount = Rnd(depts.Sum(x => x.gross_amount)),
                 discount_amount = Rnd(depts.Sum(x => x.discount_amount)),
+                roundoff = depts.Sum(x => x.roundoff),
                 net_amount = Rnd(depts.Sum(x => x.net_amount)),
                 bill_collected = Rnd(depts.Sum(x => x.collected_amount)),
                 due_collected = Rnd(depts.Sum(x => x.due_collected)),
@@ -5552,15 +5557,15 @@ namespace medico_backend.Class
             var pharmRow = depts.FirstOrDefault(x => x.dept == "PHARMACY");
 
             double hospTodayDue = Rnd((opRow?.due_amount ?? 0) + (ipRow?.due_amount ?? 0));
-            double pharmTodayDue = Rnd(pharmRow?.due_amount ?? 0);
+            double pharmTodayDue = pharmRow?.due_amount ?? 0;
             double totalTodayDue = Rnd(hospTodayDue + pharmTodayDue);
 
             double hospDueCollected = Rnd((opRow?.due_collected ?? 0) + (ipRow?.due_collected ?? 0));
-            double pharmDueCollected = Rnd(pharmRow?.due_collected ?? 0);
+            double pharmDueCollected = pharmRow?.due_collected ?? 0;
 
             double hospOutstandingDue = Rnd(outstanding.Where(o => o.dept is "OP" or "IP").Sum(o => o.amount));
             int hospOutstandingCount = outstanding.Where(o => o.dept is "OP" or "IP").Sum(o => o.bill_count);
-            double pharmOutstandingDue = Rnd(outstanding.Where(o => o.dept == "PHARMACY").Sum(o => o.amount));
+            double pharmOutstandingDue = outstanding.Where(o => o.dept == "PHARMACY").Sum(o => o.amount);
             int pharmOutstandingCount = outstanding.Where(o => o.dept == "PHARMACY").Sum(o => o.bill_count);
 
             var ipDeptRow = depts.FirstOrDefault(x => x.dept == "IP");
@@ -5601,6 +5606,7 @@ namespace medico_backend.Class
                 pharmacy_due_collected = pharmDueCollected,
                 hospital_due_collection = hospDueCollected,
                 pharmacy_due_collection = pharmDueCollected,
+                pharmacy_roundoff = pharmRow?.roundoff ?? 0,
                 cancelled_bill_count = cancelled.Count,
                 cancelled_bill_amount = Rnd(cancelled.Sum(x => x.amount)),
                 cancelled_bills = cancelled,
@@ -5630,6 +5636,8 @@ namespace medico_backend.Class
                      WHERE COALESCE(dca.deleted, false) = false
                        AND (dca.tenant_code = @t OR dca.tenant_code IS NULL)
                        AND (@dcode IS NULL OR dca.dcode = @dcode)
+                       AND dca.entereddate >= @fromUtc
+                       AND dca.entereddate <  @toUtc
                      GROUP BY dca.dcode, COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '')
                      ORDER BY amount DESC";
 
