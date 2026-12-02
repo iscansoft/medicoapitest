@@ -19,7 +19,6 @@ namespace medico_backend.InventoryClass
         {
             con = config.GetConnectionString("inventory_conn");
             _hmsCon = config.GetConnectionString("conn") ?? con;
-
         }
         private static bool _migrationRan = false;
         private static readonly object _migrationLock = new object();
@@ -137,12 +136,18 @@ namespace medico_backend.InventoryClass
         public async Task<IEnumerable<item_master>> GetAllItems(string tenantcode)
         {
             using IDbConnection db = new NpgsqlConnection(con);
-            return await db.QueryAsync<item_master>(@"
-                SELECT * FROM public.item_master
-                WHERE deleted = false
-                  AND tenantcode = @tenantcode
-                ORDER BY itemcode DESC;",
-                new { tenantcode });
+
+            var b = new NpgsqlConnectionStringBuilder(con);
+
+
+            var items = (await db.QueryAsync<item_master>(@"
+        SELECT * FROM public.item_master
+        WHERE deleted = false
+          AND tenantcode = @tenantcode
+        ORDER BY itemcode DESC;",
+                new { tenantcode })).ToList();
+
+            return items;
         }
 
         public async Task<item_master?> GetItemByCode(long itemcode, string tenantcode)
@@ -4394,12 +4399,18 @@ WHERE stockcode=@stockcode;";
                 throw new Exception("Purchase return failed: " + ex.Message);
             }
         }
+        private class BillDiscountInfo
+        {
+            public decimal masterdiscount { get; set; }
+            public decimal linediscounttotal { get; set; }
+            public decimal totalqty { get; set; }
+        }
+
         public async Task<List<long>> InsertSalesReturn(sales_return_request request)
         {
             if (request.items == null || !request.items.Any())
                 throw new Exception("At least one return item is required.");
 
-            // AFTER
             // ── Cash counter is OPTIONAL. Validate the shift only when both are sent ──
             string? cnttid = null;
             if (request.bh_code > 0 && request.cntcode > 0)
@@ -4411,7 +4422,8 @@ WHERE stockcode=@stockcode;";
                 cnttid = tid;
             }
 
-            string paymode = string.IsNullOrWhiteSpace(request.paymentmode) ? "CASH" : request.paymentmode.Trim().ToUpperInvariant();
+            string paymode = string.IsNullOrWhiteSpace(request.paymentmode)
+                ? "CASH" : request.paymentmode.Trim().ToUpperInvariant();
 
             using IDbConnection db = new NpgsqlConnection(con);
             db.Open();
@@ -4419,6 +4431,9 @@ WHERE stockcode=@stockcode;";
             using var transaction = db.BeginTransaction();
             var returncodes = new List<long>();
             decimal totalAmount = 0;
+
+            // bill-level discount info, loaded once per bill
+            var billInfoCache = new Dictionary<long, BillDiscountInfo>();
 
             try
             {
@@ -4430,9 +4445,7 @@ WHERE stockcode=@stockcode;";
                     decimal packsize = item.packsize > 0 ? item.packsize : 1m;
                     decimal totalqty = item.returnqty * packsize;
 
-                    // ==========================
-                    // 1) Lock the ORIGINAL sale line (also joins the bill to make sure it is not deleted)
-                    // ==========================
+                    // 1) Lock the ORIGINAL sale line
                     var detail = await db.QueryFirstOrDefaultAsync<sales_detail>(@"
 SELECT
     sd.salesdetailcode, sd.salescode, sd.itemcode, sd.quantity, sd.freequantity, sd.uomcode, sd.rate,
@@ -4455,21 +4468,15 @@ FOR UPDATE OF sd;",
                     if (detail.salescode != item.salescode || detail.itemcode != item.itemcode)
                         throw new Exception($"Sales detail {item.salesdetailcode} does not match the given bill / item.");
 
-                    // ==========================
-                    // 2) Validate against what was SOLD minus what was already RETURNED
-                    //    (NOT against current stock — a return adds stock back)
-                    // ==========================
+                    // 2) Validate against sold minus already returned
                     decimal returnable = detail.quantity - detail.returnedqty;
-
                     if (totalqty > returnable)
                         throw new Exception(
                             $"Cannot return {totalqty} for item {detail.itemcode}; " +
                             $"sold {detail.quantity}, already returned {detail.returnedqty}, " +
                             $"only {returnable} can be returned.");
 
-                    // ==========================
-                    // 3) Find the stock row the sale was taken from (batch optional, same as InsertSales)
-                    // ==========================
+                    // 3) Find the stock row the sale was taken from
                     long? warehouse = detail.warehousecode ?? item.warehousecode;
 
                     var stock = await db.QueryFirstOrDefaultAsync<stock_master>(@"
@@ -4495,20 +4502,53 @@ FOR UPDATE;",
                         throw new Exception(
                             $"Stock not found for item {detail.itemcode}, batch {(string.IsNullOrEmpty(detail.batchno) ? "(none)" : detail.batchno)}");
 
-                    decimal amount = totalqty * detail.rate;
+                    // ==========================================================
+                    // 4) AMOUNT CALCULATION WITH DISCOUNT (backend only)
+                    // ==========================================================
+                    if (!billInfoCache.TryGetValue(detail.salescode, out var bill))
+                    {
+                        bill = await db.QueryFirstOrDefaultAsync<BillDiscountInfo>(@"
+SELECT COALESCE(sm.discountamount, 0)        AS masterdiscount,
+       COALESCE(SUM(sd.discountamount), 0)   AS linediscounttotal,
+       COALESCE(SUM(sd.quantity), 0)         AS totalqty
+FROM public.sales_master sm
+JOIN public.sales_detail sd
+  ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode
+WHERE sm.salescode = @salescode
+  AND sm.tenantcode = @tenantcode
+GROUP BY sm.discountamount;",
+                            new { detail.salescode, request.tenantcode }, transaction)
+                            ?? new BillDiscountInfo();
 
-                    // ==========================
-                    // 4) Update sales_detail.returnedqty
-                    // ==========================
+                        billInfoCache[detail.salescode] = bill;
+                    }
+
+                    // overall (bill-level) discount = master discount minus what is already in the line discounts
+                    decimal billLevelDiscount = Math.Max(bill.masterdiscount - bill.linediscounttotal, 0m);
+
+                    // per-unit discounts
+                    decimal lineDiscPerUnit = detail.quantity > 0 ? detail.discountamount / detail.quantity : 0m;
+
+                    // spread by number of items bought.
+                    // To spread by item value instead, use:
+                    //   billDiscPerUnit = (billLevelDiscount * (detail.rate) / sum(rate*qty of bill))
+                    decimal billDiscPerUnit = bill.totalqty > 0 ? billLevelDiscount / bill.totalqty : 0m;
+
+                    decimal gross = Math.Round(totalqty * detail.rate, 2);
+                    decimal lineDisc = Math.Round(lineDiscPerUnit * totalqty, 2);
+                    decimal billDisc = Math.Round(billDiscPerUnit * totalqty, 2);
+
+                    decimal discount = Math.Min(lineDisc + billDisc, gross);   // never more than gross
+                    decimal amount = gross - discount;                          // NET refundable amount
+
+                    // 5) Update sales_detail.returnedqty
                     await db.ExecuteAsync(@"
 UPDATE public.sales_detail
 SET returnedqty = COALESCE(returnedqty,0) + @totalqty
 WHERE salesdetailcode = @salesdetailcode;",
                         new { totalqty, item.salesdetailcode }, transaction);
 
-                    // ==========================
-                    // 5) Put the goods back into stock
-                    // ==========================
+                    // 6) Put the goods back into stock
                     await db.ExecuteAsync(@"
 UPDATE public.stock_master
 SET soldqty      = GREATEST(COALESCE(soldqty,0) - @totalqty, 0),
@@ -4518,14 +4558,13 @@ SET soldqty      = GREATEST(COALESCE(soldqty,0) - @totalqty, 0),
 WHERE stockcode = @stockcode;",
                         new { totalqty, stockcode = stock.stockcode }, transaction);
 
-                    // ==========================
-                    // 6) Insert the return record
-                    // ==========================
+                    // 7) Insert the return record (with discount details)
                     long returncode = await db.ExecuteScalarAsync<long>(@"
 INSERT INTO public.sales_return_master
 (
     salesdetailcode, salescode, itemcode, customercode, batchno,
-    returnqty, packsize, totalqty, rate, amount,
+    returnqty, packsize, totalqty, rate,
+    grossamount, linediscountamount, billdiscountamount, discountamount, amount,
     warehousecode, remarks,
     bh_code, cntcode, cnttid, paymentmode, referenceno, refundamount,
     isactive, deleted, createddate, usercode, tenantcode
@@ -4533,7 +4572,8 @@ INSERT INTO public.sales_return_master
 VALUES
 (
     @salesdetailcode, @salescode, @itemcode, @customercode, @batchno,
-    @returnqty, @packsize, @totalqty, @rate, @amount,
+    @returnqty, @packsize, @totalqty, @rate,
+    @grossamount, @linediscountamount, @billdiscountamount, @discountamount, @amount,
     @warehousecode, @remarks,
     @bh_code, @cntcode, @cnttid, @paymentmode, @referenceno, @amount,
     true, false, CURRENT_TIMESTAMP, @usercode, @tenantcode
@@ -4550,6 +4590,10 @@ RETURNING salesreturncode;",
                             packsize,
                             totalqty,
                             rate = detail.rate,
+                            grossamount = gross,
+                            linediscountamount = lineDisc,
+                            billdiscountamount = billDisc,
+                            discountamount = discount,
                             amount,
                             warehousecode = warehouse,
                             remarks = item.remarks ?? request.remarks,
@@ -4565,11 +4609,10 @@ RETURNING salesreturncode;",
                     returncodes.Add(returncode);
                     totalAmount += amount;
 
-                    // keep item master MRP in sync (stock changed)
                     await RefreshItemMasterPrice(db, transaction, detail.itemcode, request.tenantcode!);
                 }
 
-                // ── Amount refunded (defaults to the full return amount) ──
+                // ── Amount refunded (defaults to the full NET return amount) ──
                 decimal refund = Math.Round(request.refundamount ?? totalAmount, 2);
                 if (refund < 0 || refund > totalAmount + 0.01m)
                     throw new Exception($"Refund amount ({refund}) cannot be more than the return amount ({totalAmount}).");
@@ -4578,18 +4621,17 @@ RETURNING salesreturncode;",
                 {
                     decimal ratio = refund / totalAmount;
                     await db.ExecuteAsync(@"
-        UPDATE public.sales_return_master
-        SET refundamount = ROUND(amount * @ratio, 2)
-        WHERE salesreturncode = ANY(@codes);",
+UPDATE public.sales_return_master
+SET refundamount = ROUND(amount * @ratio, 2)
+WHERE salesreturncode = ANY(@codes);",
                         new { ratio, codes = returncodes.ToArray() }, transaction);
 
-                    // put any rounding difference on the last line so the total matches exactly
                     decimal sumNow = await db.ExecuteScalarAsync<decimal>(
                         "SELECT COALESCE(SUM(refundamount),0) FROM public.sales_return_master WHERE salesreturncode = ANY(@codes);",
                         new { codes = returncodes.ToArray() }, transaction);
                     await db.ExecuteAsync(@"
-        UPDATE public.sales_return_master SET refundamount = refundamount + @diff
-        WHERE salesreturncode = @last;",
+UPDATE public.sales_return_master SET refundamount = refundamount + @diff
+WHERE salesreturncode = @last;",
                         new { diff = refund - sumNow, last = returncodes.Last() }, transaction);
                 }
 
@@ -7198,6 +7240,10 @@ stock_transfer_partial_reject_request request)
                     packsize,
                     totalqty,
                     rate,
+                    grossamount,
+                    linediscountamount,
+                    billdiscountamount,
+                    discountamount,
                     amount,
                     warehousecode,
                     remarks,
@@ -11065,7 +11111,7 @@ AND COALESCE(billed_status, false) = false",
 
                 var updated = await db.QueryFirstAsync<sales_return_master>(@"
             SELECT salesreturncode, salesdetailcode, salescode, itemcode, customercode, batchno,
-                   returnqty, packsize, totalqty, rate, amount, warehousecode, remarks,
+                   returnqty, packsize, totalqty, rate, grossamount, linediscountamount, billdiscountamount, discountamount, amount, warehousecode, remarks,
                    bh_code, cntcode, cnttid, paymentmode, referenceno, refundamount,
                    isactive, deleted, createddate, usercode, tenantcode
             FROM public.sales_return_master

@@ -943,7 +943,11 @@ public long? customercode { get; set; }
 
         public decimal rate { get; set; }
 
-        public decimal amount { get; set; }
+        public decimal grossamount { get; set; }         // totalqty * rate
+        public decimal linediscountamount { get; set; }  // item-level discount share
+        public decimal billdiscountamount { get; set; }  // overall bill discount share
+        public decimal discountamount { get; set; }      // line + bill discount
+        public decimal amount { get; set; }              // NET = gross - discount
 
         public long? warehousecode { get; set; }
 
