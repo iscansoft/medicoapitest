@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using medico_backend.Model;
 using Medico_Backend.Model;
 using Npgsql;
@@ -14,7 +14,8 @@ namespace Medico_Backend.Class
         // Explicit columns instead of SELECT * (faster, safer when table changes)
         private const string Columns = @"advise_id, dcode, amount, pmc1, pmc2, pmc3,
                                          pmc1_amount, pmc2_amount, pmc3_amount,
-                                         deleted, tenant_code, usercode";
+                                         deleted, tenant_code, usercode,
+                                         entereddate, ibsdate";
 
         public DoctorCashAdviceClass(IConfiguration configuration, ILogger<DoctorCashAdviceClass> logger)
         {
@@ -31,6 +32,8 @@ namespace Medico_Backend.Class
             try
             {
                 data.tenant_code = tenant_code;
+                data.entereddate = DateTime.UtcNow;
+                data.ibsdate = DateTime.UtcNow;
                 data.deleted = false;
 
                 const string sql = @"
@@ -38,13 +41,15 @@ namespace Medico_Backend.Class
                     (
                         dcode, amount, pmc1, pmc2, pmc3,
                         pmc1_amount, pmc2_amount, pmc3_amount,
-                        deleted, tenant_code, usercode
+                        deleted, tenant_code, usercode,
+                        entereddate, ibsdate
                     )
                     VALUES
                     (
                         @dcode, @amount, @pmc1, @pmc2, @pmc3,
                         @pmc1_amount, @pmc2_amount, @pmc3_amount,
-                        @deleted, @tenant_code, @usercode
+                        @deleted, @tenant_code, @usercode,
+                        @entereddate, @ibsdate
                     )
                     RETURNING advise_id;";
 
@@ -78,6 +83,7 @@ namespace Medico_Backend.Class
             try
             {
                 data.tenant_code = tenant_code;
+                data.ibsdate = DateTime.UtcNow;
 
                 const string sql = @"
                     UPDATE doctor_cash_advice
@@ -90,7 +96,8 @@ namespace Medico_Backend.Class
                         pmc1_amount  = @pmc1_amount,
                         pmc2_amount  = @pmc2_amount,
                         pmc3_amount  = @pmc3_amount,
-                        usercode     = @usercode
+                        usercode     = @usercode,
+                        ibsdate      = @ibsdate
                     WHERE advise_id   = @advise_id
                       AND tenant_code = @tenant_code
                       AND deleted     = false;";
