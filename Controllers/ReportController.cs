@@ -470,12 +470,20 @@ namespace medico_backend.Controllers
         }
 
         [HttpGet("stock-report")]
-        public async Task<IActionResult> GetStockReport([FromQuery] string? warehousecode, [FromQuery] DateTime? date, [FromQuery] DateTime? fromdate, [FromQuery] DateTime? todate, [FromQuery] long? itemcode, [FromQuery] string? search)
+        public async Task<IActionResult> GetStockReport(
+            [FromQuery] string? warehousecode,
+            [FromQuery] DateTime? date,
+            [FromQuery] DateTime? fromdate,
+            [FromQuery] DateTime? todate,
+            [FromQuery] long? itemcode,
+            [FromQuery] string? search,
+            [FromQuery] long? categorycode = null,
+            [FromQuery] bool? categorywise = null)
         {
             if (string.IsNullOrWhiteSpace(T))
                 return BadRequest(new { success = false, message = "tenant_code header required" });
 
-            var res = await _reportClass.StockReportPDF(T, warehousecode, date, fromdate, todate, itemcode, search);
+            var res = await _reportClass.StockReportPDF(T, warehousecode, date, fromdate, todate, itemcode, search, categorycode, categorywise);
             return Ok(res);
         }
 
@@ -883,6 +891,51 @@ namespace medico_backend.Controllers
             {
                 var bytes = Convert.FromBase64String(pdfBase64);
                 return File(bytes, "application/pdf", $"PurchaseSummary_{fromdate:yyyyMMdd}_{todate:yyyyMMdd}.pdf");
+            }
+
+            return Ok(pdfBase64);
+        }
+
+        [HttpGet("getsupplierpurchasereport")]
+        public async Task<IActionResult> GetSupplierPurchaseReport(
+            [FromQuery] DateTime fromdate,
+            [FromQuery] DateTime todate,
+            [FromQuery] long? vendorcode = null,
+            [FromQuery] string? vendorname = null,
+            [FromQuery] string? vendor = null,
+            [FromQuery] bool detailed = false,
+            [FromQuery] bool? detailedBreakup = null,
+            [FromQuery] string? reportmode = null,
+            [FromQuery] string? datefiltertype = "billdate",
+            [FromQuery] string? format = "base64")
+        {
+            if (string.IsNullOrWhiteSpace(T))
+                return BadRequest(new { success = false, message = "tenant_code header required" });
+
+            bool isDetailed = detailed
+                || (detailedBreakup ?? false)
+                || string.Equals(reportmode, "itemwise", StringComparison.OrdinalIgnoreCase);
+
+            string? resolvedVendorName = !string.IsNullOrWhiteSpace(vendorname) ? vendorname : vendor;
+
+            if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                var data = await _reportClass.GetSupplierPurchaseReportDataAsync(
+                    fromdate, todate, T, vendorcode, resolvedVendorName, isDetailed, datefiltertype);
+                return Ok(new { Status = "Success", Data = data });
+            }
+
+            var pdfBase64 = await _reportClass.SupplierPurchaseReportPDF(
+                fromdate, todate, T, vendorcode, resolvedVendorName, isDetailed, datefiltertype);
+
+            if (string.IsNullOrWhiteSpace(pdfBase64))
+                return NotFound(new { Status = "Failed", Message = "Failed to generate Supplier Purchase Report PDF." });
+
+            if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                var bytes = Convert.FromBase64String(pdfBase64);
+                return File(bytes, "application/pdf", $"SupplierPurchaseReport_{fromdate:yyyyMMdd}_{todate:yyyyMMdd}.pdf");
             }
 
             return Ok(pdfBase64);

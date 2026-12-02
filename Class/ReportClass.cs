@@ -13066,29 +13066,44 @@ WHERE lrd.requestguid::text = @requestguid::text
             DateTime? fromdate = null,
             DateTime? todate = null,
             long? itemcode = null,
-            string? search = null)
+            string? search = null,
+            long? categorycode = null,
+            bool? categorywise = null)
         {
             try
             {
                 string inventoryConn = _config.GetConnectionString("inventory_conn");
                 List<StockReportModel> stockList;
 
+                bool isCategoryWise = categorywise
+                    ?? (string.Equals(tenant_code?.Trim(), "0033", StringComparison.OrdinalIgnoreCase) || categorycode.HasValue);
+
                 DateTime effectiveFrom = fromdate?.Date ?? date?.Date ?? DateTime.Today;
                 DateTime effectiveTo = (todate ?? date ?? DateTime.Today).Date.AddDays(1).AddSeconds(-1);
 
+                string orderByClause = isCategoryWise
+                    ? "im.categoryname, im.itemname, sb.batchno"
+                    : "im.itemname, sb.batchno";
+
                 using (IDbConnection dbInv = new NpgsqlConnection(inventoryConn))
                 {
-                    string sqlStock = @"
+                    string sqlStock = $@"
                         WITH item_filtered AS (
                             SELECT 
                                 im.itemcode,
                                 im.itemname,
+                                im.categorycode,
+                                COALESCE(NULLIF(cm.categoryname, ''), 'General') AS categoryname,
                                 COALESCE(im.purchaserate, 0) AS purchaserate,
                                 COALESCE(im.salesrate, 0) AS salesrate
                             FROM public.item_master im
+                            LEFT JOIN public.category_master cm
+                                   ON cm.categorycode = im.categorycode
+                                  AND (cm.tenantcode = im.tenantcode OR cm.tenantcode IS NULL)
                             WHERE im.tenantcode = @tenant_code
                               AND COALESCE(im.deleted, false) = false
                               AND (@itemcode IS NULL OR im.itemcode = @itemcode)
+                              AND (@categorycode IS NULL OR im.categorycode = @categorycode)
                               AND (@search IS NULL OR LOWER(im.itemname) LIKE @search)
                         ),
                         stock_base AS (
@@ -13167,6 +13182,8 @@ WHERE lrd.requestguid::text = @requestguid::text
                             sb.stockcode,
                             sb.itemcode,
                             im.itemname,
+                            im.categorycode,
+                            im.categoryname,
                             sb.batchno,
                             sb.expirydate,
                             COALESCE(sb.warehousename, 'Main Store') AS warehousename,
@@ -13188,7 +13205,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                             OR COALESCE(curr_s.period_qty, 0) != 0
                             OR sb.current_closing != 0
                         )
-                        ORDER BY im.itemname, sb.batchno;";
+                        ORDER BY {orderByClause};";
 
                     string? searchPattern = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim().ToLower()}%";
                     stockList = (await dbInv.QueryAsync<StockReportModel>(sqlStock, new
@@ -13198,6 +13215,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                         fromdate = effectiveFrom,
                         todate = effectiveTo,
                         itemcode,
+                        categorycode,
                         search = searchPattern
                     })).ToList();
                 }
@@ -13264,10 +13282,13 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                     CompanyEmail = (string?)(companyInfo?.contact_email),
 
-                    reporttype = "Product Stock & Sales Movement Report",
+                    reporttype = isCategoryWise ? "Category-Wise Product Stock & Sales Movement Report" : "Product Stock & Sales Movement Report",
                     asofdate = date ?? todate ?? DateTime.Today,
                     fromdate = effectiveFrom,
-                    todate = effectiveTo
+                    todate = effectiveTo,
+                    categorycode = categorycode,
+                    categorywise = isCategoryWise,
+                    tenant_code = tenant_code
 
                 };
 
@@ -15934,7 +15955,8 @@ WHERE lrd.requestguid::text = @requestguid::text
 
             string sqlSummary = $@"
                 SELECT
-                    {groupExpression}::timestamp AS date,
+                    pm.vendorcode,
+                    COALESCE(vm.vendorname, 'Supplier') AS vendorname,
                     COUNT(DISTINCT pm.purchasecode) AS billed,
                     COALESCE(SUM(COALESCE(pm.grossamount, 0)), 0) AS grossamount,
                     COALESCE(SUM(
@@ -15944,6 +15966,18 @@ WHERE lrd.requestguid::text = @requestguid::text
                         END
                     ), 0) AS discount,
                     COALESCE(SUM(COALESCE(pm.taxamount, 0)), 0) AS taxamount,
+                    COALESCE(SUM(
+                        CASE
+                            WHEN LOWER(COALESCE(pm.paymentstatus, '')) = 'paid' THEN COALESCE(pm.netamount, 0)
+                            ELSE 0
+                        END
+                    ), 0) AS paidamount,
+                    COALESCE(SUM(
+                        CASE
+                            WHEN LOWER(COALESCE(pm.paymentstatus, '')) = 'paid' THEN 0
+                            ELSE COALESCE(pm.netamount, 0)
+                        END
+                    ), 0) AS balanceamount,
                     COALESCE(SUM(COALESCE(pm.netamount, 0)), 0) AS netamount
                 FROM public.purchase_master pm
                 LEFT JOIN public.vendor_master vm
@@ -15973,77 +16007,12 @@ WHERE lrd.requestguid::text = @requestguid::text
                      OR LOWER(COALESCE(vm.shortname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
                      OR pm.vendorcode::text = TRIM(@vendorname::text)
                   )
-                GROUP BY {groupExpression}
-                ORDER BY date ASC;";
+                GROUP BY pm.vendorcode, COALESCE(vm.vendorname, 'Supplier')
+                ORDER BY vendorname ASC;";
 
             var summaryRows = (await dbInv.QueryAsync<PurchaseSummaryModel>(
                 sqlSummary,
                 new { fromdate = fromdate.Date, todate = todate.Date, tenant_code, vendorcode, vendorname })).ToList();
-
-            if (detailed && summaryRows.Count > 0)
-            {
-                string sqlDetails = $@"
-                    SELECT
-                        {groupExpression}::timestamp AS perioddate,
-                        pm.purchasecode,
-                        pm.billno,
-                        pm.billdate::timestamp AS billdate,
-                        pm.invoiceno,
-                        pm.invoicedate::timestamp AS invoicedate,
-                        pm.vendorcode,
-                        COALESCE(vm.vendorname, 'Supplier') AS vendorname,
-                        COALESCE(pm.grossamount, 0) AS grossamount,
-                        COALESCE(pm.overalldiscount, 0) AS overalldiscount,
-                        CASE
-                            WHEN COALESCE(pm.discountamount, 0) > 0 THEN pm.discountamount
-                            ELSE COALESCE(pd_agg.itemdiscountamount, 0)
-                        END AS discountamount,
-                        COALESCE(pm.taxamount, 0) AS taxamount,
-                        COALESCE(pm.netamount, 0) AS netamount
-                    FROM public.purchase_master pm
-                    LEFT JOIN public.vendor_master vm
-                           ON vm.vendorcode = pm.vendorcode
-                          AND vm.tenantcode = pm.tenantcode
-                    LEFT JOIN (
-                        SELECT
-                            pd.purchasecode,
-                            pd.tenantcode,
-                            COALESCE(SUM(COALESCE(pd.discountamount, 0)), 0) AS itemdiscountamount
-                        FROM public.purchase_detail pd
-                        WHERE pd.tenantcode = @tenant_code
-                        GROUP BY pd.purchasecode, pd.tenantcode
-                    ) pd_agg
-                           ON pd_agg.purchasecode = pm.purchasecode
-                          AND pd_agg.tenantcode = pm.tenantcode
-                    WHERE COALESCE(pm.deleted, false) = false
-                      AND COALESCE(pm.isdraft, false) = false
-                      AND pm.tenantcode = @tenant_code
-                      AND {dateExpr} >= @fromdate
-                      AND {dateExpr} < @todate + INTERVAL '1 day'
-                      AND (@vendorcode::bigint IS NULL OR pm.vendorcode = @vendorcode::bigint)
-                      AND (
-                            @vendorname::text IS NULL
-                         OR TRIM(@vendorname::text) = ''
-                         OR LOWER(COALESCE(vm.vendorname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
-                         OR LOWER(COALESCE(vm.shortname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
-                         OR pm.vendorcode::text = TRIM(@vendorname::text)
-                      )
-                    ORDER BY perioddate ASC, pm.purchasecode ASC;";
-
-                var detailRows = (await dbInv.QueryAsync<PurchaseSummaryDetailModel>(
-                    sqlDetails,
-                    new { fromdate = fromdate.Date, todate = todate.Date, tenant_code, vendorcode, vendorname })).ToList();
-
-                var detailMap = detailRows
-                    .GroupBy(d => d.perioddate)
-                    .ToDictionary(g => g.Key, g => g.ToList());
-
-                foreach (var row in summaryRows)
-                {
-                    if (detailMap.TryGetValue(row.date, out var details))
-                        row.details = details;
-                }
-            }
 
             return summaryRows;
         }
@@ -16082,6 +16051,208 @@ WHERE lrd.requestguid::text = @requestguid::text
             };
 
             return await PostReportToServerAsync("/api/summary/purchase-summary", payload);
+        }
+
+        public async Task<List<SupplierPurchaseGroupModel>> GetSupplierPurchaseReportDataAsync(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            long? vendorcode = null,
+            string? vendorname = null,
+            bool detailed = false,
+            string? datefiltertype = "billdate")
+        {
+            string inventoryConn = _config.GetConnectionString("inventory_conn") ?? "";
+            string dateExpr = GetPurchaseDateExpression(datefiltertype);
+
+            using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
+
+            string sqlBills = $@"
+                SELECT
+                    pm.purchasecode,
+                    pm.billno AS grnno,
+                    pm.billdate::timestamp AS grndate,
+                    pm.invoiceno,
+                    pm.invoicedate::timestamp AS invoicedate,
+                    pm.vendorcode,
+                    COALESCE(vm.vendorname, 'Supplier') AS vendorname,
+                    COALESCE(vm.phonenumber, '') AS vendorphone,
+                    COALESCE(vm.gstnumber, '') AS vendorgst,
+                    COALESCE(pm.netamount, 0) AS totalamount,
+                    CASE
+                        WHEN COALESCE(pm.discountamount, 0) > 0 THEN pm.discountamount
+                        ELSE COALESCE(pd_agg.itemdiscountamount, 0)
+                    END AS discount,
+                    CASE
+                        WHEN LOWER(COALESCE(pm.paymentstatus, '')) = 'paid' THEN COALESCE(pm.netamount, 0)
+                        ELSE 0
+                    END AS paidamount,
+                    CASE
+                        WHEN LOWER(COALESCE(pm.paymentstatus, '')) = 'paid' THEN 0
+                        ELSE COALESCE(pm.netamount, 0)
+                    END AS balanceamount,
+                    LOWER(COALESCE(pm.paymentstatus, '')) = 'paid' AS ispaid
+                FROM public.purchase_master pm
+                LEFT JOIN public.vendor_master vm
+                       ON vm.vendorcode = pm.vendorcode
+                      AND vm.tenantcode = pm.tenantcode
+                LEFT JOIN (
+                    SELECT
+                        pd.purchasecode,
+                        pd.tenantcode,
+                        COALESCE(SUM(COALESCE(pd.discountamount, 0)), 0) AS itemdiscountamount
+                    FROM public.purchase_detail pd
+                    WHERE pd.tenantcode = @tenant_code
+                    GROUP BY pd.purchasecode, pd.tenantcode
+                ) pd_agg
+                       ON pd_agg.purchasecode = pm.purchasecode
+                      AND pd_agg.tenantcode = pm.tenantcode
+                WHERE COALESCE(pm.deleted, false) = false
+                  AND COALESCE(pm.isdraft, false) = false
+                  AND pm.tenantcode = @tenant_code
+                  AND {dateExpr} >= @fromdate
+                  AND {dateExpr} < @todate + INTERVAL '1 day'
+                  AND (@vendorcode::bigint IS NULL OR pm.vendorcode = @vendorcode::bigint)
+                  AND (
+                        @vendorname::text IS NULL
+                     OR TRIM(@vendorname::text) = ''
+                     OR LOWER(COALESCE(vm.vendorname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                     OR LOWER(COALESCE(vm.shortname, '')) LIKE '%' || LOWER(TRIM(@vendorname::text)) || '%'
+                     OR pm.vendorcode::text = TRIM(@vendorname::text)
+                  )
+                ORDER BY vendorname ASC, {dateExpr} ASC, pm.purchasecode ASC;";
+
+            var rawBills = (await dbInv.QueryAsync<dynamic>(
+                sqlBills,
+                new { fromdate = fromdate.Date, todate = todate.Date, tenant_code, vendorcode, vendorname })).ToList();
+
+            var billMap = new Dictionary<long, SupplierPurchaseBillRow>();
+            var groupDict = new Dictionary<(long? vendorcode, string vendorname), SupplierPurchaseGroupModel>();
+
+            foreach (var r in rawBills)
+            {
+                long? vCode = r.vendorcode;
+                string vName = (string)(r.vendorname ?? "Supplier");
+                var key = (vCode, vName);
+
+                if (!groupDict.TryGetValue(key, out var group))
+                {
+                    group = new SupplierPurchaseGroupModel
+                    {
+                        vendorcode = vCode,
+                        vendorname = vName,
+                        vendorphone = (string?)r.vendorphone,
+                        vendorgst = (string?)r.vendorgst
+                    };
+                    groupDict[key] = group;
+                }
+
+                var bill = new SupplierPurchaseBillRow
+                {
+                    purchasecode = (long)r.purchasecode,
+                    grnno = (string?)r.grnno,
+                    grndate = (DateTime?)r.grndate,
+                    invoiceno = (string?)r.invoiceno,
+                    invoicedate = (DateTime?)r.invoicedate,
+                    totalamount = (decimal)r.totalamount,
+                    discount = (decimal)r.discount,
+                    paidamount = (decimal)r.paidamount,
+                    balanceamount = (decimal)r.balanceamount
+                };
+                group.bills.Add(bill);
+                billMap[bill.purchasecode] = bill;
+            }
+
+            if (detailed && billMap.Count > 0)
+            {
+                var purchaseCodes = billMap.Keys.ToArray();
+                const string sqlItems = @"
+                    SELECT
+                        pd.purchasecode,
+                        pd.itemcode,
+                        COALESCE(im.itemname, 'Item #' || pd.itemcode::text) AS itemname,
+                        pd.batchno,
+                        pd.expirydate::timestamp AS expirydate,
+                        COALESCE(pd.totalamount, pd.amount, 0) AS amount,
+                        COALESCE(pd.discountamount, 0) AS discount,
+                        CASE
+                            WHEN LOWER(COALESCE(pm.paymentstatus, '')) = 'paid' THEN COALESCE(pd.totalamount, pd.amount, 0)
+                            ELSE 0
+                        END AS paidamount,
+                        CASE
+                            WHEN LOWER(COALESCE(pm.paymentstatus, '')) = 'paid' THEN 0
+                            ELSE COALESCE(pd.totalamount, pd.amount, 0)
+                        END AS balanceamount
+                    FROM public.purchase_detail pd
+                    JOIN public.purchase_master pm
+                      ON pm.purchasecode = pd.purchasecode
+                     AND pm.tenantcode = pd.tenantcode
+                    LEFT JOIN public.item_master im
+                           ON im.itemcode = pd.itemcode
+                          AND im.tenantcode = pd.tenantcode
+                    WHERE (pd.tenantcode = @tenant_code OR pd.tenantcode IS NULL)
+                      AND pd.purchasecode = ANY(@purchaseCodes)
+                    ORDER BY pd.purchasecode ASC, pd.purchasedetailcode ASC;";
+
+                var rawItems = (await dbInv.QueryAsync<dynamic>(
+                    sqlItems,
+                    new { tenant_code, purchaseCodes })).ToList();
+
+                foreach (var it in rawItems)
+                {
+                    long pCode = (long)it.purchasecode;
+                    if (billMap.TryGetValue(pCode, out var bill))
+                    {
+                        bill.items.Add(new SupplierPurchaseItemRow
+                        {
+                            itemcode = (long)it.itemcode,
+                            itemname = (string?)it.itemname,
+                            batchno = (string?)it.batchno,
+                            expirydate = (DateTime?)it.expirydate,
+                            amount = (decimal)it.amount,
+                            discount = (decimal)it.discount,
+                            paidamount = (decimal)it.paidamount,
+                            balanceamount = (decimal)it.balanceamount
+                        });
+                    }
+                }
+            }
+
+            return groupDict.Values.ToList();
+        }
+
+        public async Task<string?> SupplierPurchaseReportPDF(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            long? vendorcode = null,
+            string? vendorname = null,
+            bool detailed = false,
+            string? datefiltertype = "billdate")
+        {
+            var suppliers = await GetSupplierPurchaseReportDataAsync(
+                fromdate, todate, tenant_code, vendorcode, vendorname, detailed, datefiltertype);
+
+            var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenant_code);
+
+            var payload = new SupplierPurchaseReportRequest
+            {
+                suppliers = suppliers,
+                LogoImage = logoImage,
+                CompanyName = companyInfo?.legal_name,
+                CompanyAddress = companyInfo?.address_line1,
+                CompanyContactNo = companyInfo?.contact_number,
+                CompanyEmail = companyInfo?.contact_email,
+                fromdate = fromdate,
+                todate = todate,
+                vendorcode = vendorcode,
+                vendorname = vendorname,
+                detailed = detailed,
+                datefiltertype = datefiltertype,
+                tenant_code = tenant_code
+            };
+
+            return await PostReportToServerAsync("/api/summary/supplier-purchase-report", payload);
         }
     
     }
