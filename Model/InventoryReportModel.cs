@@ -8,6 +8,8 @@ namespace medico_backend.Model
         public long stockcode { get; set; }
         public long itemcode { get; set; }
         public string? itemname { get; set; }
+        public long? categorycode { get; set; }
+        public string? categoryname { get; set; }
         public string? batchno { get; set; }
         public DateTime? expirydate { get; set; }
         public string? warehousename { get; set; }
@@ -32,6 +34,9 @@ namespace medico_backend.Model
         public DateTime? asofdate { get; set; }
         public DateTime? fromdate { get; set; }
         public DateTime? todate { get; set; }
+        public long? categorycode { get; set; }
+        public bool categorywise { get; set; }
+        public string? tenant_code { get; set; }
     }
 
     public class SalesReportModel
@@ -224,12 +229,69 @@ namespace medico_backend.Model
     public class PurchaseSummaryModel
     {
         public DateTime date { get; set; }
+        public long? vendorcode { get; set; }
+        public string? vendorname { get; set; }
         public long billed { get; set; }
         public decimal grossamount { get; set; }
         public decimal discount { get; set; }
         public decimal taxamount { get; set; }
+        public decimal paidamount { get; set; }
+        public decimal balanceamount { get; set; }
         public decimal netamount { get; set; }
         public List<PurchaseSummaryDetailModel> details { get; set; } = new();
+    }
+
+    public class SupplierPurchaseItemRow
+    {
+        public long itemcode { get; set; }
+        public string? itemname { get; set; }
+        public string? batchno { get; set; }
+        public DateTime? expirydate { get; set; }
+        public decimal amount { get; set; }
+        public decimal discount { get; set; }
+        public decimal paidamount { get; set; }
+        public decimal balanceamount { get; set; }
+    }
+
+    public class SupplierPurchaseBillRow
+    {
+        public long purchasecode { get; set; }
+        public string? grnno { get; set; }
+        public DateTime? grndate { get; set; }
+        public string? invoiceno { get; set; }
+        public DateTime? invoicedate { get; set; }
+        public decimal totalamount { get; set; }
+        public decimal discount { get; set; }
+        public decimal paidamount { get; set; }
+        public decimal balanceamount { get; set; }
+        public List<SupplierPurchaseItemRow> items { get; set; } = new();
+    }
+
+    public class SupplierPurchaseGroupModel
+    {
+        public long? vendorcode { get; set; }
+        public string? vendorname { get; set; }
+        public string? vendorphone { get; set; }
+        public string? vendorgst { get; set; }
+        public List<SupplierPurchaseBillRow> bills { get; set; } = new();
+    }
+
+    public class SupplierPurchaseReportRequest
+    {
+        public IList<SupplierPurchaseGroupModel>? suppliers { get; set; }
+        public byte[]? LogoImage { get; set; }
+        public string? BranchName { get; set; }
+        public string? CompanyName { get; set; }
+        public string? CompanyAddress { get; set; }
+        public string? CompanyContactNo { get; set; }
+        public string? CompanyEmail { get; set; }
+        public DateTime? fromdate { get; set; }
+        public DateTime? todate { get; set; }
+        public long? vendorcode { get; set; }
+        public string? vendorname { get; set; }
+        public bool detailed { get; set; }
+        public string? datefiltertype { get; set; }
+        public string? tenant_code { get; set; }
     }
 
     public class PurchaseSummaryRequest
