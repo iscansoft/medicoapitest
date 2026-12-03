@@ -13082,129 +13082,46 @@ WHERE lrd.requestguid::text = @requestguid::text
                 DateTime effectiveTo = (todate ?? date ?? DateTime.Today).Date.AddDays(1).AddSeconds(-1);
 
                 string orderByClause = isCategoryWise
-                    ? "im.categoryname, im.itemname, sb.batchno"
-                    : "im.itemname, sb.batchno";
+                    ? "COALESCE(NULLIF(cm.categoryname, ''), 'General'), im.itemname, sm.batchno"
+                    : "im.itemname, sm.batchno";
 
                 using (IDbConnection dbInv = new NpgsqlConnection(inventoryConn))
                 {
                     string sqlStock = $@"
-                        WITH item_filtered AS (
-                            SELECT 
-                                im.itemcode,
-                                im.itemname,
-                                im.categorycode,
-                                COALESCE(NULLIF(cm.categoryname, ''), 'General') AS categoryname,
-                                COALESCE(im.purchaserate, 0) AS purchaserate,
-                                COALESCE(im.salesrate, 0) AS salesrate
-                            FROM public.item_master im
-                            LEFT JOIN public.category_master cm
-                                   ON cm.categorycode = im.categorycode
-                                  AND (cm.tenantcode = im.tenantcode OR cm.tenantcode IS NULL)
-                            WHERE im.tenantcode = @tenant_code
-                              AND COALESCE(im.deleted, false) = false
-                              AND (@itemcode IS NULL OR im.itemcode = @itemcode)
-                              AND (@categorycode IS NULL OR im.categorycode = @categorycode)
-                              AND (@search IS NULL OR LOWER(im.itemname) LIKE @search)
-                        ),
-                        stock_base AS (
-                            SELECT 
-                                sm.stockcode,
-                                sm.itemcode,
-                                COALESCE(sm.batchno, '') AS batchno,
-                                sm.expirydate,
-                                sm.warehousecode,
-                                wm.warehousename,
-                                COALESCE(sm.unitcost, 0) AS unitcost,
-                                COALESCE(sm.openingstock, 0) AS initial_opening,
-                                COALESCE(sm.closingstock, 0) AS current_closing
-                            FROM public.stock_master sm
-                            JOIN item_filtered im ON im.itemcode = sm.itemcode
-                            LEFT JOIN public.warehouse_master wm ON wm.warehousecode::text = sm.warehousecode::text
-                            WHERE COALESCE(sm.deleted, false) = false
-                              AND sm.tenantcode = @tenant_code
-                              AND (COALESCE(@warehousecode, '') = '' OR sm.warehousecode::text = @warehousecode)
-                        ),
-                        prior_purchases AS (
-                            SELECT 
-                                pd.itemcode,
-                                COALESCE(pd.batchno, '') AS batchno,
-                                SUM(COALESCE(pd.quantity, 0) + COALESCE(pd.freequantity, 0)) AS prior_qty
-                            FROM public.purchase_detail pd
-                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
-                            WHERE pd.tenantcode = @tenant_code
-                              AND COALESCE(pm.deleted, false) = false
-                              AND (COALESCE(@warehousecode, '') = '' OR pd.warehousecode::text = @warehousecode)
-                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) < @fromdate::timestamp
-                            GROUP BY pd.itemcode, COALESCE(pd.batchno, '')
-                        ),
-                        prior_sales AS (
-                            SELECT 
-                                sd.itemcode,
-                                COALESCE(sd.batchno, '') AS batchno,
-                                SUM(COALESCE(sd.quantity, 0)) AS prior_qty
-                            FROM public.sales_detail sd
-                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode = sd.tenantcode
-                            WHERE sd.tenantcode = @tenant_code
-                              AND COALESCE(sm.deleted, false) = false
-                              AND (COALESCE(@warehousecode, '') = '' OR sm.warehousefield::text = @warehousecode OR sm.warehousecode::text = @warehousecode OR sd.warehousecode::text = @warehousecode)
-                              AND sm.billdate < @fromdate::timestamp
-                            GROUP BY sd.itemcode, COALESCE(sd.batchno, '')
-                        ),
-                        period_purchases AS (
-                            SELECT 
-                                pd.itemcode,
-                                COALESCE(pd.batchno, '') AS batchno,
-                                SUM(COALESCE(pd.quantity, 0) + COALESCE(pd.freequantity, 0)) AS period_qty
-                            FROM public.purchase_detail pd
-                            JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
-                            WHERE pd.tenantcode = @tenant_code
-                              AND COALESCE(pm.deleted, false) = false
-                              AND (COALESCE(@warehousecode, '') = '' OR pd.warehousecode::text = @warehousecode)
-                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) >= @fromdate::timestamp
-                              AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) <= @todate::timestamp
-                            GROUP BY pd.itemcode, COALESCE(pd.batchno, '')
-                        ),
-                        period_sales AS (
-                            SELECT 
-                                sd.itemcode,
-                                COALESCE(sd.batchno, '') AS batchno,
-                                SUM(COALESCE(sd.quantity, 0)) AS period_qty
-                            FROM public.sales_detail sd
-                            JOIN public.sales_master sm ON sm.salescode = sd.salescode AND sm.tenantcode = sd.tenantcode
-                            WHERE sd.tenantcode = @tenant_code
-                              AND COALESCE(sm.deleted, false) = false
-                              AND (COALESCE(@warehousecode, '') = '' OR sm.warehousefield::text = @warehousecode OR sm.warehousecode::text = @warehousecode OR sd.warehousecode::text = @warehousecode)
-                              AND sm.billdate >= @fromdate::timestamp
-                              AND sm.billdate <= @todate::timestamp
-                            GROUP BY sd.itemcode, COALESCE(sd.batchno, '')
-                        )
                         SELECT 
-                            sb.stockcode,
-                            sb.itemcode,
+                            sm.stockcode,
+                            sm.itemcode,
                             im.itemname,
                             im.categorycode,
-                            im.categoryname,
-                            sb.batchno,
-                            sb.expirydate,
-                            COALESCE(sb.warehousename, 'Main Store') AS warehousename,
-                            GREATEST(0, (sb.initial_opening + COALESCE(pp.prior_qty, 0) - COALESCE(ps.prior_qty, 0))) AS openingstock,
-                            COALESCE(curr_p.period_qty, 0) AS purchasedqty,
-                            COALESCE(curr_s.period_qty, 0) AS soldqty,
-                            GREATEST(0, (GREATEST(0, (sb.initial_opening + COALESCE(pp.prior_qty, 0) - COALESCE(ps.prior_qty, 0))) + COALESCE(curr_p.period_qty, 0) - COALESCE(curr_s.period_qty, 0))) AS closingstock,
-                            COALESCE(NULLIF(sb.unitcost, 0), im.purchaserate, 0) AS unitcost,
-                            (GREATEST(0, (GREATEST(0, (sb.initial_opening + COALESCE(pp.prior_qty, 0) - COALESCE(ps.prior_qty, 0))) + COALESCE(curr_p.period_qty, 0) - COALESCE(curr_s.period_qty, 0))) * COALESCE(NULLIF(sb.unitcost, 0), im.purchaserate, 0)) AS stockvalue
-                        FROM stock_base sb
-                        JOIN item_filtered im ON im.itemcode = sb.itemcode
-                        LEFT JOIN prior_purchases pp ON pp.itemcode = sb.itemcode AND pp.batchno = sb.batchno
-                        LEFT JOIN prior_sales ps ON ps.itemcode = sb.itemcode AND ps.batchno = sb.batchno
-                        LEFT JOIN period_purchases curr_p ON curr_p.itemcode = sb.itemcode AND curr_p.batchno = sb.batchno
-                        LEFT JOIN period_sales curr_s ON curr_s.itemcode = sb.itemcode AND curr_s.batchno = sb.batchno
-                        WHERE (
-                            (sb.initial_opening + COALESCE(pp.prior_qty, 0) - COALESCE(ps.prior_qty, 0)) != 0
-                            OR COALESCE(curr_p.period_qty, 0) != 0
-                            OR COALESCE(curr_s.period_qty, 0) != 0
-                            OR sb.current_closing != 0
-                        )
+                            COALESCE(NULLIF(cm.categoryname, ''), 'General') AS categoryname,
+                            COALESCE(sm.batchno, '') AS batchno,
+                            sm.expirydate::timestamp AS expirydate,
+                            COALESCE(wm.warehousename, 'Main Store') AS warehousename,
+                            COALESCE(sm.openingstock, 0) AS openingstock,
+                            COALESCE(sm.purchasedqty, 0) AS purchasedqty,
+                            COALESCE(sm.soldqty, 0) AS soldqty,
+                            COALESCE(sm.closingstock, 0) AS closingstock,
+                            COALESCE(NULLIF(sm.unitcost, 0), im.purchaserate, 0) AS unitcost,
+                            COALESCE(
+                                NULLIF(sm.stockvalue, 0),
+                                COALESCE(sm.closingstock, 0) * COALESCE(NULLIF(sm.unitcost, 0), im.purchaserate, 0)
+                            ) AS stockvalue
+                        FROM public.stock_master sm
+                        JOIN public.item_master im
+                          ON im.itemcode = sm.itemcode
+                         AND im.tenantcode = sm.tenantcode
+                         AND COALESCE(im.deleted, false) = false
+                        LEFT JOIN public.category_master cm
+                               ON cm.categorycode = im.categorycode
+                              AND (cm.tenantcode = im.tenantcode OR cm.tenantcode IS NULL)
+                        LEFT JOIN public.warehouse_master wm
+                               ON wm.warehousecode::text = sm.warehousecode::text
+                        WHERE COALESCE(sm.deleted, false) = false
+                          AND sm.tenantcode = @tenant_code
+                          AND (COALESCE(@warehousecode, '') = '' OR sm.warehousecode::text = @warehousecode)
+                          AND (@itemcode IS NULL OR sm.itemcode = @itemcode)
+                          AND (@categorycode IS NULL OR im.categorycode = @categorycode)
+                          AND (@search IS NULL OR LOWER(im.itemname) LIKE @search)
                         ORDER BY {orderByClause};";
 
                     string? searchPattern = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim().ToLower()}%";
@@ -13212,8 +13129,6 @@ WHERE lrd.requestguid::text = @requestguid::text
                     {
                         tenant_code,
                         warehousecode,
-                        fromdate = effectiveFrom,
-                        todate = effectiveTo,
                         itemcode,
                         categorycode,
                         search = searchPattern
@@ -14762,7 +14677,17 @@ WHERE lrd.requestguid::text = @requestguid::text
     		return sKData.ToArray();
     	}
     
-    	public async Task<string?> GetGstBillPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all")
+    	public Task<string?> GetGstBillPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all", long? warehousecode = null)
+    	{
+    		return GenerateGstReportAsync(fromdate, todate, tenant_code, billtype, warehousecode, summaryOnly: false, endpoint: "/api/GstReport/getgstbill");
+    	}
+
+    	public Task<string?> GetGstSummaryPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all", long? warehousecode = null)
+    	{
+    		return GenerateGstReportAsync(fromdate, todate, tenant_code, billtype, warehousecode, summaryOnly: true, endpoint: "/api/GstReport/getgstsummary");
+    	}
+
+    	private async Task<string?> GenerateGstReportAsync(DateTime fromdate, DateTime todate, string tenant_code, string? billtype, long? warehousecode, bool summaryOnly, string endpoint)
     	{
     		try
     		{
@@ -14770,29 +14695,85 @@ WHERE lrd.requestguid::text = @requestguid::text
     			List<GstDetailRow> inwardRows = new List<GstDetailRow>();
     			List<GstDetailRow> outwardRows = new List<GstDetailRow>();
     			string btype = (billtype ?? "all").ToLower().Trim();
+    			string? warehouseName = null;
+    			if (warehousecode.HasValue && warehousecode.Value > 0)
+    			{
+    				using IDbConnection dbWh = new NpgsqlConnection(inventoryConn);
+    				warehouseName = await dbWh.QueryFirstOrDefaultAsync<string?>(
+    					"SELECT warehousename FROM public.warehouse_master WHERE warehousecode = @warehousecode LIMIT 1",
+    					new { warehousecode });
+    			}
     			if (btype == "inward" || btype == "all" || btype == "both")
     			{
     				using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
-    				string sqlPurchase = "\r\n\r\n                    WITH purchase_returns AS (\r\n\r\n                        SELECT purchasedetailcode,\r\n\r\n                               SUM(COALESCE(amount, returnqty * rate, 0)) AS returnedamount\r\n\r\n                        FROM public.purchase_return_master\r\n\r\n                        WHERE COALESCE(deleted, false) = false\r\n\r\n                          AND tenantcode = @tenant_code\r\n\r\n                        GROUP BY purchasedetailcode\r\n\r\n                    )\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(pm.billno, ''), NULLIF(pm.invoiceno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(pm.billdate, pm.createddate) AS BillDate,\r\n\r\n                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,\r\n\r\n                        COALESCE(vm.gstnumber, '') AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0),\r\n\r\n                            NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0),\r\n\r\n                            NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0),\r\n\r\n                            NULLIF(im.gstpercentage, 0),\r\n\r\n                            0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0),\r\n\r\n                            0\r\n\r\n                        ) AS TaxableValue,\r\n\r\n                        (GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (1.0 + (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.purchase_master pm\r\n\r\n                    INNER JOIN public.purchase_detail pd\r\n\r\n                            ON pd.purchasecode = pm.purchasecode AND pd.tenantcode = pm.tenantcode\r\n\r\n                    LEFT JOIN purchase_returns pr\r\n\r\n                           ON pr.purchasedetailcode = pd.purchasedetailcode\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = pd.itemcode AND im.tenantcode = pd.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.vendor_master vm\r\n\r\n                           ON vm.vendorcode = pm.vendorcode AND vm.tenantcode = pm.tenantcode\r\n\r\n                    WHERE COALESCE(pm.deleted, false) = false\r\n\r\n                      AND pm.tenantcode = @tenant_code\r\n\r\n                      AND pm.billdate >= @fromdate\r\n\r\n                      AND pm.billdate < @todate + INTERVAL '1 day'\r\n\r\n                    ORDER BY pm.billdate DESC, pm.billno ASC";
-    				List<GstDetailRow> purchaseRows = (await dbInv.QueryAsync<GstDetailRow>(sqlPurchase, new { fromdate, todate, tenant_code })).ToList();
-    				string sqlPurchaseEntry = "\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(pem.billno, ''), NULLIF(pem.invoiceno, ''), NULLIF(pem.grnno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(pem.billdate, pem.grndate, pem.createddate) AS BillDate,\r\n\r\n                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,\r\n\r\n                        COALESCE(vm.gstnumber, '') AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) AS TaxableValue,\r\n\r\n                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (1.0 + (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.purchase_entry_master pem\r\n\r\n                    INNER JOIN public.purchase_entry_detail ped\r\n\r\n                            ON ped.purchaseentrycode = pem.purchaseentrycode AND ped.tenantcode = pem.tenantcode\r\n\r\n                    LEFT JOIN public.purchase_master pm2\r\n\r\n                           ON pm2.grncode = pem.purchaseentrycode AND pm2.tenantcode = pem.tenantcode\r\n\r\n                          AND COALESCE(pm2.deleted, false) = false\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = ped.itemcode AND im.tenantcode = ped.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.vendor_master vm\r\n\r\n                           ON vm.vendorcode = pem.vendorcode AND vm.tenantcode = pem.tenantcode\r\n\r\n                    WHERE COALESCE(pem.deleted, false) = false\r\n\r\n                      AND pem.tenantcode = @tenant_code\r\n\r\n                      AND pm2.purchasecode IS NULL\r\n\r\n                      AND (NULLIF(pem.billno, '') IS NOT NULL OR NULLIF(pem.invoiceno, '') IS NOT NULL)\r\n\r\n                      AND COALESCE(pem.billdate, pem.grndate) >= @fromdate\r\n\r\n                      AND COALESCE(pem.billdate, pem.grndate) < @todate + INTERVAL '1 day'\r\n\r\n                    ORDER BY BillDate DESC";
-    				List<GstDetailRow> purchaseEntryRows = (await dbInv.QueryAsync<GstDetailRow>(sqlPurchaseEntry, new { fromdate, todate, tenant_code })).ToList();
+    				string sqlPurchase = "\r\n\r\n                    WITH purchase_returns AS (\r\n\r\n                        SELECT purchasedetailcode,\r\n\r\n                               SUM(COALESCE(amount, returnqty * rate, 0)) AS returnedamount\r\n\r\n                        FROM public.purchase_return_master\r\n\r\n                        WHERE COALESCE(deleted, false) = false\r\n\r\n                          AND tenantcode = @tenant_code\r\n\r\n                        GROUP BY purchasedetailcode\r\n\r\n                    )\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(pm.billno, ''), NULLIF(pm.invoiceno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(pm.billdate, pm.createddate) AS BillDate,\r\n\r\n                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,\r\n\r\n                        COALESCE(vm.gstnumber, '') AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0),\r\n\r\n                            NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0),\r\n\r\n                            NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0),\r\n\r\n                            NULLIF(im.gstpercentage, 0),\r\n\r\n                            0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0),\r\n\r\n                            0\r\n\r\n                        ) AS TaxableValue,\r\n\r\n                        (GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        GREATEST(\r\n\r\n                            COALESCE(pd.amount, (pd.rate * pd.quantity) - COALESCE(pd.discountamount, 0), 0)\r\n\r\n                            - COALESCE(pr.returnedamount, 0), 0\r\n\r\n                        ) * (1.0 + (COALESCE(\r\n\r\n                            NULLIF(pd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.purchase_master pm\r\n\r\n                    INNER JOIN public.purchase_detail pd\r\n\r\n                            ON pd.purchasecode = pm.purchasecode AND pd.tenantcode = pm.tenantcode\r\n\r\n                    LEFT JOIN purchase_returns pr\r\n\r\n                           ON pr.purchasedetailcode = pd.purchasedetailcode\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = pd.itemcode AND im.tenantcode = pd.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.vendor_master vm\r\n\r\n                           ON vm.vendorcode = pm.vendorcode AND vm.tenantcode = pm.tenantcode\r\n\r\n                    WHERE COALESCE(pm.deleted, false) = false\r\n\r\n                      AND pm.tenantcode = @tenant_code\r\n\r\n                      AND pm.billdate >= @fromdate\r\n\r\n                      AND pm.billdate < @todate + INTERVAL '1 day'\r\n\r\n                      AND (@warehousecode IS NULL OR @warehousecode = 0 OR pd.warehousecode = @warehousecode)\r\n\r\n                    ORDER BY pm.billdate DESC, pm.billno ASC";
+    				List<GstDetailRow> purchaseRows = (await dbInv.QueryAsync<GstDetailRow>(sqlPurchase, new { fromdate, todate, tenant_code, warehousecode })).ToList();
+    				string sqlPurchaseEntry = "\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(pem.billno, ''), NULLIF(pem.invoiceno, ''), NULLIF(pem.grnno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(pem.billdate, pem.grndate, pem.createddate) AS BillDate,\r\n\r\n                        COALESCE(vm.vendorname, 'Supplier') AS VendorName,\r\n\r\n                        COALESCE(vm.gstnumber, '') AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) AS TaxableValue,\r\n\r\n                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        COALESCE(ped.amount, (ped.rate * ped.quantity) - COALESCE(ped.discountamount, 0), 0) *\r\n\r\n                        (1.0 + (COALESCE(\r\n\r\n                            NULLIF(ped.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.purchase_entry_master pem\r\n\r\n                    INNER JOIN public.purchase_entry_detail ped\r\n\r\n                            ON ped.purchaseentrycode = pem.purchaseentrycode AND ped.tenantcode = pem.tenantcode\r\n\r\n                    LEFT JOIN public.purchase_master pm2\r\n\r\n                           ON pm2.grncode = pem.purchaseentrycode AND pm2.tenantcode = pem.tenantcode\r\n\r\n                          AND COALESCE(pm2.deleted, false) = false\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = ped.itemcode AND im.tenantcode = ped.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.vendor_master vm\r\n\r\n                           ON vm.vendorcode = pem.vendorcode AND vm.tenantcode = pem.tenantcode\r\n\r\n                    WHERE COALESCE(pem.deleted, false) = false\r\n\r\n                      AND pem.tenantcode = @tenant_code\r\n\r\n                      AND pm2.purchasecode IS NULL\r\n\r\n                      AND (NULLIF(pem.billno, '') IS NOT NULL OR NULLIF(pem.invoiceno, '') IS NOT NULL)\r\n\r\n                      AND COALESCE(pem.billdate, pem.grndate) >= @fromdate\r\n\r\n                      AND COALESCE(pem.billdate, pem.grndate) < @todate + INTERVAL '1 day'\r\n\r\n                      AND (@warehousecode IS NULL OR @warehousecode = 0 OR ped.warehousecode = @warehousecode)\r\n\r\n                    ORDER BY BillDate DESC";
+    				List<GstDetailRow> purchaseEntryRows = (await dbInv.QueryAsync<GstDetailRow>(sqlPurchaseEntry, new { fromdate, todate, tenant_code, warehousecode })).ToList();
     				inwardRows = purchaseRows.Concat(purchaseEntryRows).ToList();
     			}
     			if (btype == "outward" || btype == "all" || btype == "both")
     			{
     				using IDbConnection dbInv2 = new NpgsqlConnection(inventoryConn);
-    				string sqlSalesDetails = "\r\n\r\n                    SELECT\r\n\r\n                        COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'BILL') AS BillNo,\r\n\r\n                        COALESCE(sm.billdate, sm.createddate) AS BillDate,\r\n\r\n                        COALESCE(NULLIF(sm.patientname, ''), 'Customer') AS VendorName,\r\n\r\n                        '' AS GstNo,\r\n\r\n                        COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) AS GstPercentage,\r\n\r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS TaxableValue,\r\n\r\n                        (COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS CgstAmount,\r\n\r\n                        (COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) / 2.0 AS SgstAmount,\r\n\r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0) AS TotalTax,\r\n\r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) *\r\n\r\n                        (1.0 + (COALESCE(\r\n\r\n                            NULLIF(sd.taxpercentage, 0), NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),\r\n\r\n                            NULLIF(ltm.igstpercentage, 0), NULLIF(lm.gstpercentage, 0),\r\n\r\n                            NULLIF(lm.taxpercentage, 0), NULLIF(im.gstpercentage, 0), 0\r\n\r\n                        ) / 100.0)) AS NettTotal\r\n\r\n                    FROM public.sales_master sm\r\n\r\n                    INNER JOIN public.sales_detail sd\r\n\r\n                            ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode\r\n\r\n                    LEFT JOIN public.item_master im\r\n\r\n                           ON im.itemcode = sd.itemcode AND im.tenantcode = sd.tenantcode\r\n\r\n                          AND COALESCE(im.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_group_master lgm\r\n\r\n                           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lgm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_type_master ltm\r\n\r\n                           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode\r\n\r\n                          AND COALESCE(ltm.deleted, false) = false\r\n\r\n                    LEFT JOIN public.ledger_master lm\r\n\r\n                           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode\r\n\r\n                          AND COALESCE(lm.deleted, false) = false\r\n\r\n                    WHERE COALESCE(sm.deleted, false) = false\r\n\r\n                      AND sm.tenantcode = @tenant_code\r\n\r\n                      AND sm.billdate >= @fromdate\r\n\r\n                      AND sm.billdate < @todate + INTERVAL '1 day'\r\n\r\n                    ORDER BY sm.billdate DESC";
-    				try
-    				{
-    					outwardRows = (await dbInv2.QueryAsync<GstDetailRow>(sqlSalesDetails, new { fromdate, todate, tenant_code })).ToList();
-    				}
-    				catch (Exception ex)
-    				{
-    					Exception exSales = ex;
-    					Console.WriteLine("Sales GST query note: " + exSales.Message);
-    				}
-    			}
+                    string sqlSalesDetails = @"
+    WITH base AS (
+        SELECT
+            COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'BILL') AS BillNo,
+            COALESCE(sm.billdate, sm.createddate)                              AS BillDate,
+            COALESCE(NULLIF(sm.patientname, ''), 'Customer')                   AS VendorName,
+            ''                                                                 AS GstNo,
+            COALESCE(sd.amount,
+                     (COALESCE(sd.rate, 0) * COALESCE(sd.quantity, 0)) - COALESCE(sd.discountamount, 0),
+                     0)                                                        AS TaxableValue,
+            COALESCE(
+                NULLIF(sd.taxpercentage, 0),                       -- saved on the bill (fallback if 0/NULL)
+                NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),-- legacy fallback only
+                NULLIF(ltm.igstpercentage, 0),
+                NULLIF(lm.gstpercentage, 0),
+                NULLIF(lm.taxpercentage, 0),
+                NULLIF(im.gstpercentage, 0),
+                0)                                                             AS GstPercentage
+        FROM public.sales_master sm
+        INNER JOIN public.sales_detail sd
+                ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode
+        LEFT JOIN public.item_master im
+               ON im.itemcode = sd.itemcode AND im.tenantcode = sd.tenantcode
+              AND COALESCE(im.deleted, false) = false
+        LEFT JOIN public.ledger_group_master lgm
+               ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode
+              AND COALESCE(lgm.deleted, false) = false
+        LEFT JOIN public.ledger_type_master ltm
+               ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode
+              AND COALESCE(ltm.deleted, false) = false
+        LEFT JOIN public.ledger_master lm
+               ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode
+              AND COALESCE(lm.deleted, false) = false
+        WHERE COALESCE(sm.deleted, false) = false
+          AND sm.tenantcode = @tenant_code
+          AND sm.billdate >= @fromdate
+          AND sm.billdate <  @todate + INTERVAL '1 day'
+          AND (@warehousecode IS NULL OR @warehousecode = 0 OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode = @warehousecode)
+    )
+    SELECT
+        BillNo, BillDate, VendorName, GstNo, GstPercentage,
+        ROUND(TaxableValue, 2)                                         AS TaxableValue,
+        ROUND(TaxableValue * GstPercentage / 200.0, 2)                 AS CgstAmount,
+        ROUND(TaxableValue * GstPercentage / 200.0, 2)                 AS SgstAmount,
+        ROUND(TaxableValue * GstPercentage / 100.0, 2)                 AS TotalTax,
+        ROUND(TaxableValue * (1.0 + GstPercentage / 100.0), 2)         AS NettTotal
+    FROM base
+    ORDER BY BillDate DESC, BillNo ASC";
+                    try
+                    {
+                        outwardRows = (await dbInv2.QueryAsync<GstDetailRow>(sqlSalesDetails,
+                            new { fromdate, todate, tenant_code, warehousecode })).ToList();
+                    }
+                    catch (Exception exSales)
+                    {
+                        Console.WriteLine("Sales GST query failed: " + exSales.Message);
+                        throw; // don't produce a report with silently missing outward data
+                    }
+                }
     			List<GstSummaryRow> inwardSummaryRows = (from d in inwardRows
     				group d by d.GstPercentage into g
     				select new GstSummaryRow
@@ -14854,6 +14835,27 @@ WHERE lrd.requestguid::text = @requestguid::text
     				} into s
     				orderby s.GstPercentage
     				select s).ToList();
+
+    			List<GstDateSummaryRow> GroupByDate(IEnumerable<GstDetailRow> rows) => rows
+    				.GroupBy(d => new { Date = d.BillDate.Date, d.GstPercentage })
+    				.OrderBy(g => g.Key.Date)
+    				.ThenBy(g => g.Key.GstPercentage)
+    				.Select(g => new GstDateSummaryRow
+    				{
+    					Date = g.Key.Date,
+    					GstPercentage = g.Key.GstPercentage,
+    					BillCount = g.Select(x => x.BillNo).Distinct().Count(),
+    					TaxableValue = g.Sum(x => x.TaxableValue),
+    					CgstAmount = g.Sum(x => x.CgstAmount),
+    					SgstAmount = g.Sum(x => x.SgstAmount),
+    					TotalTax = g.Sum(x => x.TotalTax),
+    					NettTotal = g.Sum(x => x.NettTotal)
+    				})
+    				.ToList();
+
+    			List<GstDateSummaryRow> dateSummaryRows = GroupByDate(combinedRows);
+    			List<GstDateSummaryRow> inwardDateSummaryRows = GroupByDate(inwardRows);
+    			List<GstDateSummaryRow> outwardDateSummaryRows = GroupByDate(outwardRows);
     			dynamic companyInfo = null;
     			byte[] logoImage = null;
     			using (IDbConnection db = new NpgsqlConnection(_conn))
@@ -14893,11 +14895,16 @@ WHERE lrd.requestguid::text = @requestguid::text
     			string title = text;
     			GstReportRequestPayload payload = new GstReportRequestPayload
     			{
+    				summary_only = summaryOnly,
     				summary = summaryRows,
     				inward_summary = inwardSummaryRows,
     				outward_summary = outwardSummaryRows,
-    				details = combinedRows,
+    				date_summary = dateSummaryRows,
+    				inward_date_summary = inwardDateSummaryRows,
+    				outward_date_summary = outwardDateSummaryRows,
+    				details = summaryOnly ? new List<GstDetailRow>() : combinedRows,
     				LogoImage = logoImage,
+    				BranchName = warehouseName,
     				CompanyName = (string)companyInfo?.legal_name,
     				CompanyAddress = (string)companyInfo?.address_line1,
     				CompanyContactNo = (string)companyInfo?.contact_number,
@@ -14910,7 +14917,7 @@ WHERE lrd.requestguid::text = @requestguid::text
     			HttpClient client = _httpClientFactory.CreateClient("ReportServer");
     			string json = JsonSerializer.Serialize(payload);
     			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
-    			HttpResponseMessage response = await client.PostAsync("/api/GstReport/getgstbill", content);
+    			HttpResponseMessage response = await client.PostAsync(endpoint, content);
     			if (!response.IsSuccessStatusCode)
     			{
     				string error = await response.Content.ReadAsStringAsync();
