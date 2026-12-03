@@ -13,6 +13,18 @@ namespace medico_backend.Model
         public decimal NettTotal { get; set; }
     }
 
+    public class GstDateSummaryRow
+    {
+        public DateTime Date { get; set; }
+        public decimal GstPercentage { get; set; }
+        public int BillCount { get; set; }
+        public decimal TaxableValue { get; set; }
+        public decimal CgstAmount { get; set; }
+        public decimal SgstAmount { get; set; }
+        public decimal TotalTax { get; set; }
+        public decimal NettTotal { get; set; }
+    }
+
     public class GstDetailRow
     {
         public int SNo { get; set; }
@@ -40,9 +52,13 @@ namespace medico_backend.Model
         public DateTime? todate { get; set; }
         public string? billtype { get; set; } = "all";
         public string? reporttype { get; set; } = "GST Return Summary Report";
+        public bool summary_only { get; set; } = false;
         public List<GstSummaryRow> summary { get; set; } = new();
         public List<GstSummaryRow> inward_summary { get; set; } = new();
         public List<GstSummaryRow> outward_summary { get; set; } = new();
+        public List<GstDateSummaryRow> date_summary { get; set; } = new();
+        public List<GstDateSummaryRow> inward_date_summary { get; set; } = new();
+        public List<GstDateSummaryRow> outward_date_summary { get; set; } = new();
         public List<GstDetailRow> details { get; set; } = new();
     }
 }
