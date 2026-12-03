@@ -15,7 +15,7 @@ namespace Medico_Backend.Class
         private const string Columns = @"advise_id, dcode, amount, pmc1, pmc2, pmc3,
                                          pmc1_amount, pmc2_amount, pmc3_amount,
                                          deleted, tenant_code, usercode,
-                                         entereddate, ibsdate";
+                                         entereddate, ibsdate, notes";
 
         public DoctorCashAdviceClass(IConfiguration configuration, ILogger<DoctorCashAdviceClass> logger)
         {
@@ -42,14 +42,14 @@ namespace Medico_Backend.Class
                         dcode, amount, pmc1, pmc2, pmc3,
                         pmc1_amount, pmc2_amount, pmc3_amount,
                         deleted, tenant_code, usercode,
-                        entereddate, ibsdate
+                        entereddate, ibsdate, notes
                     )
                     VALUES
                     (
                         @dcode, @amount, @pmc1, @pmc2, @pmc3,
                         @pmc1_amount, @pmc2_amount, @pmc3_amount,
                         @deleted, @tenant_code, @usercode,
-                        @entereddate, @ibsdate
+                        @entereddate, @ibsdate, @notes
                     )
                     RETURNING advise_id;";
 
@@ -97,7 +97,8 @@ namespace Medico_Backend.Class
                         pmc2_amount  = @pmc2_amount,
                         pmc3_amount  = @pmc3_amount,
                         usercode     = @usercode,
-                        ibsdate      = @ibsdate
+                        ibsdate      = @ibsdate,
+                        notes        = @notes
                     WHERE advise_id   = @advise_id
                       AND tenant_code = @tenant_code
                       AND deleted     = false;";

@@ -5221,31 +5221,72 @@ namespace medico_backend.Class
         {
             using var db = GetConnection();
             return (await db.QueryAsync<HmsLedgerRow>($@"
-                SELECT {DeptCase} AS dept,
-                       CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE_USED'
-                            WHEN rm.receipttype = 'DUE' OR lrm.requestdatetime < @fromUtc THEN 'DUE'
-                            ELSE 'BILL' END AS source,
-                       CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE'
-                            ELSE UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) END AS paymode,
-                       COALESCE(SUM(bcb.collectedamount),0)::float8 AS amount,
-                       COUNT(DISTINCT bcb.request_guid)::int        AS bill_count
-                  FROM balancecollectionby bcb
-                  JOIN lab_request_master lrm
-                    ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
-                  LEFT JOIN receipt_master rm
-                    ON rm.receiptguid = bcb.receipt_guid AND rm.tenant_code = bcb.tenant_code AND COALESCE(rm.isdeleted,false) = false
-                  LEFT JOIN paymode_master pm
-                    ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted,false) = false
-                 WHERE bcb.tenant_code = @t
-                   AND COALESCE(bcb.deleted,false) = false
-                   AND COALESCE(bcb.collectedamount,0) > 0.004
-                   AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
-                   AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
-                   AND COALESCE(bcb.collected_date, bcb.entereddate) >= @fromUtc
-                   AND COALESCE(bcb.collected_date, bcb.entereddate) <  @toUtc
-                   AND (@bh    IS NULL OR bcb.bhcode  = @bh)
-                   AND (@cnt   IS NULL OR bcb.cntcode = @cnt)
-                   AND (@dcode IS NULL OR lrm.dcode   = @dcode)
+                WITH base AS (
+                    SELECT {DeptCase} AS dept,
+                           CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE_USED'
+                                WHEN rm.receipttype = 'DUE' OR lrm.requestdatetime < @fromUtc THEN 'DUE'
+                                ELSE 'BILL' END AS source,
+                           CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE'
+                                ELSE UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) END AS raw_paymode,
+                           COALESCE(bcb.collectedamount, 0)::float8 AS collectedamount,
+                           COALESCE(lrm.pmc1_amount, 0)::float8 AS pmc1_amt,
+                           COALESCE(lrm.pmc2_amount, 0)::float8 AS pmc2_amt,
+                           COALESCE(lrm.pmc3_amount, 0)::float8 AS pmc3_amt,
+                           UPPER(COALESCE(NULLIF(TRIM(pm1.name),''), 'CASH')) AS pmc1_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm2.name),''), 'CARD')) AS pmc2_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm3.name),''), 'UPI'))  AS pmc3_name,
+                           bcb.request_guid
+                      FROM balancecollectionby bcb
+                      JOIN lab_request_master lrm
+                        ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
+                      LEFT JOIN receipt_master rm
+                        ON rm.receiptguid = bcb.receipt_guid AND rm.tenant_code = bcb.tenant_code AND COALESCE(rm.isdeleted,false) = false
+                      LEFT JOIN paymode_master pm
+                        ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted,false) = false
+                      LEFT JOIN paymode_master pm1
+                        ON pm1.pmcode = lrm.pmc1 AND (pm1.tenant_code = lrm.tenant_code OR pm1.tenant_code IS NULL OR pm1.tenant_code IN ('0','')) AND COALESCE(pm1.deleted,false) = false
+                      LEFT JOIN paymode_master pm2
+                        ON pm2.pmcode = lrm.pmc2 AND (pm2.tenant_code = lrm.tenant_code OR pm2.tenant_code IS NULL OR pm2.tenant_code IN ('0','')) AND COALESCE(pm2.deleted,false) = false
+                      LEFT JOIN paymode_master pm3
+                        ON pm3.pmcode = lrm.pmc3 AND (pm3.tenant_code = lrm.tenant_code OR pm3.tenant_code IS NULL OR pm3.tenant_code IN ('0','')) AND COALESCE(pm3.deleted,false) = false
+                     WHERE bcb.tenant_code = @t
+                       AND COALESCE(bcb.deleted,false) = false
+                       AND COALESCE(bcb.collectedamount,0) > 0.004
+                       AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
+                       AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
+                       AND COALESCE(bcb.collected_date, bcb.entereddate) >= @fromUtc
+                       AND COALESCE(bcb.collected_date, bcb.entereddate) <  @toUtc
+                       AND (@bh    IS NULL OR bcb.bhcode  = @bh)
+                       AND (@cnt   IS NULL OR bcb.cntcode = @cnt)
+                       AND (@dcode IS NULL OR lrm.dcode   = @dcode)
+                )
+                SELECT b.dept,
+                       b.source,
+                       split.paymode,
+                       COALESCE(SUM(split.amt), 0)::float8 AS amount,
+                       COUNT(DISTINCT b.request_guid)::int AS bill_count
+                  FROM base b
+                  CROSS JOIN LATERAL (
+                      SELECT b.pmc1_name AS paymode, b.collectedamount * (b.pmc1_amt / (b.pmc1_amt + b.pmc2_amt + b.pmc3_amt)) AS amt
+                       WHERE (b.raw_paymode = 'MIXED' OR ((b.pmc1_amt > 0.004)::int + (b.pmc2_amt > 0.004)::int + (b.pmc3_amt > 0.004)::int) > 1)
+                         AND b.source <> 'ADVANCE_USED'
+                         AND (b.pmc1_amt + b.pmc2_amt + b.pmc3_amt) > 0.004 AND b.pmc1_amt > 0.004
+                      UNION ALL
+                      SELECT b.pmc2_name AS paymode, b.collectedamount * (b.pmc2_amt / (b.pmc1_amt + b.pmc2_amt + b.pmc3_amt)) AS amt
+                       WHERE (b.raw_paymode = 'MIXED' OR ((b.pmc1_amt > 0.004)::int + (b.pmc2_amt > 0.004)::int + (b.pmc3_amt > 0.004)::int) > 1)
+                         AND b.source <> 'ADVANCE_USED'
+                         AND (b.pmc1_amt + b.pmc2_amt + b.pmc3_amt) > 0.004 AND b.pmc2_amt > 0.004
+                      UNION ALL
+                      SELECT b.pmc3_name AS paymode, b.collectedamount * (b.pmc3_amt / (b.pmc1_amt + b.pmc2_amt + b.pmc3_amt)) AS amt
+                       WHERE (b.raw_paymode = 'MIXED' OR ((b.pmc1_amt > 0.004)::int + (b.pmc2_amt > 0.004)::int + (b.pmc3_amt > 0.004)::int) > 1)
+                         AND b.source <> 'ADVANCE_USED'
+                         AND (b.pmc1_amt + b.pmc2_amt + b.pmc3_amt) > 0.004 AND b.pmc3_amt > 0.004
+                      UNION ALL
+                      SELECT b.raw_paymode AS paymode, b.collectedamount AS amt
+                       WHERE NOT ((b.raw_paymode = 'MIXED' OR ((b.pmc1_amt > 0.004)::int + (b.pmc2_amt > 0.004)::int + (b.pmc3_amt > 0.004)::int) > 1)
+                         AND b.source <> 'ADVANCE_USED'
+                         AND (b.pmc1_amt + b.pmc2_amt + b.pmc3_amt) > 0.004)
+                  ) split
                  GROUP BY 1, 2, 3", p)).ToList();
         }
 
@@ -5354,25 +5395,104 @@ namespace medico_backend.Class
                        AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)", p);
                 if (s != null) { s.dept = "PHARMACY"; summary = s; }
 
-                ledger = (await db.QueryAsync<HmsLedgerRow>($@"
+                // Load paymode_master lookup from main DB so pmc1/pmc2/pmc3 resolve to exact paymode names
+                var pmMap = new Dictionary<int, string>();
+                try
+                {
+                    using var mainDb = GetConnection();
+                    var pms = await mainDb.QueryAsync<(int pmcode, string name)>(@"
+                        SELECT pmcode::int AS pmcode, UPPER(TRIM(name)) AS name
+                          FROM public.paymode_master
+                         WHERE (tenant_code = @t OR tenant_code IS NULL OR tenant_code IN ('0',''))
+                           AND COALESCE(deleted,false) = false
+                           AND NULLIF(TRIM(name),'') IS NOT NULL", p);
+                    foreach (var pm in pms)
+                        pmMap[pm.pmcode] = pm.name;
+                }
+                catch { /* fallback to defaults if paymode_master unreachable */ }
+
+                string ResolvePm(string? codeOrName, string fallback)
+                {
+                    if (string.IsNullOrWhiteSpace(codeOrName)) return fallback;
+                    string s = codeOrName.Trim().ToUpperInvariant();
+                    if (int.TryParse(s, out int pmCode))
+                        return pmCode > 0 && pmMap.TryGetValue(pmCode, out var n) && !string.IsNullOrWhiteSpace(n) ? n : fallback;
+                    return s;
+                }
+
+                // Bills of the period -> resolve pmc1/pmc2/pmc3 against paymode_master
+                var billPayRows = (await db.QueryAsync<dynamic>($@"
+                    SELECT CASE WHEN UPPER(COALESCE(sm.paymentmode,'')) IN ('','CREDIT','DUE') THEN 'CASH'
+                                ELSE UPPER(TRIM(sm.paymentmode)) END AS raw_paymode,
+                           ({PaidExpr})::float8 AS paid_amt,
+                           COALESCE(sm.pmc1::text,'') AS pmc1,
+                           COALESCE(sm.pmc2::text,'') AS pmc2,
+                           COALESCE(sm.pmc3::text,'') AS pmc3,
+                           COALESCE(sm.pmc1_amount,0)::float8 AS pmc1_amt,
+                           COALESCE(sm.pmc2_amount,0)::float8 AS pmc2_amt,
+                           COALESCE(sm.pmc3_amount,0)::float8 AS pmc3_amt
+                      FROM public.sales_master sm
+                     WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
+                       AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
+                       AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)", p)).ToList();
+
+                var pharmBillMap = new Dictionary<string, (double amt, int cnt)>(StringComparer.OrdinalIgnoreCase);
+                void AddBillPm(string pmName, double amt, int cntInc)
+                {
+                    if (amt <= 0.004) return;
+                    if (pharmBillMap.TryGetValue(pmName, out var cur))
+                        pharmBillMap[pmName] = (cur.amt + amt, cur.cnt + cntInc);
+                    else
+                        pharmBillMap[pmName] = (amt, cntInc);
+                }
+
+                foreach (var r in billPayRows)
+                {
+                    string raw = (string)r.raw_paymode;
+                    double paid = (double)r.paid_amt;
+                    if (paid <= 0.004) continue;
+
+                    string pmc1 = (string)(r.pmc1 ?? ""), pmc2 = (string)(r.pmc2 ?? ""), pmc3 = (string)(r.pmc3 ?? "");
+                    double a1 = (double)r.pmc1_amt, a2 = (double)r.pmc2_amt, a3 = (double)r.pmc3_amt;
+                    double pmcSum = a1 + a2 + a3;
+                    int activeModes = (a1 > 0.004 ? 1 : 0) + (a2 > 0.004 ? 1 : 0) + (a3 > 0.004 ? 1 : 0);
+
+                    if ((raw == "MIXED" || activeModes > 1) && pmcSum > 0.004)
+                    {
+                        if (a1 > 0.004) AddBillPm(ResolvePm(pmc1, "CASH"), paid * (a1 / pmcSum), 1);
+                        if (a2 > 0.004) AddBillPm(ResolvePm(pmc2, "CARD"), paid * (a2 / pmcSum), 1);
+                        if (a3 > 0.004) AddBillPm(ResolvePm(pmc3, "UPI"), paid * (a3 / pmcSum), 1);
+                    }
+                    else if (pmcSum > 0.004 && activeModes == 1)
+                    {
+                        if (a1 > 0.004) AddBillPm(ResolvePm(pmc1, raw), paid, 1);
+                        else if (a2 > 0.004) AddBillPm(ResolvePm(pmc2, raw), paid, 1);
+                        else AddBillPm(ResolvePm(pmc3, raw), paid, 1);
+                    }
+                    else
+                    {
+                        AddBillPm(raw, paid, 1);
+                    }
+                }
+
+                foreach (var kv in pharmBillMap)
+                {
+                    ledger.Add(new HmsLedgerRow
+                    {
+                        dept = "PHARMACY",
+                        source = "BILL",
+                        paymode = kv.Key,
+                        amount = kv.Value.amt,
+                        bill_count = kv.Value.cnt
+                    });
+                }
+
+                var otherLedger = (await db.QueryAsync<HmsLedgerRow>($@"
                     SELECT * FROM (
-                        -- bills of the period, paymode wise (sum of these = collected_amount)
-                        SELECT 'PHARMACY' AS dept, 'BILL' AS source,
-                               CASE WHEN UPPER(COALESCE(sm.paymentmode,'')) IN ('','CREDIT','DUE') THEN 'CASH'
-                                    ELSE UPPER(TRIM(sm.paymentmode)) END AS paymode,
-                               COALESCE(SUM({PaidExpr}),0)::float8 AS amount, COUNT(*)::int AS bill_count
-                          FROM public.sales_master sm
-                         WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
-                           AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
-                           AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)
-                         GROUP BY 3
-
-                        UNION ALL
-
                         -- OLD dues collected in the period (bill dated before fromdate)
-                        SELECT 'PHARMACY', 'DUE',
-                               UPPER(COALESCE(NULLIF(TRIM(m.paymentmode),''),'CASH')),
-                               COALESCE(SUM(d.collectedamount),0)::float8, COUNT(DISTINCT d.salescode)::int
+                        SELECT 'PHARMACY' AS dept, 'DUE' AS source,
+                               UPPER(COALESCE(NULLIF(TRIM(m.paymentmode),''),'CASH')) AS paymode,
+                               COALESCE(SUM(d.collectedamount),0)::float8 AS amount, COUNT(DISTINCT d.salescode)::int AS bill_count
                           FROM public.due_collection_detail d
                           JOIN public.due_collection_master m ON m.duecollectioncode = d.duecollectioncode
                           JOIN public.sales_master sm ON sm.salescode = d.salescode AND sm.tenantcode = d.tenantcode
@@ -5396,6 +5516,8 @@ namespace medico_backend.Class
                            AND (@cnt IS NULL OR r.cntcode = @cnt)
                          GROUP BY 3
                     ) x WHERE x.amount > 0.004", p)).ToList();
+
+                ledger.AddRange(otherLedger);
 
                 // overall outstanding (from inception up to todate, only really-unpaid statuses)
                 var o = await db.QueryFirstOrDefaultAsync<HmsOutstandingRow>($@"

@@ -263,16 +263,28 @@ bill_lines AS (
 
             // 2) Real money collected in the period, by paymode. OLD_DUE = bill dated before from_date.
             string paySql = $@"
-                WITH coll AS (
+                WITH coll_base AS (
                     SELECT bcb.request_guid,
                            CASE WHEN lrm.requestdatetime < @fromUtc THEN 'OLD_DUE' ELSE 'BILL' END AS source,
-                           UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) AS paymode,
-                           SUM(bcb.collectedamount)::float8 AS amount
+                           UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) AS raw_paymode,
+                           bcb.collectedamount::float8 AS collectedamount,
+                           COALESCE(lrm.pmc1_amount, 0)::float8 AS pmc1_amt,
+                           COALESCE(lrm.pmc2_amount, 0)::float8 AS pmc2_amt,
+                           COALESCE(lrm.pmc3_amount, 0)::float8 AS pmc3_amt,
+                           UPPER(COALESCE(NULLIF(TRIM(pm1.name),''), 'CASH')) AS pmc1_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm2.name),''), 'CARD')) AS pmc2_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm3.name),''), 'UPI'))  AS pmc3_name
                       FROM balancecollectionby bcb
                       JOIN lab_request_master lrm
                         ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
                       LEFT JOIN paymode_master pm
                         ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted,false)=false
+                      LEFT JOIN paymode_master pm1
+                        ON pm1.pmcode = lrm.pmc1 AND (pm1.tenant_code = lrm.tenant_code OR pm1.tenant_code IS NULL OR pm1.tenant_code IN ('0','')) AND COALESCE(pm1.deleted,false)=false
+                      LEFT JOIN paymode_master pm2
+                        ON pm2.pmcode = lrm.pmc2 AND (pm2.tenant_code = lrm.tenant_code OR pm2.tenant_code IS NULL OR pm2.tenant_code IN ('0','')) AND COALESCE(pm2.deleted,false)=false
+                      LEFT JOIN paymode_master pm3
+                        ON pm3.pmcode = lrm.pmc3 AND (pm3.tenant_code = lrm.tenant_code OR pm3.tenant_code IS NULL OR pm3.tenant_code IN ('0','')) AND COALESCE(pm3.deleted,false)=false
                      WHERE bcb.tenant_code = @t
                        AND COALESCE(bcb.deleted,false) = false
                        AND COALESCE(bcb.collectedamount,0) > 0.004
@@ -283,6 +295,30 @@ bill_lines AS (
                        AND (@cnt IS NULL OR bcb.cntcode = @cnt)
                        AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
                        {Live}
+                ),
+                coll AS (
+                    SELECT cb.request_guid,
+                           cb.source,
+                           split.paymode,
+                           SUM(split.amt)::float8 AS amount
+                      FROM coll_base cb
+                      CROSS JOIN LATERAL (
+                          SELECT cb.pmc1_name AS paymode, cb.collectedamount * (cb.pmc1_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                           WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc1_amt > 0.004
+                          UNION ALL
+                          SELECT cb.pmc2_name AS paymode, cb.collectedamount * (cb.pmc2_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                           WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc2_amt > 0.004
+                          UNION ALL
+                          SELECT cb.pmc3_name AS paymode, cb.collectedamount * (cb.pmc3_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                           WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc3_amt > 0.004
+                          UNION ALL
+                          SELECT cb.raw_paymode AS paymode, cb.collectedamount AS amt
+                           WHERE NOT ((cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004)
+                      ) split
                      GROUP BY 1, 2, 3
                 ),
                 {LinesCte(Live + " AND lrm.requestguid::text IN (SELECT request_guid FROM coll)", false)},

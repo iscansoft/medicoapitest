@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
@@ -334,51 +334,105 @@ namespace medico_backend.Class
             return Math.Round(Math.Max(Convert.ToDouble(r.deposited) - Convert.ToDouble(r.used), 0), 2);
         }
 
-        // Same logic as HmsDueCollectionClass.GetNextReceiptSequence
+        private const long ReceiptSeqOffset = 1_000_000_000L;
+
+        // Same logic as LIMS_Backend_ / BillingClass.GetNextNumber (receipts)
         private static async Task<HmsNumberResult> GetNextReceiptSequence(
             IDbConnection db, IDbTransaction tx,
             HmsBillNoMaster cfg, int bhcode, int cntcode, string tenantCode)
         {
-            var seq = await db.QueryFirstOrDefaultAsync<HmsBillNoSequence>(
-                @"SELECT seq_id, bncode, bhcode, cntcode, orderno,
-                         last_used_date::timestamp AS last_used_date,
-                         tenant_code, snoprint
-                    FROM billno_sequence
-                   WHERE bncode = @bn AND bhcode = @bh AND cntcode = @cnt AND tenant_code = @t
-                   FOR UPDATE",
-                new { bn = cfg.bncode, bh = bhcode, cnt = cntcode, t = tenantCode }, tx);
+            await db.ExecuteAsync(
+                "SELECT pg_advisory_xact_lock(hashtextextended(@k, 0))",
+                new { k = $"{tenantCode}|R" }, tx);
 
-            int nextOrder;
+            int? seqBh = cfg.allbranch == true ? (int?)null : bhcode;
+            decimal? seqCnt = (cfg.allbranch == true || cfg.allcounter == true) ? (decimal?)null : cntcode;
+            decimal seqKey = cfg.bncode + ReceiptSeqOffset;
+
+            var seq = await db.QueryFirstOrDefaultAsync<HmsBillNoSequence>(
+                @"SELECT * FROM billno_sequence
+                   WHERE bncode = @bn AND tenant_code = @t
+                     AND (bhcode  = @bh  OR (bhcode  IS NULL AND @bh  IS NULL))
+                     AND (cntcode = @cn  OR (cntcode IS NULL AND @cn  IS NULL))
+                   FOR UPDATE",
+                new { bn = seqKey, t = tenantCode, bh = seqBh, cn = seqCnt }, tx);
+
             if (seq == null)
             {
-                nextOrder = cfg.orderno;
-                await db.InsertAsync(new HmsBillNoSequence
+                seq = new HmsBillNoSequence
                 {
-                    bncode = cfg.bncode,
-                    bhcode = bhcode,
-                    cntcode = cntcode,
-                    orderno = nextOrder,
-                    last_used_date = DateTime.UtcNow.Date,
+                    bncode = seqKey,
+                    bhcode = seqBh,
+                    cntcode = seqCnt,
+                    orderno = 0,
+                    last_used_date = null,
                     tenant_code = tenantCode
-                }, tx);
-            }
-            else
-            {
-                nextOrder = seq.orderno + 1;
-                seq.orderno = nextOrder;
-                seq.last_used_date = DateTime.UtcNow.Date;
-                await db.UpdateAsync(seq, tx);
+                };
+                seq.seq_id = await db.InsertAsync(seq, tx);
             }
 
-            string prefix = cfg.shortname ?? "RCP";
+            var today = DateTime.UtcNow.Date;
+            int next = ComputeNextReceiptOrder(cfg, seq, today);
+
+            string sn = cfg.shortname ?? tenantCode[..Math.Min(3, tenantCode.Length)].ToUpper();
+            string period = BuildReceiptPeriod(cfg, today);
+            string prefix = cfg.allbranch == true ? sn
+                          : cfg.allcounter == true ? $"{sn}{bhcode}"
+                          : $"{sn}{bhcode}-{cntcode}";
+
+            string snoprint;
+            for (int i = 0; ; i++)
+            {
+                snoprint = $"{prefix}/{next:D3}/{period}";
+                bool taken = await db.ExecuteScalarAsync<bool>(
+                    @"SELECT EXISTS(SELECT 1 FROM receipt_master
+                            WHERE tenant_code=@t AND receiptsnoprint=@s)",
+                    new { t = tenantCode, s = snoprint }, tx);
+                if (!taken) break;
+                if (i >= 100) throw new InvalidOperationException($"Cannot allocate a unique number for {snoprint}");
+                next++;
+            }
+
+            string barcode = $"{sn}{bhcode}{cntcode}{today:yyyyMMdd}{next:D5}";
+
+            object dateParam = (seq.last_used_date is string) ? (object)today.ToString("dd-MM-yyyy") : today;
+            await db.ExecuteAsync(
+                "UPDATE billno_sequence SET orderno=@o, last_used_date=@d WHERE seq_id=@id",
+                new { o = next, d = dateParam, id = seq.seq_id }, tx);
+
             return new HmsNumberResult
             {
-                sno = nextOrder,
-                snoprint = $"{prefix}-{DateTime.UtcNow:yyMM}-{nextOrder:D5}",
-                barcode = $"{cfg.bncode}{bhcode}{cntcode}{nextOrder}",
-                used_bncode = cfg.bncode
+                sno = next,
+                snoprint = snoprint,
+                barcode = barcode,
+                used_bncode = cfg.bncode,
+                cfg = cfg
             };
         }
+
+        private static int ComputeNextReceiptOrder(HmsBillNoMaster cfg, HmsBillNoSequence seq, DateTime today)
+        {
+            int current = seq.orderno;
+            var last = seq.LastUsedDateTime;
+            if (last == null) return cfg.orderno > 0 ? cfg.orderno : 1;
+            var lastDate = last.Value.Date;
+            if (cfg.restartdaily == true && lastDate < today) current = 0;
+            else if (cfg.restartmonthly == true && (lastDate.Year != today.Year || lastDate.Month != today.Month)) current = 0;
+            else if (cfg.restartfinancialyear == true && FY(lastDate) != FY(today)) current = 0;
+            else if (cfg.restartcalendaryear == true && lastDate.Year != today.Year) current = 0;
+            return current + 1;
+        }
+
+        private static string BuildReceiptPeriod(HmsBillNoMaster cfg, DateTime today)
+        {
+            if (cfg.restartfinancialyear == true)
+            { int fy = FY(today); return $"{fy % 100:D2}-{(fy + 1) % 100:D2}"; }
+            if (cfg.restartdaily == true) return today.ToString("dd/MM/yyyy");
+            if (cfg.restartmonthly == true) return today.ToString("MM/yyyy");
+            return today.Year.ToString();
+        }
+
+        private static int FY(DateTime d) => d.Month >= 4 ? d.Year : d.Year - 1;
     }
 }
 

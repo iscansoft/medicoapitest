@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Dapper.Contrib.Extensions;
 
@@ -262,6 +262,7 @@ namespace medico_backend.Model
 
     public class HmsAdvanceDepositRequest
     {
+        public Guid? request_id { get; set; }
         public decimal custid { get; set; }
         public string? patient_name { get; set; }
         public string? opvisitid { get; set; }
@@ -284,6 +285,7 @@ namespace medico_backend.Model
 
     public class HmsAdvanceRefundRequest
     {
+        public Guid? request_id { get; set; }
         public decimal custid { get; set; }
         public string? opvisitid { get; set; }
         public double refund_amount { get; set; }
