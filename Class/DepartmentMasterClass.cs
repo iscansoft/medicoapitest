@@ -178,7 +178,11 @@ bill_lines AS (
            lrm.requestdatetime   AS bill_date,
            lrm.name              AS patient_name,
            lrm.mobileno,
+           lrm.custid,
+           lrm.dcode,
+           lrm.usercode,
            lrm.concessionreason  AS reason,
+           (COALESCE(lrm.discountamount,0)+COALESCE(lrm.specialdiscount,0)+COALESCE(lrm.ourdiscount,0))::float8 AS bill_discount,
            COALESCE(lrm.totalamount,0)::float8 AS bill_total,
            LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0))::float8 AS bill_paid,
            LEAST(COALESCE(lrm.advanceamount,0), COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0))::float8 AS bill_adv,
@@ -447,6 +451,30 @@ bill_lines AS (
                 }
             }
 
+            string billsSql = $@"
+                WITH {LinesCte(Live + InPeriod + BranchCnt, false)}
+                SELECT bl.dptcode,
+                       bl.department_name,
+                       COALESCE(NULLIF(TRIM(bl.bill_no),''), bl.requestguid) AS bill_no,
+                       bl.bill_date,
+                       COALESCE(NULLIF(TRIM(bl.patient_name),''), '') AS patient_name,
+                       COALESCE(NULLIF(TRIM(cm.custcode),''), NULLIF(TRIM(cm.bhcustcode),''), bl.custid::text, '') AS uhid,
+                       COALESCE(NULLIF(TRIM(bl.mobileno),''), '') AS mobileno,
+                       COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '') AS ref_by,
+                       SUM(bl.bill_discount * bl.share)::float8 AS discount_amount,
+                       SUM(bl.bill_total * bl.share)::float8 AS net_amount,
+                       SUM(bl.bill_paid * bl.share)::float8 AS paid_amount,
+                       SUM((bl.bill_total - bl.bill_paid) * bl.share)::float8 AS balance_amount,
+                       COALESCE(NULLIF(TRIM(um.name),''), '') AS user_name
+                  FROM bill_lines bl
+                  LEFT JOIN customerdb.customer_master cm ON cm.custid = bl.custid
+                  LEFT JOIN doctor_master dm ON dm.dcode = bl.dcode AND dm.tenant_code = @t
+                  LEFT JOIN mastertenant.user_master um ON um.user_code = bl.usercode
+                 WHERE bl.dptcode > 0 AND (@dpt IS NULL OR bl.dptcode = @dpt)
+                 GROUP BY bl.dptcode, bl.department_name, bl.requestguid, bl.bill_no, bl.bill_date, bl.patient_name,
+                          cm.custcode, cm.bhcustcode, bl.custid, bl.mobileno, dm.doctorfullname, dm.name, um.name
+                 ORDER BY bl.dptcode, bl.bill_date DESC";
+
             var tLines     = Run<LineRow>(linesSql);
             var tPay       = Run<PayRow>(paySql);
             var tDue       = Run<DueRow>(dueSql);
@@ -454,7 +482,8 @@ bill_lines AS (
             var tAdv       = Run<AdvRow>(advSql);
             var tAdvDet    = Run<AdvDetailRow>(advDetailSql);
             var tDocAdvice = RunDocAdvice(docAdviceSql);
-            await Task.WhenAll(tLines, tPay, tDue, tCancel, tAdv, tAdvDet, tDocAdvice);
+            var tBills     = Run<BillRow>(billsSql);
+            await Task.WhenAll(tLines, tPay, tDue, tCancel, tAdv, tAdvDet, tDocAdvice, tBills);
 
             // ── assemble ──
             var depts = new Dictionary<decimal, DepartmentCollectionItem>();
@@ -540,6 +569,31 @@ bill_lines AS (
                 }).ToList();
                 d.cancelled_count = grp.Select(c => c.requestguid).Distinct().Count();
                 d.cancelled_amount = d.cancelled_bills.Sum(c => c.amount);
+            }
+
+            foreach (var grp in tBills.Result.GroupBy(b => b.dptcode))
+            {
+                var d = D(grp.Key, grp.First().department_name);
+                d.bills = grp.Select((b, idx) =>
+                {
+                    decimal netAmt = M(b.net_amount);
+                    return new DepartmentBillItem
+                    {
+                        sno = idx + 1,
+                        bill_no = b.bill_no,
+                        bill_date = b.bill_date,
+                        patient_name = b.patient_name,
+                        uhid = b.uhid,
+                        mobileno = b.mobileno,
+                        ref_by = b.ref_by,
+                        discount_amount = M(b.discount_amount),
+                        net_amount = netAmt,
+                        amount = netAmt,
+                        paid_amount = M(b.paid_amount),
+                        balance_amount = M(b.balance_amount),
+                        user_name = b.user_name
+                    };
+                }).ToList();
             }
 
             foreach (var d in depts.Values)
@@ -673,6 +727,22 @@ bill_lines AS (
             public decimal dptcode { get; set; }
             public string department_name { get; set; } = "";
             public double due { get; set; }
+        }
+        private class BillRow
+        {
+            public decimal dptcode { get; set; }
+            public string department_name { get; set; } = "";
+            public string bill_no { get; set; } = "";
+            public DateTime? bill_date { get; set; }
+            public string patient_name { get; set; } = "";
+            public string uhid { get; set; } = "";
+            public string mobileno { get; set; } = "";
+            public string ref_by { get; set; } = "";
+            public double discount_amount { get; set; }
+            public double net_amount { get; set; }
+            public double paid_amount { get; set; }
+            public double balance_amount { get; set; }
+            public string user_name { get; set; } = "";
         }
         private class CancelRow
         {

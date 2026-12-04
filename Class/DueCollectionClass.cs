@@ -478,9 +478,6 @@ namespace medico_backend.Class
             if (string.IsNullOrWhiteSpace(req.collection_type))
                 return ("collection_type is required.", null);
 
-            var refRequired = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "CARD", "UPI", "CHEQUE", "BANK" };
-
             foreach (var item in req.items)
             {
                 if (string.IsNullOrWhiteSpace(item.requestguid))
@@ -489,17 +486,6 @@ namespace medico_backend.Class
                     return ($"Advance amount cannot be negative for bill {item.requestguid}.", null);
                 if (item.cash_collected < 0)
                     return ($"Cash collected cannot be negative for bill {item.requestguid}.", null);
-
-                string effType = (item.collection_type ?? req.collection_type).ToUpper();
-                string? effRef = item.reference_no ?? req.reference_no;
-
-                if (item.cash_collected > 0
-                    && refRequired.Contains(effType)
-                    && string.IsNullOrWhiteSpace(effRef))
-                {
-                    return ($"Transaction reference number is required for bill {item.requestguid} " +
-                            $"with payment mode '{effType}'.", null);
-                }
             }
 
             // Resolve batch-level default provision flags — same pattern as LIMS Save

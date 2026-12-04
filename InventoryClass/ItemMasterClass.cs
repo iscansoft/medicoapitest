@@ -4403,7 +4403,8 @@ WHERE stockcode=@stockcode;";
         {
             public decimal masterdiscount { get; set; }
             public decimal linediscounttotal { get; set; }
-            public decimal totalqty { get; set; }
+            public decimal linenettotal { get; set; }
+            public decimal netamount { get; set; }
         }
 
         public async Task<List<long>> InsertSalesReturn(sales_return_request request)
@@ -4510,36 +4511,56 @@ FOR UPDATE;",
                         bill = await db.QueryFirstOrDefaultAsync<BillDiscountInfo>(@"
 SELECT COALESCE(sm.discountamount, 0)        AS masterdiscount,
        COALESCE(SUM(sd.discountamount), 0)   AS linediscounttotal,
-       COALESCE(SUM(sd.quantity), 0)         AS totalqty
+       COALESCE(SUM(sd.quantity * sd.rate - COALESCE(sd.discountamount,0)), 0) AS linenettotal,
+       COALESCE(sm.netamount, 0)             AS netamount
 FROM public.sales_master sm
 JOIN public.sales_detail sd
   ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode
 WHERE sm.salescode = @salescode
   AND sm.tenantcode = @tenantcode
-GROUP BY sm.discountamount;",
+GROUP BY sm.discountamount, sm.netamount;",
                             new { detail.salescode, request.tenantcode }, transaction)
                             ?? new BillDiscountInfo();
 
                         billInfoCache[detail.salescode] = bill;
                     }
 
-                    // overall (bill-level) discount = master discount minus what is already in the line discounts
-                    decimal billLevelDiscount = Math.Max(bill.masterdiscount - bill.linediscounttotal, 0m);
+                    // Bill discount and round off are shared between lines by VALUE
+                    decimal lineNet = detail.quantity * detail.rate - detail.discountamount;
 
-                    // per-unit discounts
-                    decimal lineDiscPerUnit = detail.quantity > 0 ? detail.discountamount / detail.quantity : 0m;
+                    decimal totalReduction = bill.netamount > 0
+                        ? Math.Max(bill.linenettotal - bill.netamount, 0m)
+                        : Math.Max(bill.masterdiscount - bill.linediscounttotal, 0m);
 
-                    // spread by number of items bought.
-                    // To spread by item value instead, use:
-                    //   billDiscPerUnit = (billLevelDiscount * (detail.rate) / sum(rate*qty of bill))
-                    decimal billDiscPerUnit = bill.totalqty > 0 ? billLevelDiscount / bill.totalqty : 0m;
+                    decimal billShare = bill.linenettotal > 0
+                        ? totalReduction * lineNet / bill.linenettotal : 0m;
+                    decimal netPaid = Math.Round(Math.Max(lineNet - billShare, 0m), 2);
 
                     decimal gross = Math.Round(totalqty * detail.rate, 2);
-                    decimal lineDisc = Math.Round(lineDiscPerUnit * totalqty, 2);
-                    decimal billDisc = Math.Round(billDiscPerUnit * totalqty, 2);
+                    decimal amount;
 
-                    decimal discount = Math.Min(lineDisc + billDisc, gross);   // never more than gross
-                    decimal amount = gross - discount;                          // NET refundable amount
+                    if (totalqty == returnable)   // last return of this line: give the exact balance
+                    {
+                        decimal already = await db.ExecuteScalarAsync<decimal>(@"
+SELECT COALESCE(SUM(amount),0)
+FROM public.sales_return_master
+WHERE salesdetailcode = @salesdetailcode
+  AND tenantcode = @tenantcode
+  AND deleted = false;",
+                            new { item.salesdetailcode, request.tenantcode }, transaction);
+                        amount = netPaid - already;
+                    }
+                    else
+                    {
+                        amount = Math.Round(netPaid * totalqty / detail.quantity, 2);
+                    }
+
+                    amount = Math.Clamp(amount, 0m, gross);
+
+                    decimal discount = gross - amount;
+                    decimal lineDisc = Math.Min(
+                        Math.Round(detail.discountamount * totalqty / detail.quantity, 2), discount);
+                    decimal billDisc = discount - lineDisc;
 
                     // 5) Update sales_detail.returnedqty
                     await db.ExecuteAsync(@"
@@ -4613,9 +4634,11 @@ RETURNING salesreturncode;",
                 }
 
                 // ── Amount refunded (defaults to the full NET return amount) ──
-                decimal refund = Math.Round(request.refundamount ?? totalAmount, 2);
-                if (refund < 0 || refund > totalAmount + 0.01m)
-                    throw new Exception($"Refund amount ({refund}) cannot be more than the return amount ({totalAmount}).");
+                // never more than the return amount
+                decimal refund = Math.Min(
+                    Math.Round(request.refundamount ?? totalAmount, 2), totalAmount);
+                if (refund < 0)
+                    throw new Exception("Refund amount cannot be negative.");
 
                 if (Math.Abs(refund - totalAmount) > 0.004m && totalAmount > 0)
                 {

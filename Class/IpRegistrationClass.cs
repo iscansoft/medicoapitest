@@ -252,12 +252,21 @@ namespace medico_backend.Class
         // GET ALL (with filters)
         // ─────────────────────────────────────────
         // Same shape as IpRegistrationModel plus joined patient display fields.
+        // Same shape as IpRegistrationModel plus joined patient display fields.
         public class IpRegistrationListModel : IpRegistrationModel
         {
             public string? patient_name { get; set; }
             public string? mobile { get; set; }
 
             public bool? isvip { get; set; }
+
+            // patient details + tenant custcode
+            public string? custcode { get; set; }
+            public string? gender { get; set; }
+            public int? ageyears { get; set; }
+            public int? agemonths { get; set; }
+            public int? agedays { get; set; }
+            public DateTime? dateofbirth { get; set; }
         }
         public async Task<List<IpRegistrationListModel>> GetAll(
     string tenant_code, string? ip_status = null, int? dcode = null)
@@ -265,18 +274,34 @@ namespace medico_backend.Class
             using IDbConnection db = new NpgsqlConnection(_db_conn);
 
             string sql = @"SELECT
-                        i.*,
-                        c.name AS patient_name,
-                        c.mobile,
-                        c.isvip
-                   FROM ip_registration i
-                   LEFT JOIN customerdb.customer_master c ON c.custid = i.custid
-                   WHERE i.isdeleted = false AND i.tenant_code = @tenant_code
-                   AND (@ip_status IS NULL OR i.ip_status = @ip_status)
-                   AND (@dcode IS NULL OR i.dcode = @dcode)
-                   ORDER BY i.admitdate DESC";
+                    i.*,
+                    c.name AS patient_name,
+                    c.mobile,
+                    c.isvip,
+                    c.gender,
+                    c.ageyears,
+                    c.agemonths,
+                    c.agedays,
+                    c.dateofbirth,
+                    crm.custcode
+               FROM ip_registration i
+               LEFT JOIN customerdb.customer_master c ON c.custid = i.custid
+               LEFT JOIN LATERAL (
+                   SELECT r.custcode
+                   FROM customerdb.customer_registration_master r
+                   WHERE r.custid = c.custid
+                     AND TRIM(r.tenant_code) = TRIM(i.tenant_code)
+                   ORDER BY r.regid
+                   LIMIT 1
+               ) crm ON true
+               WHERE i.isdeleted = false AND i.tenant_code = @tenant_code
+               AND (@ip_status IS NULL OR i.ip_status = @ip_status)
+               AND (@dcode IS NULL OR i.dcode = @dcode)
+               ORDER BY i.admitdate DESC";
 
-            var res = await db.QueryAsync<IpRegistrationListModel>(sql, new { tenant_code, ip_status = ip_status?.ToUpper(), dcode });
+            var res = await db.QueryAsync<IpRegistrationListModel>(
+                sql, new { tenant_code, ip_status = ip_status?.ToUpper(), dcode });
+
             return res.ToList();
         }
 
