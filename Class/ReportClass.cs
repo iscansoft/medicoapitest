@@ -14918,6 +14918,12 @@ WHERE lrd.requestguid::text = @requestguid::text
     			string json = JsonSerializer.Serialize(payload);
     			StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
     			HttpResponseMessage response = await client.PostAsync(endpoint, content);
+    			if (response.StatusCode == System.Net.HttpStatusCode.NotFound &&
+    			    !string.Equals(endpoint, "/api/GstReport/getgstbill", StringComparison.OrdinalIgnoreCase))
+    			{
+    				using StringContent fallbackContent = new StringContent(json, Encoding.UTF8, "application/json");
+    				response = await client.PostAsync("/api/GstReport/getgstbill", fallbackContent);
+    			}
     			if (!response.IsSuccessStatusCode)
     			{
     				string error = await response.Content.ReadAsStringAsync();
