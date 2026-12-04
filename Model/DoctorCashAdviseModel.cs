@@ -33,6 +33,8 @@ namespace Medico_Backend.Model
         public DateTime entereddate { get; set; }
 
         public DateTime ibsdate { get; set; }
+
+        public string? notes { get; set; }
     }
 
     // Common response wrapper used by the class + controller
