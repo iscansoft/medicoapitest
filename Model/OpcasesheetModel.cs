@@ -158,11 +158,14 @@ namespace medico_backend.Model
         public string? afternoon_dose { get; set; }
         public string? evening_dose { get; set; }
         public string? night_dose { get; set; }
-        public string? dose_unit { get; set; }
+        public string? dose_unit { get; set; } //unit master of pharmacy
         public bool before_food { get; set; } = false;
         public bool after_food { get; set; } = false;
         public int? days { get; set; }
         public string? frequency { get; set; }   // Daily / Weekly twice / Alternate days ...
+        public string? category { get; set; } //tab,syr
+        public string? dosage { get; set; } //mg,ml,gm
+        public string? time { get; set; }  //5min,10min
         public decimal? qty { get; set; }
         public string? route { get; set; }   // ORAL / IV / IM / TOPICAL
 
@@ -363,6 +366,9 @@ namespace medico_backend.Model
         public bool after_food { get; set; } = false;
         public int? days { get; set; }
         public string? frequency { get; set; }   // Daily / Weekly twice / Alternate days ...
+        public string? category { get; set; }
+        public string? dosage { get; set; }
+        public string? time { get; set; }
         public decimal? qty { get; set; }
         public string? route { get; set; }
         public decimal? rate { get; set; }

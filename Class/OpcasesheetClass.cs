@@ -106,7 +106,10 @@ namespace medico_backend.Class
                             ADD COLUMN IF NOT EXISTS batch_expiry_date date,
                             ADD COLUMN IF NOT EXISTS stockcode         bigint,
                             ADD COLUMN IF NOT EXISTS warehousecode     bigint,
-                            ADD COLUMN IF NOT EXISTS frequency         varchar(100);
+                            ADD COLUMN IF NOT EXISTS frequency         varchar(100),
+                            ADD COLUMN IF NOT EXISTS category          varchar(255),
+                            ADD COLUMN IF NOT EXISTS dosage            varchar(255),
+                            ADD COLUMN IF NOT EXISTS time              varchar(255);
 
                         ALTER TABLE op_prescription_template_detail
                             ADD COLUMN IF NOT EXISTS frequency varchar(100);");
@@ -450,6 +453,7 @@ namespace medico_backend.Class
                morning, afternoon, evening, night,
                morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
                before_food, after_food, days, frequency, qty, route,
+               category, dosage, time,
                rate, mrp,
                batch_no, batch_expiry_date, stockcode, warehousecode,
                is_billed, notes,
@@ -460,6 +464,7 @@ namespace medico_backend.Class
                @morning, @afternoon, @evening, @night,
                @morning_dose, @afternoon_dose, @evening_dose, @night_dose, @dose_unit,
                @before_food, @after_food, @days, @frequency, @qty, @route,
+               @category, @dosage, @time,
                @rate, @mrp,
                @batch_no, @batch_expiry_date, @stockcode, @warehousecode,
                false, @notes,
@@ -490,6 +495,9 @@ namespace medico_backend.Class
                         frequency = string.IsNullOrWhiteSpace(item.frequency) ? null : item.frequency.Trim(),
                         item.qty,
                         item.route,
+                        item.category,
+                        item.dosage,
+                        item.time,
                         item.rate,
                         item.mrp,
                         batch_no = string.IsNullOrWhiteSpace(item.batch_no) ? null : item.batch_no.Trim(),
@@ -960,6 +968,7 @@ namespace medico_backend.Class
          morning, afternoon, evening, night,
          morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
          before_food, after_food, days, frequency, qty, route,
+         category, dosage, time,
          rate, mrp, is_billed,
          batch_no,
          batch_expiry_date::timestamp AS batch_expiry_date,
@@ -1492,6 +1501,7 @@ ORDER BY im.created_at DESC;";
          morning, afternoon, evening, night,
          morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
          before_food, after_food, days, frequency, qty, route,
+         category, dosage, time,
          rate, mrp, is_billed,
          batch_no,
          batch_expiry_date::timestamp AS batch_expiry_date,

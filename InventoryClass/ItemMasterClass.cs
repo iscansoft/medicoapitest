@@ -854,6 +854,33 @@ namespace medico_backend.InventoryClass
                 {
                     try
                     {
+                        var exists = await db.ExecuteScalarAsync<long?>(@"
+                SELECT purchasecode
+                FROM public.purchase_master
+                WHERE purchasecode = @purchasecode
+                  AND tenantcode = @tenantcode
+                  AND deleted = false
+                FOR UPDATE;",
+                            new { purchasecode, tenantcode },
+                            transaction);
+
+                        if (!exists.HasValue)
+                        {
+                            transaction.Rollback();
+                            return "Failed";
+                        }
+
+                        var oldDetails = (await db.QueryAsync<purchase_detail>(@"
+                SELECT *
+                FROM public.purchase_detail
+                WHERE purchasecode = @purchasecode
+                  AND tenantcode = @tenantcode;",
+                            new { purchasecode, tenantcode },
+                            transaction)).ToList();
+
+                        // Reverse stock added by this purchase before soft-deleting
+                        await ReversePurchaseStock(db, transaction, oldDetails, tenantcode);
+
                         int masterRows = await db.ExecuteAsync(@"
                 UPDATE public.purchase_master
                 SET
@@ -861,7 +888,8 @@ namespace medico_backend.InventoryClass
                     isactive = false,
                     modifieddate = CURRENT_TIMESTAMP
                 WHERE purchasecode = @purchasecode
-                  AND tenantcode = @tenantcode;",
+                  AND tenantcode = @tenantcode
+                  AND deleted = false;",
                             new
                             {
                                 purchasecode,
@@ -871,8 +899,9 @@ namespace medico_backend.InventoryClass
 
                         await db.ExecuteAsync(
                             @"DELETE FROM public.purchase_detail
-                      WHERE purchasecode = @purchasecode;",
-                            new { purchasecode },
+                      WHERE purchasecode = @purchasecode
+                        AND tenantcode = @tenantcode;",
+                            new { purchasecode, tenantcode },
                             transaction);
 
                         transaction.Commit();

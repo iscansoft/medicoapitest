@@ -5205,10 +5205,20 @@ namespace medico_backend.Class
                        COALESCE(SUM(lrm.requestamount),0)::float8 AS gross_amount,
                        COALESCE(SUM(COALESCE(lrm.discountamount,0)+COALESCE(lrm.specialdiscount,0)+COALESCE(lrm.ourdiscount,0)),0)::float8 AS discount_amount,
                        COALESCE(SUM(lrm.totalamount),0)::float8   AS net_amount,
-                       COALESCE(SUM(LEAST(COALESCE(lrm.advanceamount,0), LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)))),0)::float8 AS advance_used,
-                       COALESCE(SUM(GREATEST(LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - COALESCE(lrm.advanceamount,0), 0)),0)::float8 AS collected_amount,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount,0) - COALESCE(lrm.paidamount,0), 0)),0)::float8 AS due_amount
+                       COALESCE(SUM(LEAST(GREATEST(0, COALESCE(lrm.advanceamount,0) - fp.future_adv), GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid))),0)::float8 AS advance_used,
+                       COALESCE(SUM(GREATEST(GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid) - LEAST(GREATEST(0, COALESCE(lrm.advanceamount,0) - fp.future_adv), GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid)), 0)),0)::float8 AS collected_amount,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount,0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid), 0)),0)::float8 AS due_amount
                   FROM lab_request_master lrm
+                  LEFT JOIN LATERAL (
+                      SELECT COALESCE(SUM(bcb.collectedamount), 0)::float8 AS future_paid,
+                             COALESCE(SUM(CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED')
+                                               THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS future_adv
+                        FROM balancecollectionby bcb
+                       WHERE bcb.request_guid = lrm.requestguid::text
+                         AND bcb.tenant_code = lrm.tenant_code
+                         AND COALESCE(bcb.deleted,false) = false
+                         AND COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+                  ) fp ON true
                  WHERE {HospBillWhere}
                    AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
                    AND lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc
@@ -5322,14 +5332,22 @@ namespace medico_backend.Class
             return (await db.QueryAsync<HmsOutstandingRow>($@"
                 SELECT {DeptCase} AS dept,
                        COUNT(*)::int AS bill_count,
-                       COALESCE(SUM(COALESCE(lrm.totalamount,0)-COALESCE(lrm.paidamount,0)),0)::float8 AS amount
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount,0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid), 0)),0)::float8 AS amount
                   FROM lab_request_master lrm
+                  LEFT JOIN LATERAL (
+                      SELECT COALESCE(SUM(bcb.collectedamount), 0)::float8 AS future_paid
+                        FROM balancecollectionby bcb
+                       WHERE bcb.request_guid = lrm.requestguid::text
+                         AND bcb.tenant_code = lrm.tenant_code
+                         AND COALESCE(bcb.deleted,false) = false
+                         AND COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+                  ) fp ON true
                  WHERE lrm.tenant_code = @t
                    AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
                    AND (@bh IS NULL OR lrm.enteredbhcode = @bh)
                    AND COALESCE(lrm.isdeleted,false) = false AND COALESCE(lrm.deleted,false) = false
                    AND lrm.requestdatetime < @toUtc
-                   AND (COALESCE(lrm.totalamount,0) - COALESCE(lrm.paidamount,0)) > 0.05
+                   AND (COALESCE(lrm.totalamount,0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid)) > 0.05
                  GROUP BY 1", p)).ToList();
         }
 
@@ -5372,12 +5390,29 @@ namespace medico_backend.Class
                     "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='sales_master')"))
                     return (summary, ledger, outstanding);
 
-                // only these statuses are really "unpaid"; any other status = fully paid
+                bool hasDueTables = await db.ExecuteScalarAsync<bool>(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='due_collection_detail') " +
+                    "AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='due_collection_master')");
+
+                string futureDueJoin = hasDueTables
+                    ? @"LEFT JOIN (
+                            SELECT d.salescode, SUM(d.collectedamount) AS future_due
+                              FROM public.due_collection_detail d
+                              JOIN public.due_collection_master m ON m.duecollectioncode = d.duecollectioncode
+                             WHERE COALESCE(m.deleted,false) = false
+                               AND m.tenantcode = @t
+                               AND m.requestdate >= @toLocal
+                             GROUP BY d.salescode
+                        ) fd ON fd.salescode = sm.salescode"
+                    : "";
+                string futureDueExpr = hasDueTables ? "COALESCE(fd.future_due, 0)" : "0";
+
+                // only these statuses are really "unpaid"; any other status = fully paid (subtract any due collected after @toLocal)
                 const string OpenStatus = "UPPER(COALESCE(sm.paymentstatus,'')) IN ('DUE','PARTIAL','PENDING','UNPAID','CREDIT')";
-                const string PaidExpr = @"(CASE WHEN UPPER(COALESCE(sm.paymentstatus,'')) IN ('DUE','PARTIAL','PENDING','UNPAID','CREDIT')
+                string PaidExpr = $@"GREATEST(0, (CASE WHEN UPPER(COALESCE(sm.paymentstatus,'')) IN ('DUE','PARTIAL','PENDING','UNPAID','CREDIT')
                                                 THEN LEAST(COALESCE(sm.netamount,0), COALESCE(sm.collectedamount,0) + COALESCE(sm.paidviarecipt,0))
-                                                ELSE COALESCE(sm.netamount,0) END)";
-                const string DueExpr = "(COALESCE(sm.netamount,0) - " + PaidExpr + ")";
+                                                ELSE COALESCE(sm.netamount,0) END) - {futureDueExpr})";
+                string DueExpr = "(COALESCE(sm.netamount,0) - " + PaidExpr + ")";
 
                 // summary (bills of the period) — exact bill amounts without rounding off, plus roundoff separately
                 var s = await db.QueryFirstOrDefaultAsync<HmsDeptSummaryRow>($@"
@@ -5390,6 +5425,7 @@ namespace medico_backend.Class
                            COALESCE(SUM({PaidExpr}),0)::float8   AS collected_amount,
                            COALESCE(SUM({DueExpr}),0)::float8    AS due_amount
                       FROM public.sales_master sm
+                      {futureDueJoin}
                      WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
                        AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
                        AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)", p);
@@ -5432,6 +5468,7 @@ namespace medico_backend.Class
                            COALESCE(sm.pmc2_amount,0)::float8 AS pmc2_amt,
                            COALESCE(sm.pmc3_amount,0)::float8 AS pmc3_amt
                       FROM public.sales_master sm
+                      {futureDueJoin}
                      WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
                        AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
                        AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)", p)).ToList();
@@ -5519,13 +5556,14 @@ namespace medico_backend.Class
 
                 ledger.AddRange(otherLedger);
 
-                // overall outstanding (from inception up to todate, only really-unpaid statuses)
+                // overall outstanding (from inception up to todate, only really-unpaid statuses as of @toLocal)
                 var o = await db.QueryFirstOrDefaultAsync<HmsOutstandingRow>($@"
                     SELECT 'PHARMACY' AS dept, COUNT(*)::int AS bill_count,
                            COALESCE(SUM({DueExpr}),0)::float8 AS amount
                       FROM public.sales_master sm
+                      {futureDueJoin}
                      WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
-                       AND {OpenStatus}
+                       AND ({OpenStatus} OR {futureDueExpr} > 0.004)
                        AND (@bh IS NULL OR sm.bh_code = @bh)
                        AND sm.billdate < @toLocal
                        AND ({DueExpr}) > 0.05", p);

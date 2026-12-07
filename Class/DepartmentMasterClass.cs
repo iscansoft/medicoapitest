@@ -184,8 +184,8 @@ bill_lines AS (
            lrm.concessionreason  AS reason,
            (COALESCE(lrm.discountamount,0)+COALESCE(lrm.specialdiscount,0)+COALESCE(lrm.ourdiscount,0))::float8 AS bill_discount,
            COALESCE(lrm.totalamount,0)::float8 AS bill_total,
-           LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0))::float8 AS bill_paid,
-           LEAST(COALESCE(lrm.advanceamount,0), COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0))::float8 AS bill_adv,
+           GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid)::float8 AS bill_paid,
+           LEAST(GREATEST(0, COALESCE(lrm.advanceamount,0) - fp.future_adv), GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid))::float8 AS bill_adv,
            COALESCE(dm.dptcode,0)::numeric AS dptcode,
            COALESCE(dm.name,'OTHER SERVICES') AS department_name,
            COALESCE(gm.gcode,0)::numeric AS gcode,
@@ -202,6 +202,16 @@ bill_lines AS (
      CROSS JOIN LATERAL (SELECT GREATEST(COALESCE(lrd.testamount,0),
                                          COALESCE(lrd.newamount,0)+COALESCE(lrd.discount,0),
                                          COALESCE(lrd.testrate,0)*COALESCE(lrd.qty,1))::float8 AS line_gross) g
+      LEFT JOIN LATERAL (
+          SELECT COALESCE(SUM(bcb.collectedamount), 0)::float8 AS future_paid,
+                 COALESCE(SUM(CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED')
+                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS future_adv
+            FROM balancecollectionby bcb
+           WHERE bcb.request_guid = lrm.requestguid::text
+             AND bcb.tenant_code = lrm.tenant_code
+             AND COALESCE(bcb.deleted,false) = false
+             AND COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+      ) fp ON true
       LEFT JOIN test_master tm
         ON tm.tcode = lrd.tcode AND tm.tenant_code = lrm.tenant_code AND COALESCE(tm.deleted,false)=false
       LEFT JOIN group_master gm
@@ -340,10 +350,11 @@ bill_lines AS (
 
             // 3) Overall outstanding up to to_date
             string dueSql = $@"
-                WITH {LinesCte(Live + " AND lrm.requestdatetime < @toUtc AND (COALESCE(lrm.totalamount,0)-COALESCE(lrm.paidamount,0)) > 0.05" + BranchCnt, false)}
+                WITH {LinesCte(Live + " AND lrm.requestdatetime < @toUtc" + BranchCnt, false)}
                 SELECT dptcode, department_name, SUM((bill_total - bill_paid) * share)::float8 AS due
                   FROM bill_lines
                  WHERE dptcode > 0 AND (@dpt IS NULL OR dptcode = @dpt)
+                   AND (bill_total - bill_paid) > 0.05
                  GROUP BY dptcode, department_name";
 
             // 4) Cancelled bills in the period (their lines are flagged isdeleted, so no line filter)

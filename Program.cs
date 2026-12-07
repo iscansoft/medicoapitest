@@ -231,7 +231,8 @@ builder.Services.AddScoped<DoctorCashAdviceClass>();
 builder.Services.AddScoped<DoctorCashAdviceController>();
 builder.Services.AddScoped<DoctorScheduleClass>();
 builder.Services.AddScoped<DoctorScheduleController>();
-
+builder.Services.AddScoped<OpCaseSheetMasterClass>();
+builder.Services.AddScoped<OpCaseSheetMasterController>();
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
