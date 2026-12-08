@@ -437,6 +437,7 @@ namespace medico_backend.InventoryClass
                         foreach (var item in request.details)
                         {
                             item.purchasecode = purchasecode;
+                            item.batchno = NormBatch(item.batchno);          // blank => NULL
                             item.packg = item.quantity * item.packsize;   // total strips/units = qty * packsize
 
                             await db.ExecuteAsync(
@@ -446,128 +447,7 @@ namespace medico_backend.InventoryClass
 
                             if (isDraft) continue;   // drafts do NOT touch stock
 
-                            // Guard against divide-by-zero
-                            if (item.packsize <= 0)
-                                throw new Exception($"Invalid packsize for item {item.itemcode}: packsize must be greater than 0");
-
-                            decimal unitPrice = item.rate / item.packsize;   // strip/unit price
-                            decimal mrpUnit = item.mrp / item.packsize;
-
-                            // Check stock exists
-                            string checkStockQuery = @"
-       SELECT stockcode
-       FROM stock_master
-       WHERE itemcode = @itemcode
-       AND warehousecode = @warehousecode
-       AND batchno = @batchno;";
-
-                            var stockcode = await db.ExecuteScalarAsync<long?>(
-                                checkStockQuery,
-                                new
-                                {
-                                    item.itemcode,
-                                    item.warehousecode,
-                                    item.batchno
-                                },
-                                transaction);
-
-                            // Update Existing Stock
-                            if (stockcode.HasValue)
-                            {
-                                string updateStockQuery = @"
-   UPDATE stock_master
-   SET
-       purchasedqty = purchasedqty + @packg,
-       closingstock = closingstock + @packg,
-       unitcost = @unitPrice,
-       mrpunit = @mrpUnit,
-       stockvalue =
-           (closingstock + @packg) * @unitPrice,
-       modifieddate = CURRENT_TIMESTAMP
-   WHERE stockcode = @stockcode;";
-
-                                await db.ExecuteAsync(
-                                    updateStockQuery,
-                                    new
-                                    {
-                                        stockcode = stockcode.Value,
-                                        item.packg,
-                                        unitPrice,
-                                        mrpUnit
-                                    },
-                                    transaction);
-                            }
-                            else
-                            {
-                                string insertStockQuery = @"
-   INSERT INTO stock_master
-   (
-       itemcode,
-       warehousecode,
-       branchcode,
-       openingstock,
-       purchasedqty,
-       soldqty,
-       damagedqty,
-       returnqty,
-       closingstock,
-       unitcost,
-       mrpunit,
-       stockvalue,
-       batchno,
-       manufacturingdate,
-       expirydate,
-       isactive,
-       deleted,
-       createddate,
-       usercode,
-       tenantcode,
-       companycode
-   )
-   VALUES
-   (
-       @itemcode,
-       @warehousecode,
-       @branchcode,
-       0,
-       @packg,
-       0,
-       0,
-       0,
-       @packg,
-       @unitPrice,
-       @mrpUnit,
-       (@packg * @unitPrice),
-       @batchno,
-       @manufacturingdate,
-       @expirydate,
-       true,
-       false,
-       CURRENT_TIMESTAMP,
-       @usercode,
-       @tenantcode,
-       @companycode
-   );";
-
-                                await db.ExecuteAsync(
-                                    insertStockQuery,
-                                    new
-                                    {
-                                        item.itemcode,
-                                        item.warehousecode,
-                                        branchcode = request.master.branchcode,
-                                        item.packg,
-                                        unitPrice,
-                                        mrpUnit,
-                                        item.batchno,
-                                        item.manufacturingdate,
-                                        item.expirydate,
-                                        usercode = request.master.usercode,
-                                        tenantcode = request.master.tenantcode,
-                                        companycode = request.master.companycode
-                                    },
-                                    transaction);
-                            }
+                            await ApplyPurchaseStock(db, transaction, item, request.master);
                         }
 
                         if (!isDraft)
@@ -586,45 +466,77 @@ namespace medico_backend.InventoryClass
                 }
             }
         }
-        // Undo the stock effect of OLD purchase detail rows
+        // Units this purchase line added to stock
+        private static decimal PurchaseAddedQty(purchase_detail d) =>
+            d.packg > 0 ? d.packg : d.quantity * (d.packsize > 0 ? d.packsize : 1);
+
+        // Take this purchase's stock back out. Used by UPDATE and DELETE.
+        // Blocks the action if that stock has already been sold / issued / transferred.
         private async Task ReversePurchaseStock(IDbConnection db, IDbTransaction tx,
-            IEnumerable<purchase_detail> oldDetails, string tenantcode)
+            IEnumerable<purchase_detail> oldDetails, string tenantcode, string action)
         {
             foreach (var old in oldDetails)
             {
-                decimal qty = old.packg > 0 ? old.packg : old.quantity * old.packsize;
-                if (qty <= 0) continue;
+                decimal added = PurchaseAddedQty(old);
+                if (added <= 0) continue;
+
+                // already left stock through purchase return / indent issue -> don't take it out twice
+                decimal toReduce = added - old.returnedqty - old.issuedqty;
+                if (toReduce <= 0) continue;
+
+                string batchText = string.IsNullOrEmpty(old.batchno) ? "(none)" : old.batchno;
 
                 var stock = await db.QueryFirstOrDefaultAsync<stock_master>(@"
-            SELECT stockcode, closingstock, unitcost
-            FROM stock_master
-            WHERE itemcode = @itemcode
-              AND warehousecode = @warehousecode
-              AND batchno = @batchno
-              AND tenantcode = @tenantcode
-              AND deleted = false
-            FOR UPDATE;",
-                    new { old.itemcode, old.warehousecode, old.batchno, tenantcode }, tx);
+                    SELECT stockcode, COALESCE(closingstock,0) AS closingstock, COALESCE(unitcost,0) AS unitcost
+                    FROM public.stock_master
+                    WHERE itemcode = @itemcode
+                      AND (@warehousecode = 0 OR warehousecode = @warehousecode)
+                      AND TRIM(COALESCE(batchno,'')) = TRIM(COALESCE(@batchno,''))
+                      AND tenantcode = @tenantcode
+                      AND deleted = false
+                    ORDER BY stockcode
+                    LIMIT 1
+                    FOR UPDATE;",
+                    new { old.itemcode, old.warehousecode, batchno = NormBatch(old.batchno), tenantcode }, tx);
 
-                if (stock == null) continue;   // nothing to reverse (legacy row)
-
-                if (stock.closingstock < qty)
+                if (stock == null)
                     throw new Exception(
-                        $"Cannot update purchase: item {old.itemcode}, batch {old.batchno} " +
-                        $"has only {stock.closingstock} in stock, but {qty} must be reversed (already sold/issued).");
+                        $"Cannot {action} purchase: stock row not found for item {old.itemcode}, batch {batchText}.");
+
+                // stock was sold / issued / transferred -> do not allow
+                if (stock.closingstock < toReduce)
+                    throw new Exception(
+                        $"Cannot {action} purchase: item {old.itemcode}, batch {batchText} has only " +
+                        $"{stock.closingstock} in stock, but {toReduce} must be removed (already sold/issued).");
 
                 await db.ExecuteAsync(@"
-            UPDATE stock_master
-            SET purchasedqty = purchasedqty - @qty,
-                closingstock = closingstock - @qty,
-                stockvalue   = (closingstock - @qty) * unitcost,
-                modifieddate = CURRENT_TIMESTAMP
-            WHERE stockcode = @stockcode;",
-                    new { qty, stockcode = stock.stockcode }, tx);
+                    UPDATE public.stock_master
+                    SET purchasedqty = GREATEST(COALESCE(purchasedqty, 0) - @added, 0),
+                        closingstock = COALESCE(closingstock, 0) - @toReduce,
+                        stockvalue   = (COALESCE(closingstock, 0) - @toReduce) * COALESCE(unitcost, 0),
+                        deleted      = CASE
+                                           WHEN @isDelete
+                                            AND (COALESCE(closingstock, 0) - @toReduce) <= 0
+                                            AND COALESCE(openingstock, 0) <= 0
+                                            AND GREATEST(COALESCE(purchasedqty, 0) - @added, 0) <= 0
+                                           THEN true
+                                           ELSE deleted
+                                       END,
+                        isactive     = CASE
+                                           WHEN @isDelete
+                                            AND (COALESCE(closingstock, 0) - @toReduce) <= 0
+                                            AND COALESCE(openingstock, 0) <= 0
+                                            AND GREATEST(COALESCE(purchasedqty, 0) - @added, 0) <= 0
+                                           THEN false
+                                           ELSE isactive
+                                       END,
+                        modifieddate = CURRENT_TIMESTAMP
+                    WHERE stockcode = @stockcode;",
+                    new { added, toReduce, isDelete = action == "delete", stockcode = stock.stockcode }, tx);
             }
         }
 
-        // Apply NEW purchase detail row to stock (same logic as InsertPurchase)
+        // Add this purchase line to stock (used by INSERT and UPDATE)
         private async Task ApplyPurchaseStock(IDbConnection db, IDbTransaction tx,
             purchase_detail item, purchase_master master)
         {
@@ -632,44 +544,47 @@ namespace medico_backend.InventoryClass
                 throw new Exception($"Invalid packsize for item {item.itemcode}: packsize must be greater than 0");
 
             decimal unitPrice = item.rate / item.packsize;
-            decimal mrpUnit = item.mrp / item.packsize;
+            decimal mrpUnit   = item.mrp / item.packsize;
+            string? batch     = NormBatch(item.batchno);
 
             var stockcode = await db.ExecuteScalarAsync<long?>(@"
-        SELECT stockcode FROM stock_master
-        WHERE itemcode = @itemcode
-          AND warehousecode = @warehousecode
-          AND batchno = @batchno
-          AND tenantcode = @tenantcode
-          AND deleted = false
-        FOR UPDATE;",
-                new { item.itemcode, item.warehousecode, item.batchno, tenantcode = master.tenantcode }, tx);
+                SELECT stockcode FROM public.stock_master
+                WHERE itemcode = @itemcode
+                  AND warehousecode = @warehousecode
+                  AND COALESCE(batchno,'') = COALESCE(@batchno,'')
+                  AND tenantcode = @tenantcode
+                  AND deleted = false
+                ORDER BY stockcode
+                LIMIT 1
+                FOR UPDATE;",
+                new { item.itemcode, item.warehousecode, batchno = batch, tenantcode = master.tenantcode }, tx);
 
             if (stockcode.HasValue)
             {
                 await db.ExecuteAsync(@"
-            UPDATE stock_master
-            SET purchasedqty = purchasedqty + @packg,
-                closingstock = closingstock + @packg,
-                unitcost     = @unitPrice,
-                mrpunit      = @mrpUnit,
-                stockvalue   = (closingstock + @packg) * @unitPrice,
-                modifieddate = CURRENT_TIMESTAMP
-            WHERE stockcode = @stockcode;",
+                    UPDATE public.stock_master
+                    SET purchasedqty = purchasedqty + @packg,
+                        closingstock = closingstock + @packg,
+                        unitcost     = @unitPrice,
+                        mrpunit      = @mrpUnit,
+                        stockvalue   = (closingstock + @packg) * @unitPrice,
+                        modifieddate = CURRENT_TIMESTAMP
+                    WHERE stockcode = @stockcode;",
                     new { stockcode = stockcode.Value, item.packg, unitPrice, mrpUnit }, tx);
             }
             else
             {
                 await db.ExecuteAsync(@"
-            INSERT INTO stock_master
-            (itemcode, warehousecode, branchcode, openingstock, purchasedqty, soldqty,
-             damagedqty, returnqty, closingstock, unitcost, mrpunit, stockvalue,
-             batchno, manufacturingdate, expirydate, isactive, deleted, createddate,
-             usercode, tenantcode, companycode)
-            VALUES
-            (@itemcode, @warehousecode, @branchcode, 0, @packg, 0,
-             0, 0, @packg, @unitPrice, @mrpUnit, (@packg * @unitPrice),
-             @batchno, @manufacturingdate, @expirydate, true, false, CURRENT_TIMESTAMP,
-             @usercode, @tenantcode, @companycode);",
+                    INSERT INTO public.stock_master
+                    (itemcode, warehousecode, branchcode, openingstock, purchasedqty, soldqty,
+                     damagedqty, returnqty, closingstock, unitcost, mrpunit, stockvalue,
+                     batchno, manufacturingdate, expirydate, isactive, deleted, createddate,
+                     usercode, tenantcode, companycode)
+                    VALUES
+                    (@itemcode, @warehousecode, @branchcode, 0, @packg, 0,
+                     0, 0, @packg, @unitPrice, @mrpUnit, (@packg * @unitPrice),
+                     @batchno, @manufacturingdate, @expirydate, true, false, CURRENT_TIMESTAMP,
+                     @usercode, @tenantcode, @companycode);",
                     new
                     {
                         item.itemcode,
@@ -678,7 +593,7 @@ namespace medico_backend.InventoryClass
                         item.packg,
                         unitPrice,
                         mrpUnit,
-                        item.batchno,
+                        batchno = batch,
                         item.manufacturingdate,
                         item.expirydate,
                         usercode = master.usercode,
@@ -765,8 +680,20 @@ namespace medico_backend.InventoryClass
                         // ─────────────────────────────────────────────
                         // 2. Reverse the stock effect of the OLD details
                         // ─────────────────────────────────────────────
-                        var oldDetails = (await db.QueryAsync<purchase_detail>(@"
-                    SELECT itemcode, warehousecode, batchno, quantity, packsize, packg
+                        bool hasIssuedQty = await db.ExecuteScalarAsync<bool>(@"
+                            SELECT EXISTS (
+                                SELECT 1 FROM information_schema.columns
+                                WHERE table_schema = 'public'
+                                  AND table_name   = 'purchase_detail'
+                                  AND column_name  = 'issuedqty'
+                            );", transaction: transaction);
+
+                        string issuedCol = hasIssuedQty ? "COALESCE(issuedqty,0)" : "0::numeric";
+
+                        var oldDetails = (await db.QueryAsync<purchase_detail>($@"
+                    SELECT purchasedetailcode, itemcode, warehousecode, batchno, quantity, packsize, packg,
+                           COALESCE(returnedqty,0) AS returnedqty,
+                           {issuedCol}             AS issuedqty
                     FROM public.purchase_detail
                     WHERE purchasecode = @purchasecode
                       AND tenantcode = @tenantcode;",
@@ -778,7 +705,13 @@ namespace medico_backend.InventoryClass
                             transaction)).ToList();
 
                         if (!wasDraft)
-                            await ReversePurchaseStock(db, transaction, oldDetails, tenantcode);
+                        {
+                            // the old lines are deleted and re-inserted, so purchase return / indent links would break
+                            if (oldDetails.Any(d => d.returnedqty > 0 || d.issuedqty > 0))
+                                throw new Exception("Cannot update purchase: some items were already returned or issued.");
+
+                            await ReversePurchaseStock(db, transaction, oldDetails, tenantcode, "update");
+                        }
 
                         // ─────────────────────────────────────────────
                         // 3. Delete old details
@@ -818,6 +751,7 @@ namespace medico_backend.InventoryClass
                         {
                             item.purchasecode = request.master.purchasecode;
                             item.tenantcode = tenantcode;
+                            item.batchno = NormBatch(item.batchno);
                             item.packg = item.quantity * item.packsize;   // total units = qty * packsize
 
                             await db.ExecuteAsync(detailQuery, item, transaction);
@@ -854,55 +788,58 @@ namespace medico_backend.InventoryClass
                 {
                     try
                     {
-                        var exists = await db.ExecuteScalarAsync<long?>(@"
-                SELECT purchasecode
-                FROM public.purchase_master
-                WHERE purchasecode = @purchasecode
-                  AND tenantcode = @tenantcode
-                  AND deleted = false
-                FOR UPDATE;",
+                        var existing = await db.QueryFirstOrDefaultAsync<dynamic>(@"
+                    SELECT purchasecode, COALESCE(isdraft,false) AS isdraft
+                    FROM public.purchase_master
+                    WHERE purchasecode = @purchasecode
+                      AND tenantcode = @tenantcode
+                      AND deleted = false
+                    FOR UPDATE;",
                             new { purchasecode, tenantcode },
                             transaction);
 
-                        if (!exists.HasValue)
+                        if (existing == null)
                         {
                             transaction.Rollback();
                             return "Failed";
                         }
 
+                        bool wasDraft = (bool)existing.isdraft;
+
                         var oldDetails = (await db.QueryAsync<purchase_detail>(@"
-                SELECT *
-                FROM public.purchase_detail
-                WHERE purchasecode = @purchasecode
-                  AND tenantcode = @tenantcode;",
+                    SELECT *
+                    FROM public.purchase_detail
+                    WHERE purchasecode = @purchasecode
+                      AND (tenantcode = @tenantcode OR NULLIF(TRIM(tenantcode),'') IS NULL);",
                             new { purchasecode, tenantcode },
                             transaction)).ToList();
 
-                        // Reverse stock added by this purchase before soft-deleting
-                        await ReversePurchaseStock(db, transaction, oldDetails, tenantcode);
+                        // Draft purchases never touched stock -> nothing to reverse
+                        if (!wasDraft)
+                            await ReversePurchaseStock(db, transaction, oldDetails, tenantcode, "delete");
 
                         int masterRows = await db.ExecuteAsync(@"
-                UPDATE public.purchase_master
-                SET
-                    deleted = true,
-                    isactive = false,
-                    modifieddate = CURRENT_TIMESTAMP
-                WHERE purchasecode = @purchasecode
-                  AND tenantcode = @tenantcode
-                  AND deleted = false;",
-                            new
-                            {
-                                purchasecode,
-                                tenantcode
-                            },
-                            transaction);
-
-                        await db.ExecuteAsync(
-                            @"DELETE FROM public.purchase_detail
-                      WHERE purchasecode = @purchasecode
-                        AND tenantcode = @tenantcode;",
+                    UPDATE public.purchase_master
+                    SET deleted = true,
+                        isactive = false,
+                        modifieddate = CURRENT_TIMESTAMP
+                    WHERE purchasecode = @purchasecode
+                      AND tenantcode = @tenantcode
+                      AND deleted = false;",
                             new { purchasecode, tenantcode },
                             transaction);
+
+                        await db.ExecuteAsync(@"
+                    DELETE FROM public.purchase_detail
+                    WHERE purchasecode = @purchasecode
+                      AND tenantcode = @tenantcode;",
+                            new { purchasecode, tenantcode },
+                            transaction);
+
+                        // keep item master MRP in sync with the remaining stock
+                        if (!wasDraft)
+                            foreach (var itemcode in oldDetails.Select(d => d.itemcode).Distinct())
+                                await RefreshItemMasterPrice(db, transaction, itemcode, tenantcode);
 
                         transaction.Commit();
 
@@ -916,7 +853,6 @@ namespace medico_backend.InventoryClass
                 }
             }
         }
-
         public async Task<IEnumerable<purchase_request>> GetAllPurchases(string tenantcode)
         {
             using IDbConnection db = new NpgsqlConnection(con);
@@ -4267,6 +4203,7 @@ WHERE stockcode=@stockcode;";
         v.phonenumber,
         v.gstnumber,
         pd.rate,
+        pd.taxpercentage,
         pd.receivedqty,
         COALESCE(pd.returnedqty, 0) AS returnedqty,
         COALESCE(stk.closingstock, 0) AS availableqty,
@@ -4357,6 +4294,8 @@ WHERE stockcode=@stockcode;";
                         throw new Exception($"Cannot return {totalqty} for item {item.itemcode}; only {stock.closingstock} available");
 
                     decimal amount = totalqty * detail.rate;
+                    decimal taxpercentage = detail.taxpercentage;
+                    decimal taxamount = Math.Round(amount * taxpercentage / 100m, 2);
 
                     // ==========================
                     // 2) Update purchase_detail.returnedqty
@@ -4387,6 +4326,7 @@ WHERE stockcode=@stockcode;";
             (
                 purchasedetailcode, purchasecode, itemcode, vendorcode, batchno,
                 returnqty, packsize, totalqty, rate, amount,
+                taxpercentage, taxamount,
                 warehousecode, remarks,
                 isactive, deleted, createddate, usercode, tenantcode
             )
@@ -4394,6 +4334,7 @@ WHERE stockcode=@stockcode;";
             (
                 @purchasedetailcode, @purchasecode, @itemcode, @vendorcode, @batchno,
                 @returnqty, @packsize, @totalqty, @rate, @amount,
+                @taxpercentage, @taxamount,
                 @warehousecode, @remarks,
                 true, false, CURRENT_TIMESTAMP, @usercode, @tenantcode
             )
@@ -4410,6 +4351,8 @@ WHERE stockcode=@stockcode;";
                             totalqty,
                             rate = detail.rate,
                             amount,
+                            taxpercentage,
+                            taxamount,
                             item.warehousecode,
                             remarks = item.remarks ?? request.remarks,
                             request.usercode,
@@ -7377,6 +7320,8 @@ stock_transfer_partial_reject_request request)
                     totalqty,
                     rate,
                     amount,
+                    taxpercentage,
+                    taxamount,
                     warehousecode,
                     remarks,
                     isactive,
@@ -11179,6 +11124,92 @@ AND COALESCE(billed_status, false) = false",
                 tx.Rollback();
                 throw new Exception("Sales return receive update failed: " + ex.Message);
             }
+        }
+        // ─── INV BILL NO SEQUENCE CRUD (inv_billno_sequence) ─────────────────────────
+
+        // List sequences (optionally for one config) with the config name
+        public async Task<IEnumerable<dynamic>> GetInvBillNoSequences(string tenantcode, long? bncode = null)
+        {
+            using var db = new NpgsqlConnection(con);
+            return await db.QueryAsync(@"
+        SELECT s.seq_id, s.bncode, m.name AS configname, m.shortname,
+               s.bhcode, s.cntcode, s.warehousecode,
+               s.orderno AS lastorderno,
+               s.last_used_date::timestamp AS last_used_date,
+               s.snoprint AS lastbillno
+        FROM inv_billno_sequence s
+        LEFT JOIN inv_billno_master m
+               ON m.bncode = s.bncode AND m.tenantcode = s.tenantcode
+        WHERE s.tenantcode = @tenantcode
+          AND (@bncode::bigint IS NULL OR s.bncode = @bncode::bigint)
+        ORDER BY s.bncode, s.seq_id;",
+                new { tenantcode, bncode });
+        }
+
+        // Manually set the LAST USED number. The next bill will be orderno + 1.
+        public async Task<string> SetInvBillNoSequence(long seq_id, int orderno, string tenantcode)
+        {
+            if (orderno < 0) return "orderno cannot be negative.";
+
+            using var db = new NpgsqlConnection(con);
+            int rows = await db.ExecuteAsync(@"
+        UPDATE inv_billno_sequence
+        SET orderno = @orderno
+        WHERE seq_id = @seq_id AND tenantcode = @tenantcode;",
+                new { seq_id, orderno, tenantcode });
+
+            return rows > 0 ? "SUCCESS" : "Sequence not found.";
+        }
+
+        // Reset: next bill starts again from the config's starting orderno
+        public async Task<string> ResetInvBillNoSequence(long seq_id, string tenantcode)
+        {
+            using var db = new NpgsqlConnection(con);
+            int rows = await db.ExecuteAsync(@"
+        UPDATE inv_billno_sequence s
+        SET orderno = GREATEST(COALESCE(m.orderno,1) - 1, 0),
+            last_used_date = NULL,
+            snoprint = NULL
+        FROM inv_billno_master m
+        WHERE s.seq_id = @seq_id
+          AND s.tenantcode = @tenantcode
+          AND m.bncode = s.bncode
+          AND m.tenantcode = s.tenantcode;",
+                new { seq_id, tenantcode });
+
+            return rows > 0 ? "SUCCESS" : "Sequence not found.";
+        }
+
+        // Delete a sequence row (it is recreated automatically on the next bill)
+        public async Task<string> DeleteInvBillNoSequence(long seq_id, string tenantcode)
+        {
+            using var db = new NpgsqlConnection(con);
+            int rows = await db.ExecuteAsync(
+                "DELETE FROM inv_billno_sequence WHERE seq_id = @seq_id AND tenantcode = @tenantcode;",
+                new { seq_id, tenantcode });
+
+            return rows > 0 ? "SUCCESS" : "Sequence not found.";
+        }
+
+        // ─── LAB SETTING: OLD / NEW switch (HMS DB) ──────────────────────────────────
+
+        public async Task<(bool useNewSeq, string mode)> GetInvBillSeqSettingPublic(string tenantcode, int? bhcode)
+            => await GetInventoryBillSeqSetting(tenantcode, bhcode);
+
+        // Updates the existing lab_settings row (bh_code = branch, or 0 / NULL for all)
+        public async Task<string> SetInvBillSeqSetting(string tenantcode, int? bhcode, bool useNew)
+        {
+            using var hmsDb = new NpgsqlConnection(_hmsCon);
+            int rows = await hmsDb.ExecuteAsync(@"
+        UPDATE lab_settings
+        SET use_inventory_billno_sequence = @useNew,
+            inventory_bill_seq_mode = @mode
+        WHERE tenant_code = @tenantcode
+          AND deleted = false
+          AND (@bhcode::int IS NULL OR bh_code = @bhcode::int OR bh_code = 0 OR bh_code IS NULL);",
+                new { tenantcode, bhcode, useNew, mode = useNew ? "NEW" : "OLD" });
+
+            return rows > 0 ? "SUCCESS" : "No lab_settings row found for this tenant.";
         }
     }
 }

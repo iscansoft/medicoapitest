@@ -120,6 +120,18 @@ namespace medico_backend.Class
                     }
                 }
 
+                bool advanceOnly = string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase);
+                double realPaid = advanceOnly ? 0 : (req.paidamount ?? 0) - (req.advanceamount ?? 0);
+
+                var cPay = await ResolveBillPaymodes(
+                    db, tx, tenantCode,
+                    req.pmc1, req.pmc2, req.pmc3,
+                    req.pmc1_amount, req.pmc2_amount, req.pmc3_amount,
+                    req.pmcode, req.collection_type, realPaid);
+                if (cPay.error != null) { tx.Rollback(); return (cPay.error, null); }
+                var codes = cPay.codes;
+                decimal? resolvedPmcode = cPay.singlePmcode;
+
                 // Generate Bill sequence and barcode numbers (as per LIMS backend sequence engine)
                 var billNumInfo = await GetNextNumber(db, tx, tenantCode, req.enteredbhcode, req.cntcode, DateTime.UtcNow, isSampleNo: true);
 
@@ -152,7 +164,7 @@ namespace medico_backend.Class
                     dcode = req.dcode,
                     consultantdcode = req.consultantdcode,
                     ftcode = req.ftcode,
-                    pmcode = req.pmcode,
+                    pmcode = resolvedPmcode,
                     ctcode = req.ctcode,
                     ricode = req.ricode,
                     requestamount = lineGrossTotal,
@@ -166,9 +178,9 @@ namespace medico_backend.Class
                     totalamount = calculativeNetAmount,
                     paidamount = req.paidamount ?? 0,
                     paidviareceipt = 0,
-                    pmc1 = req.pmc1 ?? 0,
-                    pmc2 = req.pmc2 ?? 0,
-                    pmc3 = req.pmc3 ?? 0,
+                    pmc1 = codes[0],
+                    pmc2 = codes[1],
+                    pmc3 = codes[2],
                     pmc1_amount = req.pmc1_amount ?? 0,
                     pmc2_amount = req.pmc2_amount ?? 0,
                     pmc3_amount = req.pmc3_amount ?? 0,
@@ -242,7 +254,8 @@ namespace medico_backend.Class
                 if (realMoneyPaid > 0)
                 {
                     string? receiptPaymentRef = !string.IsNullOrWhiteSpace(req.client_request_id) ? req.client_request_id : req.card_refno;
-                    await GenerateReceiptLog(db, tx, masterRecord, realMoneyPaid, req.collection_type, tenantCode, receiptPaymentRef, req.bank_app);
+                    string createCollectionType = cPay.allocations.Count > 1 ? "MIXED" : req.collection_type;
+                    await GenerateReceiptLog(db, tx, masterRecord, realMoneyPaid, createCollectionType, tenantCode, receiptPaymentRef, req.bank_app, cPay.allocations);
                 }
 
                 // If advance is chosen, deduct from patient advance deposits (FIFO)
@@ -429,13 +442,16 @@ namespace medico_backend.Class
                             WHERE rm.tenant_code = @tenantCode
                               AND rm.receipttype <> 'ADVANCE'
                               AND COALESCE(rm.isdeleted, false) = false
+                              AND rm.receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_details
+                                  WHERE requestguid = @requestGuid AND tenant_code = @tenantCode)
                               AND NOT EXISTS (
                                   SELECT 1 FROM public.receipt_details rd
                                   WHERE rd.receiptguid = rm.receiptguid
                                     AND rd.tenant_code = rm.tenant_code
                                     AND COALESCE(rd.deleted, false) = false
                               );",
-                            new { tenantCode }, tx);
+                            new { requestGuid, tenantCode }, tx);
                     }
                     else
                     {
@@ -481,6 +497,19 @@ namespace medico_backend.Class
                 {
                     existingMaster.paidamount = req.paidamount.Value;
                 }
+
+                bool uAdvanceOnly = string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase);
+                double uRealPaid = uAdvanceOnly ? 0 : Math.Max(0, (existingMaster.paidamount ?? 0) - (existingMaster.advanceamount ?? 0));
+                var uPay = await ResolveBillPaymodes(
+                    db, tx, tenantCode,
+                    req.pmc1, req.pmc2, req.pmc3,
+                    req.pmc1_amount, req.pmc2_amount, req.pmc3_amount,
+                    req.pmcode, req.collection_type, uRealPaid);
+                if (uPay.error != null) { tx.Rollback(); return (uPay.error, null); }
+                existingMaster.pmc1 = uPay.codes[0];
+                existingMaster.pmc2 = uPay.codes[1];
+                existingMaster.pmc3 = uPay.codes[2];
+                if (uPay.singlePmcode.HasValue) existingMaster.pmcode = uPay.singlePmcode;
 
                 if (existingMaster.pmcode.HasValue && existingMaster.pmcode.Value > 0)
                 {
@@ -1088,7 +1117,8 @@ namespace medico_backend.Class
             IDbConnection db, IDbTransaction tx,
             HmsLabRequestMaster master, double amount,
             string collectionType, string tenantCode,
-            string? paymentReference = null, string? bankName = null)
+            string? paymentReference = null, string? bankName = null,
+            IReadOnlyList<(double code, string name, double amt)>? allocations = null)
         {
             var now = DateTime.UtcNow;
             var receiptNumInfo = await GetNextNumber(
@@ -1109,7 +1139,7 @@ namespace medico_backend.Class
                 cntcode = master.cntcode,
                 cnttid = master.cnttid,
                 tmcode = master.tmcode,
-                pmcode = master.pmcode,
+                pmcode = (allocations != null && allocations.Count == 1) ? (decimal)allocations[0].code : master.pmcode,
                 ctcode = master.ctcode,
                 bankname = bankName,
                 paymentreference = paymentReference,
@@ -1135,45 +1165,55 @@ namespace medico_backend.Class
             };
             await db.InsertAsync(receiptMaster, tx);
 
-            var receiptDetail = new HmsReceiptDetail
-            {
-                receiptdetailsid = Guid.NewGuid().ToString(),
-                receiptguid = receiptGuid,
-                requestguid = master.requestguid,
-                receiptamount = amount,
-                discount_amount = 0,
-                refund_amount = 0,
-                deleted = false,
-                usercode = master.usercode,
-                computercode = master.computercode,
-                entereddate = now,
-                ibsdate = now,
-                tenant_code = tenantCode
-            };
-            await db.InsertAsync(receiptDetail, tx);
+            var rowsToWrite = (allocations != null && allocations.Count > 0)
+                ? allocations
+                : new List<(double code, string name, double amt)>
+                {
+                    ((double)(master.pmcode ?? 0), collectionType, amount)
+                };
 
-            var balanceCollection = new HmsBalanceCollectionBy
+            foreach (var row in rowsToWrite)
             {
-                balancecollectionbyid = Guid.NewGuid().ToString(),
-                bhcode = master.enteredbhcode,
-                collected_date = now,
-                collection_type = collectionType,
-                receipt_guid = receiptGuid,
-                request_guid = master.requestguid,
-                collectedamount = amount,
-                tmcode = master.tmcode,
-                cntcode = master.cntcode,
-                cnttid = master.cnttid,
-                ctcode = master.ctcode,
-                pmcode = master.pmcode,
-                deleted = false,
-                usercode = master.usercode,
-                computercode = master.computercode,
-                entereddate = now,
-                ibsdate = now,
-                tenant_code = tenantCode
-            };
-            await db.InsertAsync(balanceCollection, tx);
+                var receiptDetail = new HmsReceiptDetail
+                {
+                    receiptdetailsid = Guid.NewGuid().ToString(),
+                    receiptguid = receiptGuid,
+                    requestguid = master.requestguid,
+                    receiptamount = row.amt,
+                    discount_amount = 0,
+                    refund_amount = 0,
+                    deleted = false,
+                    usercode = master.usercode,
+                    computercode = master.computercode,
+                    entereddate = now,
+                    ibsdate = now,
+                    tenant_code = tenantCode
+                };
+                await db.InsertAsync(receiptDetail, tx);
+
+                var balanceCollection = new HmsBalanceCollectionBy
+                {
+                    balancecollectionbyid = Guid.NewGuid().ToString(),
+                    bhcode = master.enteredbhcode,
+                    collected_date = now,
+                    collection_type = !string.IsNullOrWhiteSpace(row.name) ? row.name : collectionType,
+                    receipt_guid = receiptGuid,
+                    request_guid = master.requestguid,
+                    collectedamount = row.amt,
+                    tmcode = master.tmcode,
+                    cntcode = master.cntcode,
+                    cnttid = master.cnttid,
+                    ctcode = master.ctcode,
+                    pmcode = row.code > 0 ? (decimal?)row.code : master.pmcode,
+                    deleted = false,
+                    usercode = master.usercode,
+                    computercode = master.computercode,
+                    entereddate = now,
+                    ibsdate = now,
+                    tenant_code = tenantCode
+                };
+                await db.InsertAsync(balanceCollection, tx);
+            }
 
             return new HmsReceiptInserted
             {
@@ -1181,6 +1221,84 @@ namespace medico_backend.Class
                 barcode = receiptNumInfo.barcode,
                 snoprint = receiptNumInfo.snoprint
             };
+        }
+
+        private static async Task<Dictionary<decimal, string>> LoadPaymodes(
+            IDbConnection db, IDbTransaction? tx, string tenantCode)
+        {
+            // The tenant's own row wins over a global row with the same code
+            var rows = await db.QueryAsync<(decimal pmcode, string name)>(@"
+                SELECT DISTINCT ON (pmcode) pmcode::numeric, UPPER(TRIM(name))
+                  FROM paymode_master
+                 WHERE (tenant_code = @tenantCode OR tenant_code IS NULL OR tenant_code IN ('0',''))
+                   AND COALESCE(deleted, false) = false
+                   AND NULLIF(TRIM(name), '') IS NOT NULL
+                 ORDER BY pmcode, (tenant_code = @tenantCode) DESC NULLS LAST",
+                new { tenantCode }, tx);
+            return rows.ToDictionary(r => r.pmcode, r => r.name);
+        }
+
+        private static double? FindPmcode(Dictionary<decimal, string> modes, double? code, string? name)
+        {
+            if (code > 0)
+                return modes.ContainsKey((decimal)code.Value) ? code : null;
+
+            var hits = modes.Where(m => string.Equals(m.Value, name?.Trim(), StringComparison.OrdinalIgnoreCase))
+                            .Take(2).ToList();
+            return hits.Count == 1 ? (double)hits[0].Key : null;   // never guess
+        }
+
+        private static async Task<(string? error, double[] codes, decimal? singlePmcode, List<(double code, string name, double amt)> allocations)>
+            ResolveBillPaymodes(
+                IDbConnection db, IDbTransaction tx, string tenantCode,
+                double? reqPmc1, double? reqPmc2, double? reqPmc3,
+                double? reqPmc1Amt, double? reqPmc2Amt, double? reqPmc3Amt,
+                decimal? reqPmcode, string? collectionType, double realPaid)
+        {
+            var slots = new[]
+            {
+                (code: reqPmc1, amt: reqPmc1Amt ?? 0),
+                (code: reqPmc2, amt: reqPmc2Amt ?? 0),
+                (code: reqPmc3, amt: reqPmc3Amt ?? 0)
+            };
+            var codes = new double[3];
+            decimal? singlePmcode = null;
+            var allocations = new List<(double code, string name, double amt)>();
+
+            double splitTotal = slots.Sum(s => s.amt);
+            if (splitTotal > 0.01 && (realPaid <= 0.001 || Math.Abs(splitTotal - realPaid) > 0.01))
+                return ($"Payment split mismatch: {splitTotal} does not equal {realPaid}.", codes, null, allocations);
+
+            if (realPaid > 0.001)
+            {
+                var modes = await LoadPaymodes(db, tx, tenantCode);
+                int used = slots.Count(s => s.amt > 0.01);
+
+                for (int i = 0; i < 3; i++)
+                {
+                    if (slots[i].amt <= 0.01) continue;
+                    var given = slots[i].code > 0 ? slots[i].code : (used == 1 ? (double?)reqPmcode : null);
+                    var code = FindPmcode(modes, given, used == 1 ? collectionType : null);
+                    if (code == null)
+                        return ("Paymode is missing or not configured for this tenant.", codes, null, allocations);
+
+                    codes[i] = code.Value;
+                    allocations.Add((code.Value, modes[(decimal)code.Value], slots[i].amt));
+                }
+
+                if (used <= 1)
+                {
+                    var single = FindPmcode(modes, used == 1 ? codes.Max() : (double?)reqPmcode, collectionType);
+                    if (single == null)
+                        return ("Paymode is missing or not configured for this tenant.", codes, null, allocations);
+
+                    singlePmcode = (decimal)single.Value;
+                    if (used == 0)
+                        allocations.Add((single.Value, modes[(decimal)single.Value], realPaid));
+                }
+            }
+
+            return (null, codes, singlePmcode, allocations);
         }
 
         // ════════════════════════════════════════════════════════════════════════
@@ -1207,26 +1325,26 @@ namespace medico_backend.Class
                 double pmc3Amt = req.pmc3_amount ?? 0;
                 double splitTotal = pmc1Amt + pmc2Amt + pmc3Amt;
 
-                string effectiveCollectionType;
+                var modes = await LoadPaymodes(db, tx, tenantCode);
 
-                if (splitTotal > 0.01)
-                {
-                    if (Math.Abs(splitTotal - req.amount) > 0.01)
-                        return ($"Payment split mismatch: pmc1+pmc2+pmc3 ({splitTotal}) does not equal amount ({req.amount}).", null);
+                if (splitTotal > 0.01 && Math.Abs(splitTotal - req.amount) > 0.01)
+                    return ($"Payment split mismatch: {splitTotal} does not equal {req.amount}.", null);
 
-                    int modesUsed = (pmc1Amt > 0.01 ? 1 : 0) + (pmc2Amt > 0.01 ? 1 : 0) + (pmc3Amt > 0.01 ? 1 : 0);
-                    effectiveCollectionType = modesUsed > 1 ? "MIXED" : req.collection_type;
-                }
-                else
+                var parts = splitTotal > 0.01
+                    ? new[] { (code: (double?)req.pmc1, amt: pmc1Amt), (code: (double?)req.pmc2, amt: pmc2Amt), (code: (double?)req.pmc3, amt: pmc3Amt) }
+                        .Where(x => x.amt > 0.01).ToArray()
+                    : new[] { (code: (double?)req.pmcode ?? req.pmc1, amt: req.amount) };
+
+                string effectiveCollectionType = parts.Length > 1 ? "MIXED" : req.collection_type;
+                var incomingAllocations = new List<(double code, string name, double amt)>();
+
+                foreach (var part in parts)
                 {
-                    effectiveCollectionType = req.collection_type;
-                    switch (req.collection_type?.ToUpperInvariant())
-                    {
-                        case "CASH": pmc1Amt = req.amount; break;
-                        case "CARD": pmc2Amt = req.amount; break;
-                        case "UPI": pmc3Amt = req.amount; break;
-                        default: pmc1Amt = req.amount; break;
-                    }
+                    // Name matching is only safe for a single-mode payment
+                    var code = FindPmcode(modes, part.code, parts.Length == 1 ? req.collection_type : null);
+                    if (code == null)
+                        return ("Paymode is missing or not configured for this tenant.", null);
+                    if (part.amt > 0.01) incomingAllocations.Add((code.Value, modes[(decimal)code.Value], part.amt));
                 }
 
                 // ── Duplicate Check (Idempotency) ──────────────────────────────
@@ -1279,23 +1397,69 @@ namespace medico_backend.Class
                 if (req.amount <= 0 || req.amount > (pendingResidual + 0.01))
                     return ($"Payment amount conflict. Pending amount balance remaining: {pendingResidual}", null);
 
-                int pmc1Flag = pmc1Amt > 0.01 ? 1 : 0;
-                int pmc2Flag = pmc2Amt > 0.01 ? 1 : 0;
-                int pmc3Flag = pmc3Amt > 0.01 ? 1 : 0;
+                var slotCodes = new double[]
+                {
+                    masterBill.pmc1 ?? 0,
+                    masterBill.pmc2 ?? 0,
+                    masterBill.pmc3 ?? 0
+                };
+                var slotAmounts = new double[]
+                {
+                    masterBill.pmc1_amount ?? 0,
+                    masterBill.pmc2_amount ?? 0,
+                    masterBill.pmc3_amount ?? 0
+                };
+
+                foreach (var (code, _, amt) in incomingAllocations)
+                {
+                    int matchIdx = -1;
+                    int emptyIdx = -1;
+
+                    for (int i = 0; i < 3; i++)
+                    {
+                        if (slotCodes[i] > 0 && Math.Abs(slotCodes[i] - code) < 0.001)
+                        {
+                            matchIdx = i;
+                            break;
+                        }
+                        if (emptyIdx == -1 && slotCodes[i] <= 0 && slotAmounts[i] <= 0.004)
+                        {
+                            emptyIdx = i;
+                        }
+                    }
+
+                    if (matchIdx >= 0)
+                    {
+                        slotAmounts[matchIdx] += amt;
+                    }
+                    else if (emptyIdx >= 0)
+                    {
+                        slotCodes[emptyIdx] = code;
+                        slotAmounts[emptyIdx] = amt;
+                    }
+                    else
+                    {
+                        tx.Rollback();
+                        return ($"Cannot allocate paymode {code}: all 3 paymode slots on this bill are already occupied by other paymodes.", null);
+                    }
+                }
 
                 masterBill.paidamount = existingSettled + req.amount;
                 masterBill.paidviareceipt = 0;
-                masterBill.pmc1 = (masterBill.pmc1 ?? 0) + pmc1Flag;
-                masterBill.pmc2 = (masterBill.pmc2 ?? 0) + pmc2Flag;
-                masterBill.pmc3 = (masterBill.pmc3 ?? 0) + pmc3Flag;
-                masterBill.pmc1_amount = (masterBill.pmc1_amount ?? 0) + pmc1Amt;
-                masterBill.pmc2_amount = (masterBill.pmc2_amount ?? 0) + pmc2Amt;
-                masterBill.pmc3_amount = (masterBill.pmc3_amount ?? 0) + pmc3Amt;
+                masterBill.pmc1 = slotCodes[0];
+                masterBill.pmc2 = slotCodes[1];
+                masterBill.pmc3 = slotCodes[2];
+                masterBill.pmc1_amount = slotAmounts[0];
+                masterBill.pmc2_amount = slotAmounts[1];
+                masterBill.pmc3_amount = slotAmounts[2];
+
+                if (incomingAllocations.Count == 1)
+                    masterBill.pmcode = (decimal)incomingAllocations[0].code;
 
                 await db.UpdateAsync(masterBill, tx);
 
                 string? paymentRef = !string.IsNullOrWhiteSpace(req.client_request_id) ? req.client_request_id : req.reference_no;
-                await GenerateReceiptLog(db, tx, masterBill, req.amount, effectiveCollectionType, tenantCode, paymentRef, req.bank_name);
+                await GenerateReceiptLog(db, tx, masterBill, req.amount, effectiveCollectionType, tenantCode, paymentRef, req.bank_name, incomingAllocations);
 
                 tx.Commit();
             }
@@ -2248,13 +2412,16 @@ namespace medico_backend.Class
                             WHERE rm.tenant_code = @tenantCode
                               AND rm.receipttype <> 'ADVANCE'
                               AND COALESCE(rm.isdeleted, false) = false
+                              AND rm.receiptguid IN (
+                                  SELECT receiptguid FROM public.receipt_details
+                                  WHERE requestguid = @requestGuid AND tenant_code = @tenantCode)
                               AND NOT EXISTS (
                                   SELECT 1 FROM public.receipt_details rd
                                   WHERE rd.receiptguid = rm.receiptguid
                                     AND rd.tenant_code = rm.tenant_code
                                     AND COALESCE(rd.deleted, false) = false
                               );",
-                            new { tenantCode }, tx);
+                            new { requestGuid = req.requestguid, tenantCode }, tx);
                     }
                     else
                     {
@@ -2300,6 +2467,19 @@ namespace medico_backend.Class
                 {
                     existing.paidamount = req.paidamount.Value;
                 }
+
+                bool dAdvanceOnly = string.Equals(req.collection_type, "ADVANCE", StringComparison.OrdinalIgnoreCase);
+                double dRealPaid = dAdvanceOnly ? 0 : Math.Max(0, (existing.paidamount ?? 0) - (existing.advanceamount ?? 0));
+                var dPay = await ResolveBillPaymodes(
+                    db, tx, tenantCode,
+                    existing.pmc1, existing.pmc2, existing.pmc3,
+                    existing.pmc1_amount, existing.pmc2_amount, existing.pmc3_amount,
+                    existing.pmcode, req.collection_type, dRealPaid);
+                if (dPay.error != null) { tx.Rollback(); return (dPay.error, null); }
+                existing.pmc1 = dPay.codes[0];
+                existing.pmc2 = dPay.codes[1];
+                existing.pmc3 = dPay.codes[2];
+                if (dPay.singlePmcode.HasValue) existing.pmcode = dPay.singlePmcode;
 
                 if (existing.pmcode.HasValue && existing.pmcode.Value > 0)
                 {
