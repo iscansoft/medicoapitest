@@ -789,6 +789,7 @@ namespace medico_backend.InventoryModel
         public string gstnumber { get; set; }
 
         public decimal rate { get; set; }
+        public decimal taxpercentage { get; set; }
         public decimal receivedqty { get; set; }
         public decimal returnedqty { get; set; }
         public decimal availableqty { get; set; }   // receivedqty - returnedqty
@@ -840,6 +841,8 @@ namespace medico_backend.InventoryModel
         public decimal totalqty { get; set; }   // returnqty * packsize
         public decimal rate { get; set; }
         public decimal amount { get; set; }     // totalqty * rate
+        public decimal taxpercentage { get; set; }   // from the purchase line
+        public decimal taxamount { get; set; }       // amount * taxpercentage / 100
 
         public long? warehousecode { get; set; }
         public string? remarks { get; set; }

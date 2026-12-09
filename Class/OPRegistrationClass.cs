@@ -319,11 +319,11 @@ namespace medico_backend.Class
         // Optimized + Paid Status + TIMING INSTRUMENTATION
         // ─────────────────────────────────────────
         public async Task<List<OpRegistrationListModel>> GetAllOpList(
-            string tenant_code,
-            int? dcode = null,
-            DateOnly? from_date = null,
-            DateOnly? to_date = null,
-            string? visit_status = null)
+    string tenant_code,
+    int? dcode = null,
+    DateOnly? from_date = null,
+    DateOnly? to_date = null,
+    string? visit_status = null)
         {
             var totalSw = System.Diagnostics.Stopwatch.StartNew();
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -343,6 +343,12 @@ SELECT
     cl.name AS patient_name,
     cl.mobile,
     cl.isvip,
+    cl.gender,
+    cl.ageyears,
+    cl.agemonths,
+    cl.agedays,
+    cl.dateofbirth,
+    crm.custcode,
     cs.refer_to_ip,
     uc.billedstatus AS unbilled_status,
     CASE
@@ -357,6 +363,14 @@ SELECT
 FROM op_registration o
 LEFT JOIN customerdb.customer_master cl
        ON cl.custid = o.custid AND cl.deleted = false
+LEFT JOIN LATERAL (
+    SELECT c.custcode
+    FROM customerdb.customer_registration_master c
+    WHERE c.custid = cl.custid
+      AND c.tenant_code = o.tenant_code
+    ORDER BY c.regid
+    LIMIT 1
+) crm ON true
 LEFT JOIN doctor_master dm
        ON dm.dcode = o.dcode AND dm.tenant_code = o.tenant_code AND dm.deleted = false
 LEFT JOIN doctor_appointment_slot_details sd
@@ -424,18 +438,26 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
 
             public bool? isvip { get; set; }
 
-            // ✅ NEW — from op_case_sheet (most recent sheet for this op_id)
+            // patient details + tenant custcode
+            public string? custcode { get; set; }
+            public string? gender { get; set; }
+            public int? ageyears { get; set; }
+            public int? agemonths { get; set; }
+            public int? agedays { get; set; }
+            public DateTime? dateofbirth { get; set; }
+
+            // from op_case_sheet (most recent sheet for this op_id)
             public bool? refer_to_ip { get; set; }
 
-            // ✅ NEW — from unbilledcharges, CONSULTATION entry for this op_id
+            // from unbilledcharges, CONSULTATION entry for this op_id
             // true = billed, false = unbilled, null = no consultation charge row found
             public bool? unbilled_status { get; set; }
             public bool? paid_status { get; set; }
 
-            // ✅ NEW — from doctor_master
+            // from doctor_master
             public string? doctor_name { get; set; }
 
-            // ✅ NEW — from doctor_appointment_slot_details (via o.slot_detail_id)
+            // from doctor_appointment_slot_details (via o.slot_detail_id)
             public TimeOnly? slot_start_time { get; set; }
             public TimeOnly? slot_end_time { get; set; }
         }
