@@ -10431,16 +10431,11 @@ WHERE lrd.requestguid::text = @requestguid::text
                             opr.op_no AS VisitNo,
                             opr.visit_date::timestamp AS VisitDate,
                             dm.doctorfullname AS DoctorName,
-                            bm.name AS BranchName,
-                            t.legal_name AS CompanyName,
-                            CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS CompanyAddress,
-                            t.contact_number AS CompanyContactNo,
-                            t.contact_email AS CompanyEmail
+                            bm.name AS BranchName
                         FROM op_case_sheet cs
                         LEFT JOIN customerdb.customer_master c ON c.custid = cs.custid
                         LEFT JOIN op_registration opr ON opr.op_id = cs.op_id
                         LEFT JOIN doctor_master dm ON dm.dcode = cs.dcode
-                        LEFT JOIN mastertenant.tenants t ON t.tenant_code = COALESCE(cs.tenant_code, @tenant_code)
                         LEFT JOIN mastertenant.branch_master bm ON bm.bh_code = c.bhcode
                         WHERE cs.sheet_id = CAST(@sheet_id AS uuid)
                           AND COALESCE(cs.isdeleted, false) = false
@@ -10463,16 +10458,11 @@ WHERE lrd.requestguid::text = @requestguid::text
                             opr.op_no AS VisitNo,
                             COALESCE(opr.visit_date::timestamp, pres.visit_date::timestamp, pres.pr_date::timestamp, CURRENT_TIMESTAMP)::timestamp AS VisitDate,
                             dm.doctorfullname AS DoctorName,
-                            bm.name AS BranchName,
-                            t.legal_name AS CompanyName,
-                            CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS CompanyAddress,
-                            t.contact_number AS CompanyContactNo,
-                            t.contact_email AS CompanyEmail
+                            bm.name AS BranchName
                         FROM op_prescription_master pres
                         LEFT JOIN op_registration opr ON opr.op_id = pres.op_id
                         LEFT JOIN customerdb.customer_master c ON c.custid = COALESCE(pres.custid, opr.custid)
                         LEFT JOIN doctor_master dm ON dm.dcode = COALESCE(pres.dcode, opr.dcode)
-                        LEFT JOIN mastertenant.tenants t ON t.tenant_code = COALESCE(pres.tenant_code, @tenant_code)
                         LEFT JOIN mastertenant.branch_master bm ON bm.bh_code = c.bhcode
                         WHERE pres.pr_id = @pr_id
                         LIMIT 1";
@@ -10493,15 +10483,10 @@ WHERE lrd.requestguid::text = @requestguid::text
                             opr.op_no AS VisitNo,
                             COALESCE(opr.visit_date::timestamp, CURRENT_TIMESTAMP)::timestamp AS VisitDate,
                             dm.doctorfullname AS DoctorName,
-                            bm.name AS BranchName,
-                            t.legal_name AS CompanyName,
-                            CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS CompanyAddress,
-                            t.contact_number AS CompanyContactNo,
-                            t.contact_email AS CompanyEmail
+                            bm.name AS BranchName
                         FROM op_registration opr
                         LEFT JOIN customerdb.customer_master c ON c.custid = opr.custid
                         LEFT JOIN doctor_master dm ON dm.dcode = opr.dcode
-                        LEFT JOIN mastertenant.tenants t ON t.tenant_code = COALESCE(opr.tenant_code, @tenant_code)
                         LEFT JOIN mastertenant.branch_master bm ON bm.bh_code = c.bhcode
                         WHERE opr.op_id = CAST(@op_id AS uuid)
                         LIMIT 1";
@@ -10522,14 +10507,9 @@ WHERE lrd.requestguid::text = @requestguid::text
                             NULL AS VisitNo,
                             CURRENT_TIMESTAMP::timestamp AS VisitDate,
                             dm.doctorfullname AS DoctorName,
-                            bm.name AS BranchName,
-                            t.legal_name AS CompanyName,
-                            CONCAT_WS(', ', NULLIF(t.address_line1, ''), NULLIF(t.address_line2, ''), NULLIF(t.city, ''), NULLIF(t.state, ''), NULLIF(t.pincode, '')) AS CompanyAddress,
-                            t.contact_number AS CompanyContactNo,
-                            t.contact_email AS CompanyEmail
+                            bm.name AS BranchName
                         FROM customerdb.customer_master c
                         LEFT JOIN doctor_master dm ON dm.dcode = @dcode
-                        LEFT JOIN mastertenant.tenants t ON t.tenant_code = @tenant_code
                         LEFT JOIN mastertenant.branch_master bm ON bm.bh_code = c.bhcode
                         WHERE c.custid = @custid
                         LIMIT 1";
@@ -10540,6 +10520,42 @@ WHERE lrd.requestguid::text = @requestguid::text
 
                 if (casesheet == null)
                     throw new Exception("Prescription or patient record not found.");
+
+                try
+                {
+                    var tenantRow = await db.QueryFirstOrDefaultAsync<dynamic>(
+                        "SELECT * FROM mastertenant.tenants WHERE tenant_code = @tenant_code LIMIT 1",
+                        new { tenant_code });
+                    if (tenantRow is IDictionary<string, object> tDict)
+                    {
+                        string GetTenantVal(params string[] keys)
+                        {
+                            foreach (var k in keys)
+                            {
+                                if (tDict.TryGetValue(k, out var v) && v != null)
+                                {
+                                    var s = v.ToString()?.Trim();
+                                    if (!string.IsNullOrEmpty(s)) return s;
+                                }
+                            }
+                            return string.Empty;
+                        }
+
+                        casesheet.CompanyName = GetTenantVal("legal_name", "tenant_name", "company_name");
+                        var addrParts = new[]
+                        {
+                            GetTenantVal("address_line1"),
+                            GetTenantVal("address_line2"),
+                            GetTenantVal("city"),
+                            GetTenantVal("state"),
+                            GetTenantVal("pincode")
+                        }.Where(x => !string.IsNullOrEmpty(x));
+                        casesheet.CompanyAddress = string.Join(", ", addrParts);
+                        casesheet.CompanyContactNo = GetTenantVal("contact_number", "phone", "mobile");
+                        casesheet.CompanyEmail = GetTenantVal("contact_email", "email");
+                    }
+                }
+                catch { }
 
                 casesheet.FollowupDate = AppTimeZoneHelper.ToLocalTimeSafe(casesheet.FollowupDate);
                 casesheet.VisitDate = AppTimeZoneHelper.ToLocalTimeSafe(casesheet.VisitDate);
@@ -14677,31 +14693,35 @@ WHERE lrd.requestguid::text = @requestguid::text
     		return sKData.ToArray();
     	}
     
-    	public Task<string?> GetGstBillPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all", long? warehousecode = null)
+    	public Task<string?> GetGstBillPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all", long? warehousecode = null, string? warehousefield = null)
     	{
-    		return GenerateGstReportAsync(fromdate, todate, tenant_code, billtype, warehousecode, summaryOnly: false, endpoint: "/api/GstReport/getgstbill");
+    		return GenerateGstReportAsync(fromdate, todate, tenant_code, billtype, warehousecode, summaryOnly: false, endpoint: "/api/GstReport/getgstbill", warehousefield: warehousefield);
     	}
 
-    	public Task<string?> GetGstSummaryPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all", long? warehousecode = null)
+    	public Task<string?> GetGstSummaryPDF(DateTime fromdate, DateTime todate, string tenant_code, string? billtype = "all", long? warehousecode = null, string? warehousefield = null)
     	{
-    		return GenerateGstReportAsync(fromdate, todate, tenant_code, billtype, warehousecode, summaryOnly: true, endpoint: "/api/GstReport/getgstsummary");
+    		return GenerateGstReportAsync(fromdate, todate, tenant_code, billtype, warehousecode, summaryOnly: true, endpoint: "/api/GstReport/getgstsummary", warehousefield: warehousefield);
     	}
 
-    	private async Task<string?> GenerateGstReportAsync(DateTime fromdate, DateTime todate, string tenant_code, string? billtype, long? warehousecode, bool summaryOnly, string endpoint)
+    	private async Task<string?> GenerateGstReportAsync(DateTime fromdate, DateTime todate, string tenant_code, string? billtype, long? warehousecode, bool summaryOnly, string endpoint, string? warehousefield = null)
     	{
     		try
     		{
     			string inventoryConn = _config.GetConnectionString("inventory_conn");
     			List<GstDetailRow> inwardRows = new List<GstDetailRow>();
     			List<GstDetailRow> outwardRows = new List<GstDetailRow>();
+    			List<GstDetailRow> salesReturnRows = new List<GstDetailRow>();
     			string btype = (billtype ?? "all").ToLower().Trim();
+    			string? whFilter = !string.IsNullOrWhiteSpace(warehousefield)
+    				? warehousefield.Trim()
+    				: (warehousecode.HasValue && warehousecode.Value > 0 ? warehousecode.Value.ToString() : null);
     			string? warehouseName = null;
-    			if (warehousecode.HasValue && warehousecode.Value > 0)
+    			if (!string.IsNullOrWhiteSpace(whFilter))
     			{
     				using IDbConnection dbWh = new NpgsqlConnection(inventoryConn);
     				warehouseName = await dbWh.QueryFirstOrDefaultAsync<string?>(
-    					"SELECT warehousename FROM public.warehouse_master WHERE warehousecode = @warehousecode LIMIT 1",
-    					new { warehousecode });
+    					"SELECT warehousename FROM public.warehouse_master WHERE warehousecode::text = @whFilter OR LOWER(TRIM(warehousename)) = LOWER(@whFilter) LIMIT 1",
+    					new { whFilter }) ?? whFilter;
     			}
     			if (btype == "inward" || btype == "all" || btype == "both")
     			{
@@ -14715,29 +14735,144 @@ WHERE lrd.requestguid::text = @requestguid::text
     			if (btype == "outward" || btype == "all" || btype == "both")
     			{
     				using IDbConnection dbInv2 = new NpgsqlConnection(inventoryConn);
-                    string sqlSalesDetails = @"
-    WITH base AS (
+                    string salesWarehouseFilter = summaryOnly
+                        ? "AND (@whFilter::text IS NULL OR LOWER(TRIM(COALESCE(sm.warehousefield::text, ''))) = LOWER(@whFilter::text))"
+                        : "AND (@whFilter::text IS NULL OR LOWER(TRIM(COALESCE(sm.warehousefield::text, ''))) = LOWER(@whFilter::text) OR sm.warehousecode::text = @whFilter::text OR sd.warehousecode::text = @whFilter::text)";
+
+                    string sqlSalesDetails = $@"
+WITH slabs(r) AS (
+    VALUES (0::numeric),(0.25),(3),(5),(12),(18),(28)
+),
+line AS (
+    SELECT
+        sm.salescode                                                       AS RecordId,
+        COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'BILL') AS BillNo,
+        COALESCE(sm.billdate, sm.createddate)                              AS BillDate,
+        COALESCE(NULLIF(sm.patientname, ''), 'Customer')                   AS VendorName,
+        ''                                                                 AS GstNo,
+        COALESCE(sd.discountamount, 0)                                     AS DiscountAmount,
+        COALESCE(sm.discountamount, 0)                                     AS MasterDiscountAmount,
+        COALESCE(sd.amount,
+                 (COALESCE(sd.rate, 0) * COALESCE(sd.quantity, 0)) - COALESCE(sd.discountamount, 0),
+                 0)::numeric                                               AS LineAmt,
+        COALESCE(sd.taxamount, 0)::numeric                                 AS TaxAmt,
+        COALESCE(im.gstpercentage, 0)::numeric                             AS ItemGst,
+        COALESCE(
+            NULLIF(sd.taxpercentage, 0),
+            NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
+            NULLIF(ltm.igstpercentage, 0),
+            NULLIF(lm.gstpercentage, 0),
+            NULLIF(lm.taxpercentage, 0),
+            0)::numeric                                                    AS FallbackGst
+    FROM public.sales_master sm
+    INNER JOIN public.sales_detail sd
+            ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode
+    LEFT JOIN public.item_master im
+           ON im.itemcode = sd.itemcode AND im.tenantcode = sd.tenantcode
+          AND COALESCE(im.deleted, false) = false
+    LEFT JOIN public.ledger_group_master lgm
+           ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode
+          AND COALESCE(lgm.deleted, false) = false
+    LEFT JOIN public.ledger_type_master ltm
+           ON ltm.ledgertypecode = lgm.ledgertypecode AND ltm.tenantcode = lgm.tenantcode
+          AND COALESCE(ltm.deleted, false) = false
+    LEFT JOIN public.ledger_master lm
+           ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode
+          AND COALESCE(lm.deleted, false) = false
+    WHERE COALESCE(sm.deleted, false) = false
+      AND sm.tenantcode = @tenant_code
+      AND sm.billdate >= @fromdate
+      AND sm.billdate <  @todate + INTERVAL '1 day'
+      {salesWarehouseFilter}
+),
+matched AS (
+    SELECT l.*, m.r AS MatchedRate, m.basis AS Basis
+    FROM line l
+    LEFT JOIN LATERAL (
+        SELECT x.r, x.basis
+        FROM (
+            SELECT k.r, k.pri, 'E' AS basis,
+                   ABS(l.TaxAmt - l.LineAmt * k.r / 100.0) AS diff
+            FROM (SELECT l.ItemGst AS r, 0 AS pri WHERE l.ItemGst > 0
+                  UNION ALL SELECT s.r, 1 FROM slabs s) k
+            UNION ALL
+            SELECT k.r, k.pri, 'I',
+                   ABS(l.TaxAmt - (l.LineAmt - l.LineAmt / (1 + k.r / 100.0)))
+            FROM (SELECT l.ItemGst AS r, 0 AS pri WHERE l.ItemGst > 0
+                  UNION ALL SELECT s.r, 1 FROM slabs s) k
+        ) x
+        WHERE l.TaxAmt > 0 AND l.LineAmt > 0 AND x.diff <= GREATEST(l.LineAmt * 0.02, 1.0)
+        ORDER BY (CASE WHEN x.diff <= 0.05 THEN 0 ELSE 1 END), x.pri, x.diff, x.basis DESC
+        LIMIT 1
+    ) m ON true
+),
+base AS (
+    SELECT
+        RecordId, BillNo, BillDate, VendorName, GstNo, DiscountAmount, MasterDiscountAmount,
+        CASE
+            WHEN TaxAmt > 0 THEN COALESCE(MatchedRate, NULLIF(ItemGst, 0), FallbackGst)
+            ELSE 0
+        END                                                                AS GstPercentage,
+        CASE
+            WHEN TaxAmt > 0 AND Basis = 'I' THEN GREATEST(LineAmt - TaxAmt, 0)
+            ELSE LineAmt
+        END                                                                AS TaxableValue,
+        TaxAmt
+    FROM matched
+)
+SELECT
+    RecordId, BillNo, BillDate, VendorName, GstNo, GstPercentage,
+    ROUND(DiscountAmount, 2)                                       AS DiscountAmount,
+    ROUND(MasterDiscountAmount, 2)                                 AS MasterDiscountAmount,
+    ROUND(TaxableValue, 2)                                         AS TaxableValue,
+    ROUND(TaxAmt / 2.0, 2)                                         AS CgstAmount,
+    ROUND(TaxAmt, 2) - ROUND(TaxAmt / 2.0, 2)                      AS SgstAmount,
+    ROUND(TaxAmt, 2)                                               AS TotalTax,
+    ROUND(TaxableValue + TaxAmt, 2)                                AS NettTotal
+FROM base
+ORDER BY BillDate DESC, BillNo ASC";
+                    try
+                    {
+                        outwardRows = (await dbInv2.QueryAsync<GstDetailRow>(sqlSalesDetails,
+                            new { fromdate, todate, tenant_code, warehousecode, whFilter })).ToList();
+                    }
+                    catch (Exception exSales)
+                    {
+                        Console.WriteLine("Sales GST query failed: " + exSales.Message);
+                        throw; // don't produce a report with silently missing outward data
+                    }
+
+                    string sqlSalesReturnDetails = @"
+    WITH ret_base AS (
         SELECT
-            COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), 'BILL') AS BillNo,
-            COALESCE(sm.billdate, sm.createddate)                              AS BillDate,
+            srm.salesreturncode                                                AS RecordId,
+            srm.salesreturncode::text                                          AS BillNo,
+            srm.createddate                                                    AS BillDate,
             COALESCE(NULLIF(sm.patientname, ''), 'Customer')                   AS VendorName,
             ''                                                                 AS GstNo,
-            COALESCE(sd.amount,
-                     (COALESCE(sd.rate, 0) * COALESCE(sd.quantity, 0)) - COALESCE(sd.discountamount, 0),
-                     0)                                                        AS TaxableValue,
+            COALESCE(srm.discountamount, 0)                                    AS DiscountAmount,
+            COALESCE(srm.billdiscountamount, 0)                                AS MasterDiscountAmount,
             COALESCE(
-                NULLIF(sd.taxpercentage, 0),                       -- saved on the bill (fallback if 0/NULL)
-                NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),-- legacy fallback only
+                srm.amount,
+                (COALESCE(srm.rate, 0) * COALESCE(srm.totalqty, srm.returnqty, 0)) - COALESCE(srm.discountamount, 0),
+                0
+            )                                                                  AS TaxableValue,
+            COALESCE(
+                NULLIF(im.gstpercentage, 0),
+                NULLIF(ltm.cgstpercentage + ltm.sgstpercentage, 0),
                 NULLIF(ltm.igstpercentage, 0),
                 NULLIF(lm.gstpercentage, 0),
                 NULLIF(lm.taxpercentage, 0),
-                NULLIF(im.gstpercentage, 0),
-                0)                                                             AS GstPercentage
-        FROM public.sales_master sm
-        INNER JOIN public.sales_detail sd
-                ON sd.salescode = sm.salescode AND sd.tenantcode = sm.tenantcode
+                NULLIF(sd.taxpercentage, 0),
+                0
+            )                                                                  AS GstPercentage
+        FROM public.sales_return_master srm
+        LEFT JOIN public.sales_detail sd
+               ON sd.salesdetailcode = srm.salesdetailcode AND sd.tenantcode = srm.tenantcode
+        LEFT JOIN public.sales_master sm
+               ON sm.salescode = srm.salescode AND sm.tenantcode = srm.tenantcode
         LEFT JOIN public.item_master im
-               ON im.itemcode = sd.itemcode AND im.tenantcode = sd.tenantcode
+               ON im.itemcode = srm.itemcode AND im.tenantcode = srm.tenantcode
               AND COALESCE(im.deleted, false) = false
         LEFT JOIN public.ledger_group_master lgm
                ON lgm.ledgergroupcode = im.ledgergroupcode AND lgm.tenantcode = im.tenantcode
@@ -14748,31 +14883,25 @@ WHERE lrd.requestguid::text = @requestguid::text
         LEFT JOIN public.ledger_master lm
                ON lm.ledgercode = im.taxcode AND lm.tenantcode = im.tenantcode
               AND COALESCE(lm.deleted, false) = false
-        WHERE COALESCE(sm.deleted, false) = false
-          AND sm.tenantcode = @tenant_code
-          AND sm.billdate >= @fromdate
-          AND sm.billdate <  @todate + INTERVAL '1 day'
-          AND (@warehousecode IS NULL OR @warehousecode = 0 OR sm.warehousefield::text = @warehousecode::text OR sm.warehousecode::text = @warehousecode::text OR sd.warehousecode = @warehousecode)
+        WHERE COALESCE(srm.deleted, false) = false
+          AND srm.tenantcode = @tenant_code
+          AND srm.createddate >= @fromdate
+          AND srm.createddate <  @todate + INTERVAL '1 day'
+          AND (@whFilter::text IS NULL OR LOWER(TRIM(COALESCE(NULLIF(TRIM(sm.warehousefield::text), ''), srm.warehousecode::text, ''))) = LOWER(@whFilter::text))
     )
     SELECT
-        BillNo, BillDate, VendorName, GstNo, GstPercentage,
+        RecordId, BillNo, BillDate, VendorName, GstNo, GstPercentage,
+        ROUND(DiscountAmount, 2)                                       AS DiscountAmount,
+        ROUND(MasterDiscountAmount, 2)                                 AS MasterDiscountAmount,
         ROUND(TaxableValue, 2)                                         AS TaxableValue,
         ROUND(TaxableValue * GstPercentage / 200.0, 2)                 AS CgstAmount,
         ROUND(TaxableValue * GstPercentage / 200.0, 2)                 AS SgstAmount,
         ROUND(TaxableValue * GstPercentage / 100.0, 2)                 AS TotalTax,
         ROUND(TaxableValue * (1.0 + GstPercentage / 100.0), 2)         AS NettTotal
-    FROM base
+    FROM ret_base
     ORDER BY BillDate DESC, BillNo ASC";
-                    try
-                    {
-                        outwardRows = (await dbInv2.QueryAsync<GstDetailRow>(sqlSalesDetails,
-                            new { fromdate, todate, tenant_code, warehousecode })).ToList();
-                    }
-                    catch (Exception exSales)
-                    {
-                        Console.WriteLine("Sales GST query failed: " + exSales.Message);
-                        throw; // don't produce a report with silently missing outward data
-                    }
+                    salesReturnRows = (await dbInv2.QueryAsync<GstDetailRow>(sqlSalesReturnDetails,
+                        new { fromdate, todate, tenant_code, warehousecode, whFilter })).ToList();
                 }
     			List<GstSummaryRow> inwardSummaryRows = (from d in inwardRows
     				group d by d.GstPercentage into g
@@ -14856,24 +14985,101 @@ WHERE lrd.requestguid::text = @requestguid::text
     			List<GstDateSummaryRow> dateSummaryRows = GroupByDate(combinedRows);
     			List<GstDateSummaryRow> inwardDateSummaryRows = GroupByDate(inwardRows);
     			List<GstDateSummaryRow> outwardDateSummaryRows = GroupByDate(outwardRows);
-    			dynamic companyInfo = null;
+
+    			List<GstDailySummaryRow> BuildDailySummary(IEnumerable<GstDetailRow> rows)
+    			{
+    				int dailySno = 1;
+    				return rows
+    					.GroupBy(d => d.BillDate.Date)
+    					.OrderBy(g => g.Key)
+    					.Select(g =>
+    					{
+    						var orderedBills = g
+    							.GroupBy(x => new { x.RecordId, x.BillNo })
+    							.OrderBy(b => b.Min(x => x.BillDate))
+    							.ThenBy(b => b.Key.RecordId)
+    							.ThenBy(b => b.Key.BillNo, StringComparer.OrdinalIgnoreCase)
+    							.ToList();
+
+    						string startNo = orderedBills.FirstOrDefault()?.Key.BillNo ?? string.Empty;
+    						string endNo = orderedBills.LastOrDefault()?.Key.BillNo ?? string.Empty;
+    						decimal totalDiscount = orderedBills.Sum(b =>
+    							Math.Max(b.First().MasterDiscountAmount, b.Sum(x => x.DiscountAmount)));
+
+    						var gst5Rows = g.Where(x => Math.Round(x.GstPercentage, 2) == 5m).ToList();
+    						var gst18Rows = g.Where(x => Math.Round(x.GstPercentage, 2) == 18m).ToList();
+    						decimal gst5Total = gst5Rows.Sum(x => x.TotalTax);
+    						decimal cgst25 = Math.Round(gst5Total / 2m, 2, MidpointRounding.AwayFromZero);
+    						decimal sgst25 = gst5Total - cgst25;
+    						decimal gst18Total = gst18Rows.Sum(x => x.TotalTax);
+    						decimal cgst9 = Math.Round(gst18Total / 2m, 2, MidpointRounding.AwayFromZero);
+    						decimal sgst9 = gst18Total - cgst9;
+
+    						return new GstDailySummaryRow
+    						{
+    							SNo = dailySno++,
+    							Date = g.Key,
+    							InvoiceStartNo = startNo,
+    							InvoiceEndNo = endNo,
+    							TotalAmountInclGst = g.Sum(x => x.NettTotal),
+    							DiscountAmount = totalDiscount,
+    							Gst5Amount = gst5Total,
+    							Gst5SalesAmount = gst5Rows.Sum(x => x.TaxableValue),
+    							Cgst25Amount = cgst25,
+    							Sgst25Amount = sgst25,
+    							Gst18Amount = gst18Total,
+    							Gst18SalesAmount = gst18Rows.Sum(x => x.TaxableValue),
+    							Cgst9Amount = cgst9,
+    							Sgst9Amount = sgst9
+    						};
+    					})
+    					.ToList();
+    			}
+
+    			List<GstDailySummaryRow> dailySummaryRows = BuildDailySummary(combinedRows);
+    			List<GstDailySummaryRow> inwardDailySummaryRows = BuildDailySummary(inwardRows);
+    			List<GstDailySummaryRow> outwardDailySummaryRows = BuildDailySummary(outwardRows);
+    			List<GstDailySummaryRow> salesReturnDailySummaryRows = BuildDailySummary(salesReturnRows);
+
+    			string? compName = null, compAddr = null, compPhone = null, compEmail = null;
     			byte[] logoImage = null;
     			using (IDbConnection db = new NpgsqlConnection(_conn))
     			{
-    				string sqlCompany = "\r\n\r\n                SELECT legal_name, address_line1, contact_number, contact_email, logo_url\r\n\r\n                FROM mastertenant.tenants\r\n\r\n                WHERE tenant_code = @tenant_code";
-    				companyInfo = await db.QueryFirstOrDefaultAsync<object>(sqlCompany, new { tenant_code });
-    				if (companyInfo != null && !string.IsNullOrEmpty((string)companyInfo.logo_url))
+    				var companyRow = await db.QueryFirstOrDefaultAsync<dynamic>(
+    					"SELECT * FROM mastertenant.tenants WHERE tenant_code = @tenant_code LIMIT 1",
+    					new { tenant_code });
+    				if (companyRow is IDictionary<string, object> cDict)
     				{
-    					try
+    					string GetCompVal(params string[] keys)
     					{
-    						(byte[] Data, string ContentType, string FileName)? logoRes = await _s3Service.DownloadAsync((string)companyInfo.logo_url);
-    						if (logoRes.HasValue)
+    						foreach (var k in keys)
     						{
-    							logoImage = logoRes.Value.Data;
+    							if (cDict.TryGetValue(k, out var v) && v != null)
+    							{
+    								var s = v.ToString()?.Trim();
+    								if (!string.IsNullOrEmpty(s)) return s;
+    							}
     						}
+    						return string.Empty;
     					}
-    					catch
+    					compName = GetCompVal("legal_name", "tenant_name", "company_name");
+    					compAddr = GetCompVal("address_line1");
+    					compPhone = GetCompVal("contact_number", "phone", "mobile");
+    					compEmail = GetCompVal("contact_email", "email");
+    					var logoUrl = GetCompVal("logo_url");
+    					if (!string.IsNullOrEmpty(logoUrl))
     					{
+    						try
+    						{
+    							(byte[] Data, string ContentType, string FileName)? logoRes = await _s3Service.DownloadAsync(logoUrl);
+    							if (logoRes.HasValue)
+    							{
+    								logoImage = logoRes.Value.Data;
+    							}
+    						}
+    						catch
+    						{
+    						}
     					}
     				}
     			}
@@ -14902,13 +15108,17 @@ WHERE lrd.requestguid::text = @requestguid::text
     				date_summary = dateSummaryRows,
     				inward_date_summary = inwardDateSummaryRows,
     				outward_date_summary = outwardDateSummaryRows,
+    				daily_summary = dailySummaryRows,
+    				inward_daily_summary = inwardDailySummaryRows,
+    				outward_daily_summary = outwardDailySummaryRows,
+    				sales_return_daily_summary = salesReturnDailySummaryRows,
     				details = summaryOnly ? new List<GstDetailRow>() : combinedRows,
     				LogoImage = logoImage,
     				BranchName = warehouseName,
-    				CompanyName = (string)companyInfo?.legal_name,
-    				CompanyAddress = (string)companyInfo?.address_line1,
-    				CompanyContactNo = (string)companyInfo?.contact_number,
-    				CompanyEmail = (string)companyInfo?.contact_email,
+    				CompanyName = compName,
+    				CompanyAddress = compAddr,
+    				CompanyContactNo = compPhone,
+    				CompanyEmail = compEmail,
     				fromdate = fromdate,
     				todate = todate,
     				billtype = btype,
