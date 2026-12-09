@@ -595,22 +595,24 @@ namespace medico_backend.Controllers
         }
 
         [HttpGet("getgstbill")]
-        public async Task<IActionResult> GetGstBill([FromQuery] DateTime fromdate, [FromQuery] DateTime todate, [FromQuery] string? billtype = "all", [FromQuery] long? warehousecode = null)
+        public async Task<IActionResult> GetGstBill([FromQuery] DateTime fromdate, [FromQuery] DateTime todate, [FromQuery] string? billtype = "all", [FromQuery] long? warehousecode = null, [FromQuery] string? warehousefield = null, [FromQuery] string? warehousefeild = null)
         {
             if (string.IsNullOrWhiteSpace(T))
                 return BadRequest(new { success = false, message = "tenant_code header required" });
 
-            var res = await _reportClass.GetGstBillPDF(fromdate, todate, T, billtype, warehousecode);
+            string? whField = !string.IsNullOrWhiteSpace(warehousefeild) ? warehousefeild : warehousefield;
+            var res = await _reportClass.GetGstBillPDF(fromdate, todate, T, billtype, warehousecode, whField);
             return Ok(res);
         }
 
         [HttpGet("getgstsummary")]
-        public async Task<IActionResult> GetGstSummary([FromQuery] DateTime fromdate, [FromQuery] DateTime todate, [FromQuery] string? billtype = "all", [FromQuery] long? warehousecode = null)
+        public async Task<IActionResult> GetGstSummary([FromQuery] DateTime fromdate, [FromQuery] DateTime todate, [FromQuery] string? billtype = "all", [FromQuery] long? warehousecode = null, [FromQuery] string? warehousefield = null, [FromQuery] string? warehousefeild = null)
         {
             if (string.IsNullOrWhiteSpace(T))
                 return BadRequest(new { success = false, message = "tenant_code header required" });
 
-            var res = await _reportClass.GetGstSummaryPDF(fromdate, todate, T, billtype, warehousecode);
+            string? whField = !string.IsNullOrWhiteSpace(warehousefeild) ? warehousefeild : warehousefield;
+            var res = await _reportClass.GetGstSummaryPDF(fromdate, todate, T, billtype, warehousecode, whField);
             return Ok(res);
         }
 

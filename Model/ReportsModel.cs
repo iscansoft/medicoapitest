@@ -3057,6 +3057,8 @@ namespace medico_backend.Model
 
         public string? itemname { get; set; }
 
+        public string? hsncode { get; set; }
+
     }
 
 
