@@ -233,6 +233,9 @@ builder.Services.AddScoped<DoctorScheduleClass>();
 builder.Services.AddScoped<DoctorScheduleController>();
 builder.Services.AddScoped<OpCaseSheetMasterClass>();
 builder.Services.AddScoped<OpCaseSheetMasterController>();
+builder.Services.AddScoped<CustomVitalsClass>();
+builder.Services.AddScoped<CustomVitalsController>();
+
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
