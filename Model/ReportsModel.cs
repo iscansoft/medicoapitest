@@ -3365,11 +3365,14 @@ namespace medico_backend.Model
         public long itemcode { get; set; }
         public string drug_name_and_strength { get; set; } = string.Empty;
         public string batch_no { get; set; } = string.Empty;
+        public DateTime? expiry_date { get; set; }
+        public string expiry_date_text { get; set; } = string.Empty;
         public decimal quantity { get; set; }
         public string uom { get; set; } = string.Empty;
         public string quantity_supplied { get; set; } = string.Empty;
         public string patient_name { get; set; } = string.Empty;
         public string patient_mobile { get; set; } = string.Empty;
+        public string doctor_name { get; set; } = string.Empty;
         public long? warehousecode { get; set; }
         public string warehousename { get; set; } = string.Empty;
     }

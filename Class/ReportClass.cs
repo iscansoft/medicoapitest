@@ -14515,7 +14515,7 @@ WHERE lrd.requestguid::text = @requestguid::text
     				}
     			}
     			response.BillDetails = master;
-    			string sqlDetails = "\r\n                    SELECT \r\n                        sd.salesdetailcode, sd.salescode, sd.itemcode, sd.quantity, sd.freequantity, \r\n                        sd.uomcode, sd.rate, sd.discountpercentage, sd.discountamount, \r\n                        COALESCE(\r\n                            NULLIF(im.gstpercentage, 0),\r\n                            NULLIF(sd.taxpercentage, 0),\r\n                            (\r\n                                SELECT pd.taxpercentage \r\n                                FROM public.purchase_detail pd \r\n                                WHERE pd.itemcode = sd.itemcode \r\n                                  AND (pd.batchno = sd.batchno OR sd.batchno IS NULL OR sd.batchno = '')\r\n                                  AND COALESCE(pd.taxpercentage, 0) > 0 \r\n                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)\r\n                                ORDER BY pd.purchasedetailcode DESC \r\n                                LIMIT 1\r\n                            ),\r\n                            (\r\n                                SELECT pd.taxpercentage \r\n                                FROM public.purchase_detail pd \r\n                                WHERE pd.itemcode = sd.itemcode \r\n                                  AND COALESCE(pd.taxpercentage, 0) > 0 \r\n                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)\r\n                                ORDER BY pd.purchasedetailcode DESC \r\n                                LIMIT 1\r\n                            ),\r\n                            0\r\n                        ) AS taxpercentage,\r\n                        sd.taxamount, \r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS amount, \r\n                        COALESCE(sd.totalamount, sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS totalamount, \r\n                        sd.batchno, sd.manufacturingdate, \r\n                        sd.expirydate, sd.warehousecode, sd.tenantcode, sd.soldqty, sd.returnedqty,\r\n                        im.itemname\r\n                    FROM public.sales_detail sd\r\n                    LEFT JOIN public.item_master im \r\n                           ON im.itemcode = sd.itemcode \r\n                          AND (im.tenantcode = sd.tenantcode OR im.tenantcode IS NULL)\r\n                    WHERE sd.salescode = @SalesCode AND sd.tenantcode = @tenantCode\r\n                    ORDER BY sd.salesdetailcode ASC";
+    			string sqlDetails = "\r\n                    SELECT \r\n                        sd.salesdetailcode, sd.salescode, sd.itemcode, sd.quantity, sd.freequantity, \r\n                        sd.uomcode, sd.rate, sd.discountpercentage, sd.discountamount, \r\n                        COALESCE(\r\n                            NULLIF(im.gstpercentage, 0),\r\n                            NULLIF(sd.taxpercentage, 0),\r\n                            (\r\n                                SELECT pd.taxpercentage \r\n                                FROM public.purchase_detail pd \r\n                                WHERE pd.itemcode = sd.itemcode \r\n                                  AND (pd.batchno = sd.batchno OR sd.batchno IS NULL OR sd.batchno = '')\r\n                                  AND COALESCE(pd.taxpercentage, 0) > 0 \r\n                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)\r\n                                ORDER BY pd.purchasedetailcode DESC \r\n                                LIMIT 1\r\n                            ),\r\n                            (\r\n                                SELECT pd.taxpercentage \r\n                                FROM public.purchase_detail pd \r\n                                WHERE pd.itemcode = sd.itemcode \r\n                                  AND COALESCE(pd.taxpercentage, 0) > 0 \r\n                                  AND (pd.tenantcode = sd.tenantcode OR pd.tenantcode IS NULL)\r\n                                ORDER BY pd.purchasedetailcode DESC \r\n                                LIMIT 1\r\n                            ),\r\n                            0\r\n                        ) AS taxpercentage,\r\n                        sd.taxamount, \r\n                        COALESCE(sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS amount, \r\n                        COALESCE(sd.totalamount, sd.amount, (sd.rate * sd.quantity) - COALESCE(sd.discountamount, 0), 0) AS totalamount, \r\n                        sd.batchno, sd.manufacturingdate, \r\n                        sd.expirydate, sd.warehousecode, sd.tenantcode, sd.soldqty, sd.returnedqty,\r\n                        im.itemname,\r\n                        COALESCE(NULLIF(TRIM(im.hsncode::text), '0'), '') AS hsncode\r\n                    FROM public.sales_detail sd\r\n                    LEFT JOIN public.item_master im \r\n                           ON im.itemcode = sd.itemcode \r\n                          AND (im.tenantcode = sd.tenantcode OR im.tenantcode IS NULL)\r\n                    WHERE sd.salescode = @SalesCode AND sd.tenantcode = @tenantCode\r\n                    ORDER BY sd.salesdetailcode ASC";
     			List<SalesDetailModel> details = (await db.QueryAsync<SalesDetailModel>(sqlDetails, new
     			{
     				SalesCode = master.salescode,
@@ -16518,10 +16518,12 @@ ORDER BY BillDate DESC, BillNo ASC";
                     COALESCE(NULLIF(TRIM(im.drugname), ''), '') AS drug_name,
                     COALESCE(NULLIF(TRIM(im.packaging), ''), '') AS packaging,
                     COALESCE(NULLIF(TRIM(sd.batchno), ''), '-') AS batch_no,
+                    sd.expirydate AS expiry_date,
                     COALESCE(sd.quantity, 0)::numeric AS quantity,
                     COALESCE(NULLIF(TRIM(um.name), ''), NULLIF(TRIM(um.shortname), ''), '') AS uom,
                     COALESCE(NULLIF(TRIM(sm.patientname), ''), 'Cash Customer') AS patient_name,
                     COALESCE(NULLIF(TRIM(sm.mobileno), ''), '') AS patient_mobile,
+                    COALESCE(NULLIF(TRIM(sm.consultant), ''), '') AS doctor_name,
                     COALESCE(
                         NULLIF(NULLIF(TRIM(sd.warehousecode::text), ''), '0'),
                         NULLIF(NULLIF(TRIM(sm.warehousecode::text), ''), '0'),
@@ -16582,6 +16584,7 @@ ORDER BY BillDate DESC, BillNo ASC";
                     ? $"{itemName} ({packaging})"
                     : itemName;
 
+                DateTime? expDate = r.expiry_date != null ? (DateTime?)r.expiry_date : null;
                 rows.Add(new ScheduleRegisterRow
                 {
                     sl_no = sl++,
@@ -16591,11 +16594,14 @@ ORDER BY BillDate DESC, BillNo ASC";
                     itemcode = (long)r.itemcode,
                     drug_name_and_strength = drugDisplay,
                     batch_no = (string)(r.batch_no ?? "-"),
+                    expiry_date = expDate,
+                    expiry_date_text = expDate.HasValue && expDate.Value != DateTime.MinValue ? expDate.Value.ToString("MM-yy") : "",
                     quantity = qty,
                     uom = uom,
                     quantity_supplied = string.IsNullOrWhiteSpace(uom) ? $"{qty:0.##}" : $"{qty:0.##} {uom}",
                     patient_name = (string)(r.patient_name ?? ""),
                     patient_mobile = (string)(r.patient_mobile ?? ""),
+                    doctor_name = (string)(r.doctor_name ?? ""),
                     warehousecode = long.TryParse(r.warehousecode?.ToString(), out long parsedWh) ? parsedWh : null,
                     warehousename = (string)(r.warehousename ?? "")
                 });
@@ -16622,6 +16628,43 @@ ORDER BY BillDate DESC, BillNo ASC";
                 TotalCount = rows.Count,
                 TotalQuantity = rows.Sum(x => x.quantity)
             };
+        }
+
+        public async Task<string?> ScheduleRegisterReportPDF(
+            long scheduleid,
+            DateTime? fromdate,
+            DateTime? todate,
+            long? warehousecode,
+            string tenantcode,
+            string? orientation = "landscape")
+        {
+            var data = await GetScheduleRegisterReportAsync(scheduleid, fromdate, todate, warehousecode, tenantcode);
+            if (data == null)
+                return null;
+
+            var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenantcode);
+
+            string? branchName = data.Rows
+                .Select(r => r.warehousename)
+                .FirstOrDefault(w => !string.IsNullOrWhiteSpace(w));
+
+            var payload = new
+            {
+                LogoImage = logoImage,
+                CompanyName = (string?)companyInfo?.legal_name,
+                BranchName = branchName,
+                CompanyAddress = (string?)companyInfo?.address_line1,
+                CompanyContactNo = (string?)companyInfo?.contact_number,
+                CompanyEmail = (string?)companyInfo?.contact_email,
+                tenant_code = tenantcode,
+                Orientation = string.IsNullOrWhiteSpace(orientation) ? "landscape" : orientation.Trim(),
+                Header = data.Header,
+                Rows = data.Rows,
+                TotalCount = data.TotalCount,
+                TotalQuantity = data.TotalQuantity
+            };
+
+            return await PostReportToServerAsync("/api/ScheduleReport/getschedulereport", payload);
         }
     
     }
