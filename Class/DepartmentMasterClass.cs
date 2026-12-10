@@ -185,7 +185,7 @@ bill_lines AS (
            (COALESCE(lrm.discountamount,0)+COALESCE(lrm.specialdiscount,0)+COALESCE(lrm.ourdiscount,0))::float8 AS bill_discount,
            COALESCE(lrm.totalamount,0)::float8 AS bill_total,
            GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid)::float8 AS bill_paid,
-           LEAST(GREATEST(0, COALESCE(lrm.advanceamount,0) - fp.future_adv), GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid))::float8 AS bill_adv,
+           LEAST(GREATEST(GREATEST(0, COALESCE(lrm.advanceamount,0) - fp.future_adv), fp.period_adv), GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid))::float8 AS bill_adv,
            COALESCE(dm.dptcode,0)::numeric AS dptcode,
            COALESCE(dm.name,'OTHER SERVICES') AS department_name,
            COALESCE(gm.gcode,0)::numeric AS gcode,
@@ -203,14 +203,18 @@ bill_lines AS (
                                          COALESCE(lrd.newamount,0)+COALESCE(lrd.discount,0),
                                          COALESCE(lrd.testrate,0)*COALESCE(lrd.qty,1))::float8 AS line_gross) g
       LEFT JOIN LATERAL (
-          SELECT COALESCE(SUM(bcb.collectedamount), 0)::float8 AS future_paid,
-                 COALESCE(SUM(CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED')
-                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS future_adv
+          SELECT COALESCE(SUM(CASE WHEN COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS future_paid,
+                 COALESCE(SUM(CASE WHEN COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+                                    AND UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED')
+                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS future_adv,
+                 COALESCE(SUM(CASE WHEN COALESCE(bcb.collected_date, bcb.entereddate) < @toUtc
+                                    AND UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED')
+                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS period_adv
             FROM balancecollectionby bcb
            WHERE bcb.request_guid = lrm.requestguid::text
              AND bcb.tenant_code = lrm.tenant_code
              AND COALESCE(bcb.deleted,false) = false
-             AND COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
       ) fp ON true
       LEFT JOIN test_master tm
         ON tm.tcode = lrd.tcode AND tm.tenant_code = lrm.tenant_code AND COALESCE(tm.deleted,false)=false

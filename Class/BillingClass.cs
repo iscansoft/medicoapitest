@@ -5414,7 +5414,7 @@ namespace medico_backend.Class
                 WITH base AS (
                     SELECT {DeptCase} AS dept,
                            CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE_USED'
-                                WHEN rm.receipttype = 'DUE' OR lrm.requestdatetime < @fromUtc THEN 'DUE'
+                                WHEN lrm.requestdatetime < @fromUtc THEN 'DUE'
                                 ELSE 'BILL' END AS source,
                            CASE WHEN UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED') THEN 'ADVANCE'
                                 ELSE UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) END AS raw_paymode,
@@ -5833,11 +5833,13 @@ namespace medico_backend.Class
                 if (d.dept is "OP" or "IP")
                 {
                     double billCol = Rnd(l.Where(x => x.source == "BILL").Sum(x => x.amount));
+                    double billAdvUsed = Rnd(l.Where(x => x.source == "ADVANCE_USED").Sum(x => x.amount));
                     if (billCol > 0.004)
-                    {
                         d.collected_amount = billCol;
+                    if (billAdvUsed > 0.004)
+                        d.advance_used = billAdvUsed;
+                    if (billCol > 0.004 || billAdvUsed > 0.004)
                         d.due_amount = Rnd(Math.Max(d.net_amount - d.collected_amount - d.advance_used, 0));
-                    }
                 }
                 bool isPharm = d.dept == "PHARMACY";
                 d.due_collected = isPharm ? l.Where(x => x.source == "DUE").Sum(x => x.amount) : Rnd(l.Where(x => x.source == "DUE").Sum(x => x.amount));
