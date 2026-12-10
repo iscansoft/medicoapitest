@@ -11211,5 +11211,123 @@ AND COALESCE(billed_status, false) = false",
 
             return rows > 0 ? "SUCCESS" : "No lab_settings row found for this tenant.";
         }
+        // ─── SCHEDULE MASTER ─────────────────────────────────────────────────────────
+
+        public async Task<long> InsertSchedule(schedule_master model)
+        {
+            if (string.IsNullOrWhiteSpace(model.schedulename))
+                throw new Exception("Schedule name is required.");
+
+            using IDbConnection db = new NpgsqlConnection(con);
+
+            bool exists = await db.ExecuteScalarAsync<bool>(@"
+        SELECT EXISTS (
+            SELECT 1 FROM public.schedule_master
+            WHERE tenantcode = @tenantcode AND isdeleted = false
+              AND (LOWER(schedulename) = LOWER(@schedulename)
+                   OR (@schedulecode::text IS NOT NULL AND LOWER(schedulecode) = LOWER(@schedulecode::text))));",
+                new { model.tenantcode, schedulename = model.schedulename.Trim(), schedulecode = NullIfBlank(model.schedulecode) });
+
+            if (exists)
+                throw new Exception("Schedule name or code already exists.");
+
+            return await db.ExecuteScalarAsync<long>(@"
+        INSERT INTO public.schedule_master
+        (schedulename, schedulecode, description, isdeleted, usercode, tenantcode, entereddate, ibsdate)
+        VALUES
+        (@schedulename, @schedulecode, @description, false, @usercode, @tenantcode, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        RETURNING scheduleid;",
+                new
+                {
+                    schedulename = model.schedulename.Trim(),
+                    schedulecode = NullIfBlank(model.schedulecode),
+                    model.description,
+                    model.usercode,
+                    model.tenantcode
+                });
+        }
+
+        public async Task<string> UpdateSchedule(schedule_master model)
+        {
+            if (model.scheduleid <= 0) return "Valid scheduleid is required.";
+            if (string.IsNullOrWhiteSpace(model.schedulename)) return "Schedule name is required.";
+
+            using IDbConnection db = new NpgsqlConnection(con);
+
+            bool duplicate = await db.ExecuteScalarAsync<bool>(@"
+        SELECT EXISTS (
+            SELECT 1 FROM public.schedule_master
+            WHERE tenantcode = @tenantcode AND isdeleted = false
+              AND scheduleid <> @scheduleid
+              AND (LOWER(schedulename) = LOWER(@schedulename)
+                   OR (@schedulecode::text IS NOT NULL AND LOWER(schedulecode) = LOWER(@schedulecode::text))));",
+                new { model.tenantcode, model.scheduleid, schedulename = model.schedulename.Trim(), schedulecode = NullIfBlank(model.schedulecode) });
+
+            if (duplicate) return "Schedule name or code already exists.";
+
+            int rows = await db.ExecuteAsync(@"
+        UPDATE public.schedule_master
+        SET schedulename = @schedulename,
+            schedulecode = @schedulecode,
+            description  = @description,
+            usercode     = @usercode,
+            ibsdate      = CURRENT_TIMESTAMP
+        WHERE scheduleid = @scheduleid
+          AND tenantcode = @tenantcode
+          AND isdeleted = false;",
+                new
+                {
+                    schedulename = model.schedulename.Trim(),
+                    schedulecode = NullIfBlank(model.schedulecode),
+                    model.description,
+                    model.usercode,
+                    model.scheduleid,
+                    model.tenantcode
+                });
+
+            return rows > 0 ? "Success" : "Schedule not found.";
+        }
+
+        public async Task<string> DeleteSchedule(long scheduleid, string tenantcode)
+        {
+            using IDbConnection db = new NpgsqlConnection(con);
+
+            bool inUse = await db.ExecuteScalarAsync<bool>(@"
+        SELECT EXISTS (
+            SELECT 1 FROM public.item_master
+            WHERE scheduleid = @scheduleid AND tenantcode = @tenantcode AND deleted = false);",
+                new { scheduleid, tenantcode });
+
+            if (inUse) return "Cannot delete: this schedule is assigned to one or more items.";
+
+            int rows = await db.ExecuteAsync(@"
+        UPDATE public.schedule_master
+        SET isdeleted = true, ibsdate = CURRENT_TIMESTAMP
+        WHERE scheduleid = @scheduleid AND tenantcode = @tenantcode AND isdeleted = false;",
+                new { scheduleid, tenantcode });
+
+            return rows > 0 ? "Success" : "Schedule not found.";
+        }
+
+        public async Task<IEnumerable<schedule_master>> GetSchedules(string tenantcode)
+        {
+            using IDbConnection db = new NpgsqlConnection(con);
+            return await db.QueryAsync<schedule_master>(@"
+        SELECT * FROM public.schedule_master
+        WHERE isdeleted = false AND tenantcode = @tenantcode
+        ORDER BY schedulename;",
+                new { tenantcode });
+        }
+
+        public async Task<schedule_master?> GetScheduleById(long scheduleid, string tenantcode)
+        {
+            using IDbConnection db = new NpgsqlConnection(con);
+            return await db.QueryFirstOrDefaultAsync<schedule_master>(@"
+        SELECT * FROM public.schedule_master
+        WHERE scheduleid = @scheduleid AND tenantcode = @tenantcode AND isdeleted = false;",
+                new { scheduleid, tenantcode });
+        }
+
+        private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
     }
 }

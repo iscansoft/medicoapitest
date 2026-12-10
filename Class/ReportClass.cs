@@ -16477,6 +16477,152 @@ ORDER BY BillDate DESC, BillNo ASC";
 
             return await PostReportToServerAsync("/api/summary/supplier-purchase-report", payload);
         }
+
+        // ========================================================================
+        // SCHEDULE H / H1 REGISTER REPORT (FILTERED BY SCHEDULE ID)
+        // ========================================================================
+        public async Task<ScheduleRegisterReportResponse?> GetScheduleRegisterReportAsync(
+            long scheduleid,
+            DateTime? fromdate,
+            DateTime? todate,
+            long? warehousecode,
+            string tenantcode)
+        {
+            string inventoryConn = _config.GetConnectionString("inventory_conn")!;
+            using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
+
+            var schedule = await dbInv.QueryFirstOrDefaultAsync<schedule_master>(@"
+                SELECT scheduleid, schedulename, schedulecode, description
+                FROM public.schedule_master
+                WHERE scheduleid = @scheduleid
+                  AND (tenantcode::text = @tenantcode::text
+                       OR TRIM(tenantcode::text) = TRIM(@tenantcode::text)
+                       OR TRIM(LEADING '0' FROM tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
+                  AND COALESCE(isdeleted, false) = false
+                LIMIT 1;",
+                new { scheduleid, tenantcode });
+
+            if (schedule == null)
+                return null;
+
+            DateTime? fromUtc = fromdate?.Date;
+            DateTime? toUtc = todate?.Date.AddDays(1.0).AddSeconds(-1.0);
+            string? whCodeStr = (warehousecode.HasValue && warehousecode.Value > 0) ? warehousecode.Value.ToString() : null;
+
+            var rawRows = (await dbInv.QueryAsync<dynamic>(@"
+                SELECT
+                    COALESCE(sm.billdate, sm.invoicedate, sm.createddate) AS date_of_supply,
+                    COALESCE(NULLIF(TRIM(sm.billno), ''), NULLIF(TRIM(sm.invoiceno), ''), sm.salescode::text) AS bill_no,
+                    im.itemcode,
+                    COALESCE(NULLIF(TRIM(im.itemname), ''), NULLIF(TRIM(im.drugname), ''), 'Item') AS item_name,
+                    COALESCE(NULLIF(TRIM(im.drugname), ''), '') AS drug_name,
+                    COALESCE(NULLIF(TRIM(im.packaging), ''), '') AS packaging,
+                    COALESCE(NULLIF(TRIM(sd.batchno), ''), '-') AS batch_no,
+                    COALESCE(sd.quantity, 0)::numeric AS quantity,
+                    COALESCE(NULLIF(TRIM(um.name), ''), NULLIF(TRIM(um.shortname), ''), '') AS uom,
+                    COALESCE(NULLIF(TRIM(sm.patientname), ''), 'Cash Customer') AS patient_name,
+                    COALESCE(NULLIF(TRIM(sm.mobileno), ''), '') AS patient_mobile,
+                    COALESCE(
+                        NULLIF(NULLIF(TRIM(sd.warehousecode::text), ''), '0'),
+                        NULLIF(NULLIF(TRIM(sm.warehousecode::text), ''), '0'),
+                        CASE WHEN TRIM(COALESCE(sm.warehousefield::text, '')) ~ '^[0-9]+$' THEN TRIM(sm.warehousefield::text) ELSE NULL END
+                    ) AS warehousecode,
+                    COALESCE(NULLIF(TRIM(wm.warehousename), ''), NULLIF(TRIM(sm.warehousefield::text), ''), '') AS warehousename
+                FROM public.sales_detail sd
+                INNER JOIN public.sales_master sm
+                    ON sm.salescode = sd.salescode
+                   AND (sm.tenantcode::text = sd.tenantcode::text
+                        OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM sd.tenantcode::text))
+                INNER JOIN public.item_master im
+                    ON im.itemcode = sd.itemcode
+                   AND (im.tenantcode::text = sd.tenantcode::text
+                        OR TRIM(LEADING '0' FROM im.tenantcode::text) = TRIM(LEADING '0' FROM sd.tenantcode::text))
+                LEFT JOIN public.uom_master um
+                    ON um.ucode::text = COALESCE(NULLIF(NULLIF(TRIM(sd.uomcode::text), ''), '0'), NULLIF(NULLIF(TRIM(im.uomcode::text), ''), '0'))
+                LEFT JOIN public.warehouse_master wm
+                    ON wm.warehousecode::text = COALESCE(
+                           NULLIF(NULLIF(TRIM(sd.warehousecode::text), ''), '0'),
+                           NULLIF(NULLIF(TRIM(sm.warehousecode::text), ''), '0'),
+                           CASE WHEN TRIM(COALESCE(sm.warehousefield::text, '')) ~ '^[0-9]+$' THEN TRIM(sm.warehousefield::text) ELSE NULL END
+                       )
+                   AND COALESCE(wm.isdeleted, false) = false
+                WHERE im.scheduleid = @scheduleid
+                  AND COALESCE(im.deleted, false) = false
+                  AND COALESCE(sm.deleted, false) = false
+                  AND (sd.tenantcode::text = @tenantcode::text
+                       OR TRIM(sd.tenantcode::text) = TRIM(@tenantcode::text)
+                       OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM @tenantcode::text))
+                  AND (@whCodeStr::text IS NULL
+                       OR sm.warehousefield::text = @whCodeStr::text
+                       OR sm.warehousecode::text = @whCodeStr::text
+                       OR sd.warehousecode::text = @whCodeStr::text)
+                  AND (@fromdate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) >= @fromdate::timestamp)
+                  AND (@todate::timestamp IS NULL OR COALESCE(sm.billdate, sm.invoicedate, sm.createddate) <= @todate::timestamp)
+                ORDER BY COALESCE(sm.billdate, sm.invoicedate, sm.createddate) ASC, sm.salescode ASC, sd.salesdetailcode ASC;",
+                new
+                {
+                    scheduleid,
+                    tenantcode,
+                    whCodeStr,
+                    fromdate = fromUtc,
+                    todate = toUtc
+                })).ToList();
+
+            var rows = new List<ScheduleRegisterRow>();
+            int sl = 1;
+            foreach (var r in rawRows)
+            {
+                DateTime supplyDate = r.date_of_supply != null ? (DateTime)r.date_of_supply : DateTime.MinValue;
+                decimal qty = r.quantity != null ? (decimal)r.quantity : 0m;
+                string uom = (string)(r.uom ?? "");
+                string itemName = (string)(r.item_name ?? "Item");
+                string packaging = (string)(r.packaging ?? "");
+                string drugDisplay = !string.IsNullOrWhiteSpace(packaging) &&
+                                     !itemName.Contains(packaging, StringComparison.OrdinalIgnoreCase)
+                    ? $"{itemName} ({packaging})"
+                    : itemName;
+
+                rows.Add(new ScheduleRegisterRow
+                {
+                    sl_no = sl++,
+                    date_of_supply = supplyDate,
+                    date_of_supply_text = supplyDate != DateTime.MinValue ? supplyDate.ToString("dd-MM-yyyy") : "",
+                    bill_no = (string)(r.bill_no ?? ""),
+                    itemcode = (long)r.itemcode,
+                    drug_name_and_strength = drugDisplay,
+                    batch_no = (string)(r.batch_no ?? "-"),
+                    quantity = qty,
+                    uom = uom,
+                    quantity_supplied = string.IsNullOrWhiteSpace(uom) ? $"{qty:0.##}" : $"{qty:0.##} {uom}",
+                    patient_name = (string)(r.patient_name ?? ""),
+                    patient_mobile = (string)(r.patient_mobile ?? ""),
+                    warehousecode = long.TryParse(r.warehousecode?.ToString(), out long parsedWh) ? parsedWh : null,
+                    warehousename = (string)(r.warehousename ?? "")
+                });
+            }
+
+            string monthAndYear = fromdate.HasValue && todate.HasValue
+                ? (fromdate.Value.Year == todate.Value.Year && fromdate.Value.Month == todate.Value.Month
+                    ? fromdate.Value.ToString("MMMM yyyy")
+                    : $"{fromdate.Value:dd-MM-yyyy} to {todate.Value:dd-MM-yyyy}")
+                : (fromdate.HasValue ? fromdate.Value.ToString("MMMM yyyy") : DateTime.Now.ToString("MMMM yyyy"));
+
+            return new ScheduleRegisterReportResponse
+            {
+                Header = new ScheduleRegisterHeader
+                {
+                    scheduleid = schedule.scheduleid,
+                    schedulename = schedule.schedulename,
+                    schedulecode = schedule.schedulecode,
+                    month_and_year = monthAndYear,
+                    fromdate = fromdate,
+                    todate = todate
+                },
+                Rows = rows,
+                TotalCount = rows.Count,
+                TotalQuantity = rows.Sum(x => x.quantity)
+            };
+        }
     
     }
 }
