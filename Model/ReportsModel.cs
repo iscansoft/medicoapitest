@@ -3343,4 +3343,46 @@ namespace medico_backend.Model
 
     }
 
+    // ========================================================================
+    // SCHEDULE H / H1 REGISTER REPORT MODELS
+    // ========================================================================
+    public class ScheduleRegisterHeader
+    {
+        public long scheduleid { get; set; }
+        public string schedulename { get; set; } = string.Empty;
+        public string? schedulecode { get; set; }
+        public string? month_and_year { get; set; }
+        public DateTime? fromdate { get; set; }
+        public DateTime? todate { get; set; }
+    }
+
+    public class ScheduleRegisterRow
+    {
+        public int sl_no { get; set; }
+        public DateTime date_of_supply { get; set; }
+        public string date_of_supply_text { get; set; } = string.Empty;
+        public string bill_no { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string drug_name_and_strength { get; set; } = string.Empty;
+        public string batch_no { get; set; } = string.Empty;
+        public DateTime? expiry_date { get; set; }
+        public string expiry_date_text { get; set; } = string.Empty;
+        public decimal quantity { get; set; }
+        public string uom { get; set; } = string.Empty;
+        public string quantity_supplied { get; set; } = string.Empty;
+        public string patient_name { get; set; } = string.Empty;
+        public string patient_mobile { get; set; } = string.Empty;
+        public string doctor_name { get; set; } = string.Empty;
+        public long? warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+    }
+
+    public class ScheduleRegisterReportResponse
+    {
+        public ScheduleRegisterHeader Header { get; set; } = new();
+        public List<ScheduleRegisterRow> Rows { get; set; } = new();
+        public int TotalCount { get; set; }
+        public decimal TotalQuantity { get; set; }
+    }
+
 }

@@ -3615,5 +3615,84 @@ namespace medico_backend.InventoryController
             }
             catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
         }
+        // ─── SCHEDULE MASTER ─────────────────────────────────────────────────────────
+
+        [HttpPost("insertschedule")]
+        public async Task<IActionResult> InsertSchedule([FromBody] schedule_master model)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                model.tenantcode = tenantcode;
+                var id = await itemclass.InsertSchedule(model);
+                return Ok(new { Status = "Success", Message = "Schedule inserted successfully", ScheduleId = id });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpPost("updateschedule")]
+        public async Task<IActionResult> UpdateSchedule([FromBody] schedule_master model)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                model.tenantcode = tenantcode;
+                var res = await itemclass.UpdateSchedule(model);
+                return res == "Success"
+                    ? Ok(new { Status = "Success", Message = "Schedule updated successfully" })
+                    : BadRequest(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("deleteschedule")]
+        public async Task<IActionResult> DeleteSchedule(long scheduleid)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var res = await itemclass.DeleteSchedule(scheduleid, tenantcode);
+                return res == "Success"
+                    ? Ok(new { Status = "Success", Message = "Schedule deleted successfully" })
+                    : BadRequest(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("getallschedule")]
+        public async Task<IActionResult> GetAllSchedules()
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.GetSchedules(tenantcode);
+                return Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("getschedulebyid")]
+        public async Task<IActionResult> GetScheduleById(long scheduleid)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.GetScheduleById(scheduleid, tenantcode);
+                return result == null
+                    ? NotFound(new { Status = "Failed", Message = "Schedule not found" })
+                    : Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
     }
 }

@@ -199,7 +199,11 @@ namespace medico_backend.Class
         // ─────────────────────────────────────────
         public async Task<string> Discharge(DischargeRequest req, string tenant_code)
         {
-            await _unbilledCls.RecalculateRoomRent(req.ip_id, tenant_code, DateTime.UtcNow);
+            var dischargeDate = req.dischargedate.HasValue
+    ? DateTime.SpecifyKind(req.dischargedate.Value, DateTimeKind.Utc)
+    : DateTime.UtcNow;
+
+            await _unbilledCls.RecalculateRoomRent(req.ip_id, tenant_code, dischargeDate);
 
             if (!await _unbilledCls.IsFullyBilled(req.ip_id, tenant_code))
                 return "Cannot discharge: unbilled charges are pending. Generate the final bill first.";
@@ -220,20 +224,21 @@ namespace medico_backend.Class
                 if (existing.ip_status == "DISCHARGED") { tx.Rollback(); return "Patient already discharged"; }
 
                 await db.ExecuteAsync(@"
-                    UPDATE ip_registration
-                    SET ip_status = 'DISCHARGED',
-                        dischargedate = now(),
-                        discharge_type = @discharge_type,
-                        discharge_summary = @discharge_summary,
-                        updated_at = now()
-                    WHERE ip_id = @ip_id AND tenant_code = @tenant_code",
-                    new
-                    {
-                        req.ip_id,
-                        discharge_type = req.discharge_type.ToUpper(),
-                        req.discharge_summary,
-                        tenant_code
-                    }, tx);
+    UPDATE ip_registration
+    SET ip_status = 'DISCHARGED',
+        dischargedate = @dischargedate,
+        discharge_type = @discharge_type,
+        discharge_summary = @discharge_summary,
+        updated_at = now()
+    WHERE ip_id = @ip_id AND tenant_code = @tenant_code",
+     new
+     {
+         req.ip_id,
+         dischargedate = dischargeDate,
+         discharge_type = req.discharge_type.ToUpper(),
+         req.discharge_summary,
+         tenant_code
+     }, tx);
 
                 // ── Mark bed VACANT (needs cleaning) in bed_status ──────
                 await _bedStatusCls.MarkVacant(db, tx, existing.bedcode!.Value, existing.ip_id, tenant_code);
@@ -535,6 +540,204 @@ namespace medico_backend.Class
             int tcode = (int)test.tcode;
             double amount = test.amount != null ? (double)test.amount : 0;
             return (tcode, amount, amount);
+        }
+        // ─────────────────────────────────────────
+        // ADMITTED PATIENTS LIST — patient + bed details + unbilled + advance balance
+        // ─────────────────────────────────────────
+        public async Task<List<ActiveAdmissionListItem>> GetAdmittedPatientsSummary(string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            string sql = @"
+        WITH adm AS (
+            SELECT ip.*
+              FROM ip_registration ip
+             WHERE ip.isdeleted = false
+               AND ip.ip_status = 'ADMITTED'
+               AND ip.tenant_code = @tenant_code
+        ),
+        unb AS (
+            SELECT u.ip_id, SUM(COALESCE(u.amount, 0)) AS unbilled
+              FROM unbilledcharges u
+             WHERE u.tenant_code = @tenant_code
+               AND COALESCE(u.billedstatus, false) = false
+               AND u.ip_id IN (SELECT ip_id FROM adm)
+             GROUP BY u.ip_id
+        ),
+        adv AS (
+            SELECT rm.custid,
+                   COALESCE(SUM(CASE WHEN ra.requestguid IS NULL     THEN ra.receiptamount ELSE 0 END), 0)
+                 - COALESCE(SUM(CASE WHEN ra.requestguid IS NOT NULL THEN ra.receiptamount ELSE 0 END), 0) AS balance
+              FROM receipt_advances ra
+             INNER JOIN receipt_master rm ON rm.receiptguid = ra.receiptguid
+             WHERE rm.tenant_code = @tenant_code
+               AND rm.receipttype = 'ADVANCE'
+               AND COALESCE(rm.isdeleted, false) = false
+               AND COALESCE(ra.deleted, false) = false
+               AND rm.custid IN (SELECT custid FROM adm)
+             GROUP BY rm.custid
+        )
+        SELECT
+            a.ip_id, a.ip_no, a.custid,
+            crm.custcode,
+            c.name AS patient_name, c.mobile, c.gender, c.ageyears, c.isvip,
+            a.dcode, dm.name AS doctor_name,
+            a.admission_type, a.admission_reason, a.admitdate, a.expected_dischargedate, a.ip_status,
+            a.bedcode, bm.bedname,
+            rt.name AS roomtype_name,
+            wm.name AS ward_name,
+            fm.name AS floor_name,
+            a.isinsurancepatient, a.insurance_status,
+            COALESCE(unb.unbilled, 0)::float8              AS unbilled_amount,
+            GREATEST(COALESCE(adv.balance, 0), 0)::float8  AS advance_balance
+        FROM adm a
+        LEFT JOIN unb ON unb.ip_id = a.ip_id
+        LEFT JOIN adv ON adv.custid = a.custid
+        LEFT JOIN public.bed_master bm      ON bm.bedcode = a.bedcode AND bm.tenant_code = a.tenant_code
+        LEFT JOIN public.roomtype_master rt ON rt.rmtcode = a.rmtcode AND rt.tenant_code = a.tenant_code
+        LEFT JOIN public.ward_master wm     ON wm.wrdcode = a.wrdcode AND wm.tenant_code = a.tenant_code
+        LEFT JOIN public.floor_master fm    ON fm.flrcode = a.flrcode AND fm.tenant_code = a.tenant_code
+        LEFT JOIN customerdb.customer_master c
+               ON c.custid::numeric = a.custid AND TRIM(c.tenant_code) = TRIM(a.tenant_code)
+        LEFT JOIN LATERAL (
+            SELECT r.custcode
+              FROM customerdb.customer_registration_master r
+             WHERE r.custid = c.custid AND TRIM(r.tenant_code) = TRIM(a.tenant_code)
+             ORDER BY r.regid LIMIT 1
+        ) crm ON true
+        LEFT JOIN LATERAL (
+            SELECT d.name FROM doctor_master d
+             WHERE d.dcode = a.dcode AND d.tenant_code = a.tenant_code LIMIT 1
+        ) dm ON true
+        ORDER BY a.admitdate DESC";
+
+            var res = await db.QueryAsync<ActiveAdmissionListItem>(sql, new { tenant_code });
+            return res.ToList();
+        }
+
+        // ─────────────────────────────────────────
+        // DISCHARGED PATIENTS LIST — bill / unbilled / advance used / refund
+        // ─────────────────────────────────────────
+        public async Task<DischargedAdmissionListResult> GetDischargedPatientsSummary(
+            string tenant_code, DateTime? from_date, DateTime? to_date,
+            string? search, int page = 1, int pagesize = 20)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            var p = new DynamicParameters();
+            p.Add("t", tenant_code);
+
+            string where = @"WHERE d.isdeleted = false AND d.ip_status = 'DISCHARGED' AND d.tenant_code = @t ";
+
+            if (from_date.HasValue)
+            {
+                where += " AND d.dischargedate >= @from ";
+                p.Add("from", from_date.Value.Date);
+            }
+            if (to_date.HasValue)
+            {
+                where += " AND d.dischargedate <= @to ";
+                p.Add("to", to_date.Value.Date.AddDays(1).AddSeconds(-1));
+            }
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                where += " AND (c.name ILIKE @s OR c.mobile ILIKE @s OR d.ip_no ILIKE @s) ";
+                p.Add("s", $"%{search.Trim()}%");
+            }
+
+            string baseJoins = @"
+        FROM ip_registration d
+        LEFT JOIN customerdb.customer_master c
+               ON c.custid::numeric = d.custid AND TRIM(c.tenant_code) = TRIM(d.tenant_code)";
+
+            int total = await db.ExecuteScalarAsync<int>($"SELECT COUNT(*) {baseJoins} {where}", p);
+            if (total == 0) return new DischargedAdmissionListResult();
+
+            p.Add("lim", pagesize);
+            p.Add("off", Math.Max((page - 1) * pagesize, 0));
+
+            var rows = (await db.QueryAsync<DischargedAdmissionListItem>($@"
+        SELECT
+            d.ip_id, d.ip_no, d.custid,
+            crm.custcode,
+            c.name AS patient_name, c.mobile, c.gender,
+            d.dcode, dm.name AS doctor_name,
+            d.admitdate, d.dischargedate, d.discharge_type,
+            d.bedcode, bm.bedname,
+            rt.name AS roomtype_name,
+            wm.name AS ward_name,
+
+            COALESCE(b.bill_count, 0)                                   AS bill_count,
+            COALESCE(b.bill_amount, 0)::float8                          AS bill_amount,
+            COALESCE(b.paid_amount, 0)::float8                          AS paid_amount,
+            GREATEST(COALESCE(b.bill_amount, 0) - COALESCE(b.paid_amount, 0), 0)::float8 AS due_amount,
+            COALESCE(ub.unbilled, 0)::float8                            AS unbilled_amount,
+            COALESCE(ad.deposited, 0)::float8                           AS advance_deposited,
+            COALESCE(au.used, 0)::float8                                AS advance_used,
+            COALESCE(ad.refunded, 0)::float8                            AS advance_refunded,
+            GREATEST(COALESCE(ad.deposited, 0) - COALESCE(au.used, 0) - COALESCE(ad.refunded, 0), 0)::float8 AS advance_balance
+        {baseJoins}
+        LEFT JOIN public.bed_master bm      ON bm.bedcode = d.bedcode AND bm.tenant_code = d.tenant_code
+        LEFT JOIN public.roomtype_master rt ON rt.rmtcode = d.rmtcode AND rt.tenant_code = d.tenant_code
+        LEFT JOIN public.ward_master wm     ON wm.wrdcode = d.wrdcode AND wm.tenant_code = d.tenant_code
+        LEFT JOIN LATERAL (
+            SELECT r.custcode FROM customerdb.customer_registration_master r
+             WHERE r.custid = c.custid AND TRIM(r.tenant_code) = TRIM(d.tenant_code)
+             ORDER BY r.regid LIMIT 1
+        ) crm ON true
+        LEFT JOIN LATERAL (
+            SELECT x.name FROM doctor_master x
+             WHERE x.dcode = d.dcode AND x.tenant_code = d.tenant_code LIMIT 1
+        ) dm ON true
+        -- next admission of the same patient (limits the advance deposit/refund window)
+        LEFT JOIN LATERAL (
+            SELECT MIN(n.admitdate) AS next_admit
+              FROM ip_registration n
+             WHERE n.custid = d.custid AND n.tenant_code = d.tenant_code
+               AND n.isdeleted = false AND n.admitdate > d.admitdate
+        ) na ON true
+        -- bills of this admission
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*) AS bill_count,
+                   SUM(l.totalamount) AS bill_amount,
+                   SUM(l.paidamount)  AS paid_amount
+              FROM lab_request_master l
+             WHERE l.ip_id = d.ip_id AND l.tenant_code = d.tenant_code
+               AND COALESCE(l.isdeleted, false) = false
+               AND COALESCE(l.deleted, false) = false
+        ) b ON true
+        -- unbilled charges
+        LEFT JOIN LATERAL (
+            SELECT SUM(COALESCE(u.amount, 0)) AS unbilled
+              FROM unbilledcharges u
+             WHERE u.ip_id = d.ip_id AND u.tenant_code = d.tenant_code
+               AND COALESCE(u.billedstatus, false) = false
+        ) ub ON true
+        -- advance used against this admission's bills
+        LEFT JOIN LATERAL (
+            SELECT SUM(ra.receiptamount) AS used
+              FROM receipt_advances ra
+             INNER JOIN lab_request_master l ON l.requestguid = ra.requestguid
+             WHERE l.ip_id = d.ip_id AND l.tenant_code = d.tenant_code
+               AND COALESCE(l.isdeleted, false) = false
+               AND COALESCE(l.deleted, false) = false
+               AND COALESCE(ra.deleted, false) = false
+        ) au ON true
+        -- advance deposited / refunded during this admission window
+        LEFT JOIN LATERAL (
+            SELECT SUM(CASE WHEN rm.receipttype = 'ADVANCE'        THEN rm.amountpaid ELSE 0 END) AS deposited,
+                   SUM(CASE WHEN rm.receipttype = 'ADVANCE_REFUND' THEN rm.amountpaid ELSE 0 END) AS refunded
+              FROM receipt_master rm
+             WHERE rm.custid = d.custid AND rm.tenant_code = d.tenant_code
+               AND rm.receipttype IN ('ADVANCE', 'ADVANCE_REFUND')
+               AND COALESCE(rm.isdeleted, false) = false
+               AND rm.receiptdate >= d.admitdate
+               AND (na.next_admit IS NULL OR rm.receiptdate < na.next_admit)
+        ) ad ON true
+        {where}
+        ORDER BY d.dischargedate DESC NULLS LAST
+        LIMIT @lim OFFSET @off", p)).ToList();
+
+            return new DischargedAdmissionListResult { data = rows, totalCount = total };
         }
     }
 }

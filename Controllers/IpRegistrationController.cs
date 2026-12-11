@@ -77,5 +77,23 @@ namespace medico_backend.Controllers
             var res = await cls.CancelAdmission(req, tenant);
             return Ok(res);
         }
+        // Admitted patients: patient + bed details + unbilled amount + advance balance
+        [HttpGet("admitted-summary")]
+        public async Task<IActionResult> GetAdmittedSummary()
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            var res = await cls.GetAdmittedPatientsSummary(tenant);
+            return Ok(res);
+        }
+
+        // Discharged patients: bill amount, unbilled, advance used, refunded
+        [HttpGet("discharged-summary")]
+        public async Task<IActionResult> GetDischargedSummary(
+            DateTime? from_date, DateTime? to_date, string? search, int page = 1, int pagesize = 20)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            var res = await cls.GetDischargedPatientsSummary(tenant, from_date, to_date, search, page, pagesize);
+            return Ok(res);
+        }
     }
 }

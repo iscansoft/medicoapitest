@@ -952,5 +952,58 @@ namespace medico_backend.Controllers
 
             return Ok(pdfBase64);
         }
+
+        [AllowAnonymous]
+        [HttpGet("schedule-report")]
+        [HttpGet("getschedulereport")]
+        public async Task<IActionResult> GetScheduleRegisterReport(
+            [FromQuery] long scheduleid,
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] string? format = "base64",
+            [FromQuery] string? orientation = "landscape")
+        {
+            try
+            {
+                string t = !string.IsNullOrWhiteSpace(Request.Headers["tenantcode"])
+                    ? Request.Headers["tenantcode"].ToString().Trim()
+                    : (!string.IsNullOrWhiteSpace(Request.Headers["tenant_code"])
+                        ? Request.Headers["tenant_code"].ToString().Trim()
+                        : T);
+
+                if (string.IsNullOrWhiteSpace(t))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenantcode' or 'tenant_code' is required." });
+
+                if (scheduleid <= 0)
+                    return BadRequest(new { Status = "Failed", Message = "Valid 'scheduleid' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var report = await _reportClass.GetScheduleRegisterReportAsync(scheduleid, fromdate, todate, warehousecode, t);
+                    if (report == null)
+                        return NotFound(new { Status = "Failed", Message = "Schedule not found." });
+
+                    return Ok(new { Status = "Success", Data = report });
+                }
+
+                var pdfBase64 = await _reportClass.ScheduleRegisterReportPDF(scheduleid, fromdate, todate, warehousecode, t, orientation);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Schedule not found." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"ScheduleReport_{scheduleid}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
     }
 }
