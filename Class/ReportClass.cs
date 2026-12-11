@@ -16666,6 +16666,1040 @@ ORDER BY BillDate DESC, BillNo ASC";
 
             return await PostReportToServerAsync("/api/ScheduleReport/getschedulereport", payload);
         }
+
+        // ========================================================================
+        // DEPARTMENT & GROUP WISE BILL / DUE COLLECTION REPORT
+        // ========================================================================
+        public async Task<DepartmentGroupCollectionReportResponse> GetDepartmentGroupCollectionDataAsync(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            decimal? dptcode = null,
+            decimal? gcode = null,
+            string? reportmode = "both")
+        {
+            string mode = (reportmode ?? "both").Trim().ToLowerInvariant();
+            if (mode != "bill" && mode != "due") mode = "both";
+
+            if (dptcode.HasValue && dptcode.Value <= 0) dptcode = null;
+            if (gcode.HasValue && gcode.Value <= 0) gcode = null;
+
+            var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
+            var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
+
+            using IDbConnection db = new NpgsqlConnection(_conn);
+
+            const string billGroupLinesSql = @"
+                WITH filtered_bills AS MATERIALIZED (
+                    SELECT lrm.requestguid,
+                           lrm.requestguid::text AS requestguid_text,
+                           lrm.requestsnoprint,
+                           lrm.requestsno,
+                           lrm.requestdatetime,
+                           lrm.name,
+                           lrm.ageyears,
+                           lrm.agemonths,
+                           lrm.gender,
+                           lrm.address,
+                           lrm.mobileno,
+                           lrm.custid,
+                           lrm.discountamount,
+                           lrm.specialdiscount,
+                           lrm.ourdiscount,
+                           lrm.totalamount,
+                           lrm.paidamount,
+                           lrm.tenant_code
+                    FROM lab_request_master lrm
+                    WHERE lrm.tenant_code = @tenant_code
+                      AND COALESCE(lrm.isdeleted, false) = false
+                      AND COALESCE(lrm.deleted, false) = false
+                      AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
+                      AND lrm.requestdatetime >= @fromUtc
+                      AND lrm.requestdatetime < @toUtc
+                      AND (
+                          (@dptcode IS NULL AND @gcode IS NULL)
+                          OR EXISTS (
+                              SELECT 1
+                              FROM lab_request_details lrd2
+                              LEFT JOIN test_master tm2 ON tm2.tcode = lrd2.tcode AND tm2.tenant_code = lrm.tenant_code AND COALESCE(tm2.deleted, false) = false
+                              LEFT JOIN group_master gm2 ON gm2.gcode = tm2.gcode AND gm2.tenant_code = lrm.tenant_code AND COALESCE(gm2.deleted, false) = false
+                              WHERE lrd2.requestguid = lrm.requestguid
+                                AND lrd2.tenant_code = lrm.tenant_code
+                                AND COALESCE(lrd2.isdeleted, false) = false
+                                AND (@dptcode IS NULL OR COALESCE(gm2.dptcode, gm2.departmentcode, 0) = @dptcode)
+                                AND (@gcode IS NULL OR COALESCE(gm2.gcode, 0) = @gcode)
+                          )
+                      )
+                ),
+                future_payments AS (
+                    SELECT bcb.request_guid,
+                           COALESCE(SUM(bcb.collectedamount), 0)::numeric AS future_paid
+                    FROM balancecollectionby bcb
+                    WHERE bcb.tenant_code = @tenant_code
+                      AND COALESCE(bcb.deleted, false) = false
+                      AND COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+                      AND bcb.request_guid IN (SELECT requestguid_text FROM filtered_bills)
+                    GROUP BY bcb.request_guid
+                ),
+                bill_lines AS (
+                    SELECT lrm.requestguid_text AS requestguid,
+                           COALESCE(NULLIF(TRIM(lrm.requestsnoprint), ''), NULLIF(TRIM(lrm.requestsno::text), ''), lrm.requestguid_text) AS bill_no,
+                           lrm.requestdatetime AS bill_date,
+                           COALESCE(NULLIF(TRIM(lrm.name), ''), '') AS patient_name,
+                           TRIM(CONCAT(
+                               CASE WHEN NULLIF(TRIM(COALESCE(lrm.ageyears, '')), '') IS NOT NULL AND TRIM(lrm.ageyears) != '0'
+                                    THEN CONCAT(TRIM(lrm.ageyears), 'Y',
+                                         CASE WHEN NULLIF(TRIM(COALESCE(lrm.agemonths, '')), '') IS NOT NULL AND TRIM(lrm.agemonths) != '0'
+                                              THEN CONCAT(' ', TRIM(lrm.agemonths), 'M') ELSE '' END)
+                                    ELSE '' END,
+                               CASE WHEN COALESCE(NULLIF(TRIM(lrm.gender), ''), NULLIF(TRIM(cm.gender), ''), '') != ''
+                                    THEN CONCAT(
+                                        CASE WHEN NULLIF(TRIM(COALESCE(lrm.ageyears, '')), '') IS NOT NULL AND TRIM(lrm.ageyears) != '0' THEN ' / ' ELSE '' END,
+                                        COALESCE(NULLIF(TRIM(lrm.gender), ''), NULLIF(TRIM(cm.gender), ''), '')
+                                    )
+                                    ELSE '' END
+                           )) AS age_gender,
+                           COALESCE(
+                               NULLIF(TRIM(lrm.address), ''),
+                               NULLIF(CONCAT_WS(', ',
+                                   NULLIF(TRIM(cm.street), ''),
+                                   NULLIF(TRIM(cm.area), ''),
+                                   NULLIF(TRIM(cm.city), ''),
+                                   NULLIF(TRIM(cm.state), ''),
+                                   NULLIF(TRIM(cm.zipcode), '')
+                               ), ''),
+                               ''
+                           ) AS address,
+                           COALESCE(NULLIF(TRIM(lrm.mobileno), ''), NULLIF(TRIM(cm.mobile), ''), '') AS mobile_no,
+                           (COALESCE(lrm.discountamount,0) + COALESCE(lrm.specialdiscount,0) + COALESCE(lrm.ourdiscount,0))::numeric AS bill_discount,
+                           COALESCE(lrm.totalamount,0)::numeric AS bill_total,
+                           GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - COALESCE(fp.future_paid,0))::numeric AS bill_paid,
+                           COALESCE(dm.dptcode, 0)::numeric AS dptcode,
+                           COALESCE(NULLIF(TRIM(dm.name), ''), 'OTHER SERVICES') AS department_name,
+                           COALESCE(gm.gcode, 0)::numeric AS gcode,
+                           COALESCE(NULLIF(TRIM(gm.name), ''), NULLIF(UPPER(lrd.chargetype), ''), 'GENERAL') AS group_name,
+                           COALESCE(NULLIF(TRIM(tm.name), ''), NULLIF(TRIM(lrd.item_name), ''), 'General Service') AS test_name,
+                           g.line_gross,
+                           CASE WHEN SUM(g.line_gross) OVER w > 0 THEN g.line_gross / SUM(g.line_gross) OVER w
+                                ELSE 1.0 / COUNT(*) OVER w END AS share
+                    FROM filtered_bills lrm
+                    JOIN lab_request_details lrd
+                      ON lrd.requestguid = lrm.requestguid AND lrd.tenant_code = lrm.tenant_code
+                     AND COALESCE(lrd.isdeleted, false) = false
+                    CROSS JOIN LATERAL (
+                        SELECT GREATEST(COALESCE(lrd.testamount,0),
+                                        COALESCE(lrd.newamount,0) + COALESCE(lrd.discount,0),
+                                        COALESCE(lrd.testrate,0) * COALESCE(lrd.qty,1))::numeric AS line_gross
+                    ) g
+                    LEFT JOIN future_payments fp ON fp.request_guid = lrm.requestguid_text
+                    LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid
+                    LEFT JOIN test_master tm ON tm.tcode = lrd.tcode AND tm.tenant_code = lrm.tenant_code AND COALESCE(tm.deleted, false) = false
+                    LEFT JOIN group_master gm ON gm.gcode = tm.gcode AND gm.tenant_code = lrm.tenant_code AND COALESCE(gm.deleted, false) = false
+                    LEFT JOIN department_master dm ON dm.dptcode = COALESCE(gm.dptcode, gm.departmentcode) AND dm.tenant_code = lrm.tenant_code AND COALESCE(dm.deleted, false) = false
+                    WINDOW w AS (PARTITION BY lrm.requestguid)
+                ),
+                bill_paymodes AS (
+                    SELECT bcb.request_guid,
+                           STRING_AGG(DISTINCT
+                               CASE
+                                   WHEN UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) = 'MIXED'
+                                        OR ((COALESCE(lrm.pmc1_amount,0) > 0.004)::int + (COALESCE(lrm.pmc2_amount,0) > 0.004)::int + (COALESCE(lrm.pmc3_amount,0) > 0.004)::int) > 1
+                                   THEN CONCAT_WS(', ',
+                                       CASE WHEN COALESCE(lrm.pmc1_amount,0) > 0.004 THEN COALESCE(NULLIF(TRIM(pm1.name),''), 'CASH') END,
+                                       CASE WHEN COALESCE(lrm.pmc2_amount,0) > 0.004 THEN COALESCE(NULLIF(TRIM(pm2.name),''), 'CARD') END,
+                                       CASE WHEN COALESCE(lrm.pmc3_amount,0) > 0.004 THEN COALESCE(NULLIF(TRIM(pm3.name),''), 'UPI') END)
+                                   ELSE UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH'))
+                               END, ', ') AS paymode_label
+                    FROM balancecollectionby bcb
+                    JOIN lab_request_master lrm ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
+                    LEFT JOIN paymode_master pm ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted, false) = false
+                    LEFT JOIN paymode_master pm1 ON pm1.pmcode = lrm.pmc1 AND (pm1.tenant_code = lrm.tenant_code OR pm1.tenant_code IS NULL OR pm1.tenant_code IN ('0','')) AND COALESCE(pm1.deleted, false) = false
+                    LEFT JOIN paymode_master pm2 ON pm2.pmcode = lrm.pmc2 AND (pm2.tenant_code = lrm.tenant_code OR pm2.tenant_code IS NULL OR pm2.tenant_code IN ('0','')) AND COALESCE(pm2.deleted, false) = false
+                    LEFT JOIN paymode_master pm3 ON pm3.pmcode = lrm.pmc3 AND (pm3.tenant_code = lrm.tenant_code OR pm3.tenant_code IS NULL OR pm3.tenant_code IN ('0','')) AND COALESCE(pm3.deleted, false) = false
+                    WHERE bcb.tenant_code = @tenant_code
+                      AND COALESCE(bcb.deleted, false) = false
+                      AND COALESCE(bcb.collectedamount, 0) > 0.004
+                      AND UPPER(COALESCE(bcb.collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                      AND bcb.request_guid IN (SELECT requestguid_text FROM filtered_bills)
+                    GROUP BY bcb.request_guid
+                )
+                SELECT bl.requestguid,
+                       bl.bill_no,
+                       bl.bill_date,
+                       bl.patient_name,
+                       bl.age_gender,
+                       bl.address,
+                       bl.mobile_no,
+                       bl.dptcode,
+                       bl.department_name,
+                       bl.gcode,
+                       bl.group_name,
+                       STRING_AGG(DISTINCT bl.test_name, ', ') AS test_names,
+                       COALESCE(MAX(bp.paymode_label), CASE WHEN MAX(bl.bill_paid) > 0 THEN 'CASH' ELSE 'DUE' END) AS paymode,
+                       ROUND(MAX(bl.bill_total) * SUM(bl.share), 2) AS total_amount,
+                       ROUND(MAX(bl.bill_discount) * SUM(bl.share), 2) AS discount_amount,
+                       ROUND(MAX(bl.bill_paid) * SUM(bl.share), 2) AS paid_amount,
+                       ROUND(GREATEST(0, MAX(bl.bill_total) - MAX(bl.bill_paid)) * SUM(bl.share), 2) AS balance_amount,
+                       SUM(bl.share)::numeric AS group_share
+                FROM bill_lines bl
+                LEFT JOIN bill_paymodes bp ON bp.request_guid = bl.requestguid
+                WHERE (@dptcode IS NULL OR bl.dptcode = @dptcode)
+                  AND (@gcode IS NULL OR bl.gcode = @gcode)
+                GROUP BY bl.requestguid, bl.bill_no, bl.bill_date, bl.patient_name, bl.age_gender, bl.address, bl.mobile_no,
+                         bl.dptcode, bl.department_name, bl.gcode, bl.group_name
+                ORDER BY bl.department_name, bl.group_name, bl.bill_date, bl.patient_name;";
+
+            const string billPaymodeSplitSql = @"
+                WITH coll_base AS (
+                    SELECT bcb.request_guid,
+                           UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) AS raw_paymode,
+                           bcb.collectedamount::numeric AS collectedamount,
+                           COALESCE(lrm.pmc1_amount, 0)::numeric AS pmc1_amt,
+                           COALESCE(lrm.pmc2_amount, 0)::numeric AS pmc2_amt,
+                           COALESCE(lrm.pmc3_amount, 0)::numeric AS pmc3_amt,
+                           UPPER(COALESCE(NULLIF(TRIM(pm1.name),''), 'CASH')) AS pmc1_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm2.name),''), 'CARD')) AS pmc2_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm3.name),''), 'UPI'))  AS pmc3_name
+                    FROM balancecollectionby bcb
+                    JOIN lab_request_master lrm ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
+                    LEFT JOIN paymode_master pm ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted,false)=false
+                    LEFT JOIN paymode_master pm1 ON pm1.pmcode = lrm.pmc1 AND (pm1.tenant_code = lrm.tenant_code OR pm1.tenant_code IS NULL OR pm1.tenant_code IN ('0','')) AND COALESCE(pm1.deleted,false)=false
+                    LEFT JOIN paymode_master pm2 ON pm2.pmcode = lrm.pmc2 AND (pm2.tenant_code = lrm.tenant_code OR pm2.tenant_code IS NULL OR pm2.tenant_code IN ('0','')) AND COALESCE(pm2.deleted,false)=false
+                    LEFT JOIN paymode_master pm3 ON pm3.pmcode = lrm.pmc3 AND (pm3.tenant_code = lrm.tenant_code OR pm3.tenant_code IS NULL OR pm3.tenant_code IN ('0','')) AND COALESCE(pm3.deleted,false)=false
+                    WHERE bcb.tenant_code = @tenant_code
+                      AND COALESCE(bcb.deleted, false) = false
+                      AND COALESCE(bcb.collectedamount, 0) > 0.004
+                      AND UPPER(COALESCE(bcb.collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                      AND COALESCE(bcb.collected_date, bcb.entereddate) >= @fromUtc
+                      AND COALESCE(bcb.collected_date, bcb.entereddate) < @toUtc
+                      AND lrm.requestdatetime >= @fromUtc
+                      AND lrm.requestdatetime < @toUtc
+                      AND COALESCE(lrm.isdeleted, false) = false
+                      AND COALESCE(lrm.deleted, false) = false
+                      AND (
+                          (@dptcode IS NULL AND @gcode IS NULL)
+                          OR EXISTS (
+                              SELECT 1
+                              FROM lab_request_details lrd2
+                              LEFT JOIN test_master tm2 ON tm2.tcode = lrd2.tcode AND tm2.tenant_code = lrm.tenant_code AND COALESCE(tm2.deleted, false) = false
+                              LEFT JOIN group_master gm2 ON gm2.gcode = tm2.gcode AND gm2.tenant_code = lrm.tenant_code AND COALESCE(gm2.deleted, false) = false
+                              WHERE lrd2.requestguid = lrm.requestguid
+                                AND lrd2.tenant_code = lrm.tenant_code
+                                AND COALESCE(lrd2.isdeleted, false) = false
+                                AND (@dptcode IS NULL OR COALESCE(gm2.dptcode, gm2.departmentcode, 0) = @dptcode)
+                                AND (@gcode IS NULL OR COALESCE(gm2.gcode, 0) = @gcode)
+                          )
+                      )
+                ),
+                coll AS (
+                    SELECT cb.request_guid,
+                           split.paymode,
+                           SUM(split.amt)::numeric AS amount
+                    FROM coll_base cb
+                    CROSS JOIN LATERAL (
+                        SELECT cb.pmc1_name AS paymode, cb.collectedamount * (cb.pmc1_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                        WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                          AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc1_amt > 0.004
+                        UNION ALL
+                        SELECT cb.pmc2_name AS paymode, cb.collectedamount * (cb.pmc2_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                        WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                          AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc2_amt > 0.004
+                        UNION ALL
+                        SELECT cb.pmc3_name AS paymode, cb.collectedamount * (cb.pmc3_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                        WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                          AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc3_amt > 0.004
+                        UNION ALL
+                        SELECT cb.raw_paymode AS paymode, cb.collectedamount AS amt
+                        WHERE NOT ((cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                          AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004)
+                    ) split
+                    GROUP BY cb.request_guid, split.paymode
+                ),
+                bill_grp_share AS (
+                    SELECT lrm.requestguid::text AS requestguid,
+                           COALESCE(dm.dptcode, 0)::numeric AS dptcode,
+                           COALESCE(gm.gcode, 0)::numeric AS gcode,
+                           (CASE WHEN SUM(g.line_gross) OVER w > 0 THEN g.line_gross / SUM(g.line_gross) OVER w
+                                 ELSE 1.0 / COUNT(*) OVER w END)::numeric AS share
+                    FROM lab_request_master lrm
+                    JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND lrd.tenant_code = lrm.tenant_code AND COALESCE(lrd.isdeleted, false) = false
+                    CROSS JOIN LATERAL (
+                        SELECT GREATEST(COALESCE(lrd.testamount,0),
+                                        COALESCE(lrd.newamount,0) + COALESCE(lrd.discount,0),
+                                        COALESCE(lrd.testrate,0) * COALESCE(lrd.qty,1))::numeric AS line_gross
+                    ) g
+                    LEFT JOIN test_master tm ON tm.tcode = lrd.tcode AND tm.tenant_code = lrm.tenant_code AND COALESCE(tm.deleted, false) = false
+                    LEFT JOIN group_master gm ON gm.gcode = tm.gcode AND gm.tenant_code = lrm.tenant_code AND COALESCE(gm.deleted, false) = false
+                    LEFT JOIN department_master dm ON dm.dptcode = COALESCE(gm.dptcode, gm.departmentcode) AND dm.tenant_code = lrm.tenant_code AND COALESCE(dm.deleted, false) = false
+                    WHERE lrm.tenant_code = @tenant_code
+                      AND lrm.requestdatetime >= @fromUtc
+                      AND lrm.requestdatetime < @toUtc
+                      AND COALESCE(lrm.isdeleted, false) = false
+                      AND COALESCE(lrm.deleted, false) = false
+                    WINDOW w AS (PARTITION BY lrm.requestguid)
+                ),
+                grp_share_agg AS (
+                    SELECT requestguid, dptcode, gcode, SUM(share) AS share
+                    FROM bill_grp_share
+                    WHERE (@dptcode IS NULL OR dptcode = @dptcode)
+                      AND (@gcode IS NULL OR gcode = @gcode)
+                    GROUP BY requestguid, dptcode, gcode
+                )
+                SELECT gs.dptcode, gs.gcode, c.paymode, ROUND(SUM(c.amount * gs.share), 2) AS amount
+                FROM coll c
+                JOIN grp_share_agg gs ON gs.requestguid = c.request_guid
+                GROUP BY gs.dptcode, gs.gcode, c.paymode;";
+
+            const string dueGroupLinesSql = @"
+                WITH due_coll AS (
+                    SELECT bcb.request_guid,
+                           MAX(COALESCE(bcb.collected_date, bcb.entereddate)) AS collected_date,
+                           SUM(bcb.collectedamount)::numeric AS due_paid,
+                           STRING_AGG(DISTINCT UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')), ', ') AS paymode_label
+                    FROM balancecollectionby bcb
+                    JOIN lab_request_master lrm ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
+                    LEFT JOIN paymode_master pm ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted, false) = false
+                    WHERE bcb.tenant_code = @tenant_code
+                      AND COALESCE(bcb.deleted, false) = false
+                      AND COALESCE(bcb.collectedamount, 0) > 0.004
+                      AND UPPER(COALESCE(bcb.collection_type, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                      AND COALESCE(bcb.collected_date, bcb.entereddate) >= @fromUtc
+                      AND COALESCE(bcb.collected_date, bcb.entereddate) < @toUtc
+                      AND lrm.requestdatetime < @fromUtc
+                      AND COALESCE(lrm.isdeleted, false) = false
+                      AND COALESCE(lrm.deleted, false) = false
+                      AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
+                      AND (
+                          (@dptcode IS NULL AND @gcode IS NULL)
+                          OR EXISTS (
+                              SELECT 1
+                              FROM lab_request_details lrd2
+                              LEFT JOIN test_master tm2 ON tm2.tcode = lrd2.tcode AND tm2.tenant_code = lrm.tenant_code AND COALESCE(tm2.deleted, false) = false
+                              LEFT JOIN group_master gm2 ON gm2.gcode = tm2.gcode AND gm2.tenant_code = lrm.tenant_code AND COALESCE(gm2.deleted, false) = false
+                              WHERE lrd2.requestguid = lrm.requestguid
+                                AND lrd2.tenant_code = lrm.tenant_code
+                                AND COALESCE(lrd2.isdeleted, false) = false
+                                AND (@dptcode IS NULL OR COALESCE(gm2.dptcode, gm2.departmentcode, 0) = @dptcode)
+                                AND (@gcode IS NULL OR COALESCE(gm2.gcode, 0) = @gcode)
+                          )
+                      )
+                    GROUP BY bcb.request_guid
+                ),
+                due_lines AS (
+                    SELECT lrm.requestguid::text AS requestguid,
+                           COALESCE(NULLIF(TRIM(lrm.requestsnoprint), ''), NULLIF(TRIM(lrm.requestsno::text), ''), lrm.requestguid::text) AS bill_no,
+                           COALESCE(NULLIF(TRIM(cm.custcode::text), ''), NULLIF(TRIM(cm.bhcustcode::text), ''), '') AS custcode,
+                           lrm.requestdatetime AS bill_date,
+                           dc.collected_date,
+                           dc.due_paid,
+                           dc.paymode_label,
+                           COALESCE(NULLIF(TRIM(lrm.name), ''), '') AS patient_name,
+                           TRIM(CONCAT(
+                               CASE WHEN NULLIF(TRIM(COALESCE(lrm.ageyears, '')), '') IS NOT NULL AND TRIM(lrm.ageyears) != '0'
+                                    THEN CONCAT(TRIM(lrm.ageyears), 'Y',
+                                         CASE WHEN NULLIF(TRIM(COALESCE(lrm.agemonths, '')), '') IS NOT NULL AND TRIM(lrm.agemonths) != '0'
+                                              THEN CONCAT(' ', TRIM(lrm.agemonths), 'M') ELSE '' END)
+                                    ELSE '' END,
+                               CASE WHEN COALESCE(NULLIF(TRIM(lrm.gender), ''), NULLIF(TRIM(cm.gender), ''), '') != ''
+                                    THEN CONCAT(
+                                        CASE WHEN NULLIF(TRIM(COALESCE(lrm.ageyears, '')), '') IS NOT NULL AND TRIM(lrm.ageyears) != '0' THEN ' / ' ELSE '' END,
+                                        COALESCE(NULLIF(TRIM(lrm.gender), ''), NULLIF(TRIM(cm.gender), ''), '')
+                                    )
+                                    ELSE '' END
+                           )) AS age_gender,
+                           COALESCE(
+                               NULLIF(TRIM(lrm.address), ''),
+                               NULLIF(CONCAT_WS(', ',
+                                   NULLIF(TRIM(cm.street), ''),
+                                   NULLIF(TRIM(cm.area), ''),
+                                   NULLIF(TRIM(cm.city), ''),
+                                   NULLIF(TRIM(cm.state), ''),
+                                   NULLIF(TRIM(cm.zipcode), '')
+                               ), ''),
+                               ''
+                           ) AS address,
+                           COALESCE(NULLIF(TRIM(lrm.mobileno), ''), NULLIF(TRIM(cm.mobile), ''), '') AS mobile_no,
+                           (COALESCE(lrm.discountamount,0) + COALESCE(lrm.specialdiscount,0) + COALESCE(lrm.ourdiscount,0))::numeric AS bill_discount,
+                           COALESCE(lrm.totalamount,0)::numeric AS bill_total,
+                           GREATEST(0, COALESCE(lrm.totalamount,0) - COALESCE(lrm.paidamount,0))::numeric AS bill_balance,
+                           COALESCE(dm.dptcode, 0)::numeric AS dptcode,
+                           COALESCE(NULLIF(TRIM(dm.name), ''), 'OTHER SERVICES') AS department_name,
+                           COALESCE(gm.gcode, 0)::numeric AS gcode,
+                           COALESCE(NULLIF(TRIM(gm.name), ''), NULLIF(UPPER(lrd.chargetype), ''), 'GENERAL') AS group_name,
+                           COALESCE(NULLIF(TRIM(tm.name), ''), NULLIF(TRIM(lrd.item_name), ''), 'General Service') AS test_name,
+                           CASE WHEN SUM(g.line_gross) OVER w > 0 THEN g.line_gross / SUM(g.line_gross) OVER w
+                                ELSE 1.0 / COUNT(*) OVER w END AS share
+                    FROM due_coll dc
+                    JOIN lab_request_master lrm ON lrm.requestguid::text = dc.request_guid AND lrm.tenant_code = @tenant_code
+                    JOIN lab_request_details lrd ON lrd.requestguid = lrm.requestguid AND lrd.tenant_code = lrm.tenant_code AND COALESCE(lrd.isdeleted, false) = false
+                    CROSS JOIN LATERAL (
+                        SELECT GREATEST(COALESCE(lrd.testamount,0),
+                                        COALESCE(lrd.newamount,0) + COALESCE(lrd.discount,0),
+                                        COALESCE(lrd.testrate,0) * COALESCE(lrd.qty,1))::numeric AS line_gross
+                    ) g
+                    LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid
+                    LEFT JOIN test_master tm ON tm.tcode = lrd.tcode AND tm.tenant_code = lrm.tenant_code AND COALESCE(tm.deleted, false) = false
+                    LEFT JOIN group_master gm ON gm.gcode = tm.gcode AND gm.tenant_code = lrm.tenant_code AND COALESCE(gm.deleted, false) = false
+                    LEFT JOIN department_master dm ON dm.dptcode = COALESCE(gm.dptcode, gm.departmentcode) AND dm.tenant_code = lrm.tenant_code AND COALESCE(dm.deleted, false) = false
+                    WINDOW w AS (PARTITION BY lrm.requestguid)
+                )
+                SELECT dl.requestguid,
+                       dl.bill_no,
+                       dl.custcode,
+                       dl.bill_date,
+                       dl.collected_date,
+                       dl.patient_name,
+                       dl.age_gender,
+                       dl.address,
+                       dl.mobile_no,
+                       dl.dptcode,
+                       dl.department_name,
+                       dl.gcode,
+                       dl.group_name,
+                       STRING_AGG(DISTINCT dl.test_name, ', ') AS test_names,
+                       MAX(dl.paymode_label) AS paymode,
+                       ROUND(MAX(dl.bill_total) * SUM(dl.share), 2) AS total_amount,
+                       ROUND(MAX(dl.bill_discount) * SUM(dl.share), 2) AS discount_amount,
+                       ROUND(MAX(dl.due_paid) * SUM(dl.share), 2) AS paid_amount,
+                       ROUND(MAX(dl.bill_balance) * SUM(dl.share), 2) AS balance_amount
+                FROM due_lines dl
+                WHERE (@dptcode IS NULL OR dl.dptcode = @dptcode)
+                  AND (@gcode IS NULL OR dl.gcode = @gcode)
+                GROUP BY dl.requestguid, dl.bill_no, dl.custcode, dl.bill_date, dl.collected_date, dl.patient_name, dl.age_gender, dl.address, dl.mobile_no,
+                         dl.dptcode, dl.department_name, dl.gcode, dl.group_name
+                ORDER BY dl.department_name, dl.group_name, dl.collected_date, dl.patient_name;";
+
+            var p = new DynamicParameters();
+            p.Add("tenant_code", tenant_code, DbType.String);
+            p.Add("fromUtc", fromUtc, DbType.DateTime);
+            p.Add("toUtc", toUtc, DbType.DateTime);
+            p.Add("dptcode", dptcode, DbType.Decimal);
+            p.Add("gcode", gcode, DbType.Decimal);
+
+            var groupMap = new Dictionary<(decimal dpt, decimal grp), DepartmentGroupSectionDto>();
+
+            DepartmentGroupSectionDto GetOrCreateGroup(decimal dpt, string dptName, decimal grp, string grpName)
+            {
+                var key = (dpt, grp);
+                if (!groupMap.TryGetValue(key, out var sec))
+                {
+                    sec = new DepartmentGroupSectionDto
+                    {
+                        dptcode = dpt,
+                        department_name = dptName,
+                        gcode = grp,
+                        group_name = grpName
+                    };
+                    groupMap[key] = sec;
+                }
+                return sec;
+            }
+
+            if (mode == "bill" || mode == "both")
+            {
+                var billRows = (await db.QueryAsync<dynamic>(billGroupLinesSql, p, commandTimeout: 120)).ToList();
+                foreach (var r in billRows)
+                {
+                    var sec = GetOrCreateGroup((decimal)r.dptcode, (string)r.department_name, (decimal)r.gcode, (string)r.group_name);
+                    var row = new DepartmentGroupCollectionRowDto
+                    {
+                        sl_no = sec.bill_rows.Count + 1,
+                        collection_source = "BILL",
+                        bill_date = AppTimeZoneHelper.ToLocalTimeSafe((DateTime)r.bill_date),
+                        bill_no = (string)(r.bill_no ?? ""),
+                        patient_name = (string)(r.patient_name ?? ""),
+                        age_gender = (string)(r.age_gender ?? ""),
+                        address = (string)(r.address ?? ""),
+                        mobile_no = (string)(r.mobile_no ?? ""),
+                        test_names = (string)(r.test_names ?? ""),
+                        paymode = (string)(r.paymode ?? ""),
+                        total_amount = (decimal)(r.total_amount ?? 0m),
+                        discount_amount = (decimal)(r.discount_amount ?? 0m),
+                        paid_amount = (decimal)(r.paid_amount ?? 0m),
+                        balance_amount = (decimal)(r.balance_amount ?? 0m)
+                    };
+                    sec.bill_rows.Add(row);
+                    sec.bill_total_amount += row.total_amount;
+                    sec.bill_discount_amount += row.discount_amount;
+                    sec.bill_paid_amount += row.paid_amount;
+                    sec.bill_balance_amount += row.balance_amount;
+                }
+
+                var billPmRows = (await db.QueryAsync<dynamic>(billPaymodeSplitSql, p, commandTimeout: 120)).ToList();
+                foreach (var pm in billPmRows)
+                {
+                    decimal dpt = (decimal)pm.dptcode;
+                    decimal grp = (decimal)pm.gcode;
+                    if (!groupMap.TryGetValue((dpt, grp), out var sec)) continue;
+                    string pmName = (string)(pm.paymode ?? "CASH");
+                    decimal amt = (decimal)(pm.amount ?? 0m);
+                    var existing = sec.paymode_summary.FirstOrDefault(x => x.paymode.Equals(pmName, StringComparison.OrdinalIgnoreCase));
+                    if (existing == null)
+                    {
+                        sec.paymode_summary.Add(new DepartmentGroupPaymodeSummaryDto { paymode = pmName, bill_amount = amt, total_amount = amt });
+                    }
+                    else
+                    {
+                        existing.bill_amount += amt;
+                        existing.total_amount += amt;
+                    }
+                }
+            }
+
+            if (mode == "due" || mode == "both")
+            {
+                var dueRows = (await db.QueryAsync<dynamic>(dueGroupLinesSql, p, commandTimeout: 120)).ToList();
+                foreach (var r in dueRows)
+                {
+                    var sec = GetOrCreateGroup((decimal)r.dptcode, (string)r.department_name, (decimal)r.gcode, (string)r.group_name);
+                    var row = new DepartmentGroupCollectionRowDto
+                    {
+                        sl_no = sec.due_rows.Count + 1,
+                        collection_source = "DUE",
+                        bill_date = AppTimeZoneHelper.ToLocalTimeSafe((DateTime)r.bill_date),
+                        collected_date = r.collected_date != null ? AppTimeZoneHelper.ToLocalTimeSafe((DateTime)r.collected_date) : null,
+                        bill_no = (string)(r.bill_no ?? ""),
+                        patient_name = (string)(r.patient_name ?? ""),
+                        age_gender = (string)(r.age_gender ?? ""),
+                        address = (string)(r.address ?? ""),
+                        mobile_no = (string)(r.mobile_no ?? ""),
+                        test_names = (string)(r.test_names ?? ""),
+                        paymode = (string)(r.paymode ?? "CASH"),
+                        total_amount = (decimal)(r.total_amount ?? 0m),
+                        discount_amount = (decimal)(r.discount_amount ?? 0m),
+                        paid_amount = (decimal)(r.paid_amount ?? 0m),
+                        balance_amount = (decimal)(r.balance_amount ?? 0m)
+                    };
+                    sec.due_rows.Add(row);
+                    sec.due_total_amount += row.total_amount;
+                    sec.due_discount_amount += row.discount_amount;
+                    sec.due_paid_amount += row.paid_amount;
+                    sec.due_balance_amount += row.balance_amount;
+
+                    string pmName = row.paymode;
+                    var existing = sec.paymode_summary.FirstOrDefault(x => x.paymode.Equals(pmName, StringComparison.OrdinalIgnoreCase));
+                    if (existing == null)
+                    {
+                        sec.paymode_summary.Add(new DepartmentGroupPaymodeSummaryDto { paymode = pmName, due_amount = row.paid_amount, total_amount = row.paid_amount });
+                    }
+                    else
+                    {
+                        existing.due_amount += row.paid_amount;
+                        existing.total_amount += row.paid_amount;
+                    }
+                }
+            }
+
+            var sections = groupMap.Values
+                .OrderBy(s => s.department_name)
+                .ThenBy(s => s.group_name)
+                .ToList();
+
+            var overallPaymodes = new Dictionary<string, DepartmentGroupPaymodeSummaryDto>(StringComparer.OrdinalIgnoreCase);
+            foreach (var sec in sections)
+            {
+                sec.group_total_collection = sec.bill_paid_amount + sec.due_paid_amount;
+                sec.paymode_summary = sec.paymode_summary.OrderBy(x => x.paymode).ToList();
+
+                foreach (var pm in sec.paymode_summary)
+                {
+                    if (!overallPaymodes.TryGetValue(pm.paymode, out var agg))
+                    {
+                        agg = new DepartmentGroupPaymodeSummaryDto { paymode = pm.paymode };
+                        overallPaymodes[pm.paymode] = agg;
+                    }
+                    agg.bill_amount += pm.bill_amount;
+                    agg.due_amount += pm.due_amount;
+                    agg.total_amount += pm.total_amount;
+                }
+            }
+
+            string? deptFilterName = null;
+            if (dptcode.HasValue)
+            {
+                deptFilterName = await db.QueryFirstOrDefaultAsync<string>(
+                    "SELECT name FROM department_master WHERE dptcode = @dptcode AND tenant_code = @tenant_code AND COALESCE(deleted, false) = false LIMIT 1",
+                    new { dptcode, tenant_code });
+            }
+
+            string? grpFilterName = null;
+            if (gcode.HasValue)
+            {
+                grpFilterName = await db.QueryFirstOrDefaultAsync<string>(
+                    "SELECT name FROM group_master WHERE gcode = @gcode AND tenant_code = @tenant_code AND COALESCE(deleted, false) = false LIMIT 1",
+                    new { gcode, tenant_code });
+            }
+
+            return new DepartmentGroupCollectionReportResponse
+            {
+                fromdate = fromdate,
+                todate = todate,
+                reportmode = mode,
+                department_filter_name = deptFilterName,
+                group_filter_name = grpFilterName,
+                groups = sections,
+                overall_paymode_summary = overallPaymodes.Values.OrderBy(x => x.paymode).ToList(),
+                total_bill_count = sections.Sum(x => x.bill_rows.Count),
+                total_due_count = sections.Sum(x => x.due_rows.Count),
+                grand_total_amount = sections.Sum(x => x.bill_total_amount),
+                grand_discount_amount = sections.Sum(x => x.bill_discount_amount),
+                grand_bill_paid = sections.Sum(x => x.bill_paid_amount),
+                grand_due_paid = sections.Sum(x => x.due_paid_amount),
+                grand_total_collection = sections.Sum(x => x.group_total_collection)
+            };
+        }
+
+        public async Task<string?> DepartmentGroupCollectionReportPDF(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            decimal? dptcode = null,
+            decimal? gcode = null,
+            string? reportmode = "both")
+        {
+            var data = await GetDepartmentGroupCollectionDataAsync(fromdate, todate, tenant_code, dptcode, gcode, reportmode);
+            var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenant_code);
+
+            var payload = new
+            {
+                LogoImage = logoImage,
+                CompanyName = (string?)companyInfo?.legal_name,
+                BranchName = (string?)null,
+                CompanyAddress = (string?)companyInfo?.address_line1,
+                CompanyContactNo = (string?)companyInfo?.contact_number,
+                CompanyEmail = (string?)companyInfo?.contact_email,
+                tenant_code = tenant_code,
+                data.fromdate,
+                data.todate,
+                data.reportmode,
+                data.department_filter_name,
+                data.group_filter_name,
+                data.groups,
+                data.overall_paymode_summary,
+                data.total_bill_count,
+                data.total_due_count,
+                data.grand_total_amount,
+                data.grand_discount_amount,
+                data.grand_bill_paid,
+                data.grand_due_paid,
+                data.grand_total_collection
+            };
+
+            return await PostReportToServerAsync("/api/DepartmentGroupCollectionReport/getdepartmentgroupcollectionreport", payload);
+        }
+
+        // ========================================================================
+        // CONSOLIDATED ADVANCE REPORT (DATE-WISE DEPOSIT / REFUND / USED)
+        // ========================================================================
+        public async Task<ConsolidatedAdvanceReportResponse> GetConsolidatedAdvanceDataAsync(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            string? advancetype = "all")
+        {
+            string typeFilter = (advancetype ?? "all").Trim().ToLowerInvariant();
+            if (typeFilter == "refunded") typeFilter = "refund";
+            if (typeFilter != "deposit" && typeFilter != "refund" && typeFilter != "used") typeFilter = "all";
+
+            var fromUtc = AppTimeZoneHelper.ToUtcFromLocal(fromdate.Date);
+            var toUtc = AppTimeZoneHelper.ToUtcFromLocal(todate.Date.AddDays(1));
+
+            using IDbConnection db = new NpgsqlConnection(_conn);
+
+            const string depositRefundSql = @"
+                SELECT CASE WHEN rm.receipttype = 'ADVANCE' THEN 'DEPOSIT' ELSE 'REFUND' END AS trans_type,
+                       rm.receiptdate AS trans_date,
+                       COALESCE(NULLIF(TRIM(rm.receiptsnoprint), ''), rm.receiptguid::text) AS receipt_or_bill_no,
+                       COALESCE(NULLIF(TRIM(CONCAT_WS(' ', NULLIF(TRIM(cm.initial), ''), NULLIF(TRIM(cm.name), ''))), ''), '') AS patient_name,
+                       TRIM(CONCAT(
+                           CASE WHEN COALESCE(cm.ageyears, 0) > 0
+                                THEN CONCAT(cm.ageyears::text, 'Y',
+                                     CASE WHEN COALESCE(cm.agemonths, 0) > 0 THEN CONCAT(' ', cm.agemonths::text, 'M') ELSE '' END)
+                                ELSE '' END,
+                           CASE WHEN COALESCE(NULLIF(TRIM(cm.gender), ''), '') != ''
+                                THEN CONCAT(
+                                    CASE WHEN COALESCE(cm.ageyears, 0) > 0 THEN ' / ' ELSE '' END,
+                                    TRIM(cm.gender)
+                                )
+                                ELSE '' END
+                       )) AS age_gender,
+                       COALESCE(NULLIF(CONCAT_WS(', ',
+                           NULLIF(TRIM(cm.street), ''),
+                           NULLIF(TRIM(cm.area), ''),
+                           NULLIF(TRIM(cm.city), ''),
+                           NULLIF(TRIM(cm.state), ''),
+                           NULLIF(TRIM(cm.zipcode), '')
+                       ), ''), '') AS address,
+                       COALESCE(NULLIF(TRIM(cm.mobile), ''), NULLIF(TRIM(cm.phone), ''), '') AS mobile_no,
+                       UPPER(COALESCE(NULLIF(TRIM(pm.name), ''), 'CASH')) AS paymode,
+                       COALESCE(rm.amountpaid, 0)::numeric AS amount
+                FROM receipt_master rm
+                LEFT JOIN paymode_master pm
+                  ON pm.pmcode = rm.pmcode AND pm.tenant_code = rm.tenant_code AND COALESCE(pm.deleted, false) = false
+                LEFT JOIN customerdb.customer_master cm ON cm.custid = rm.custid
+                WHERE rm.tenant_code = @tenant_code
+                  AND rm.receipttype IN ('ADVANCE', 'ADVANCE_REFUND')
+                  AND COALESCE(rm.isdeleted, false) = false
+                  AND COALESCE(rm.deleted, false) = false
+                  AND rm.receiptdate >= @fromUtc
+                  AND rm.receiptdate < @toUtc
+                  AND (
+                      @typeFilter = 'all'
+                      OR (@typeFilter = 'deposit' AND rm.receipttype = 'ADVANCE')
+                      OR (@typeFilter = 'refund' AND rm.receipttype = 'ADVANCE_REFUND')
+                  )
+                ORDER BY rm.receiptdate ASC;";
+
+            const string usedSql = @"
+                SELECT 'USED' AS trans_type,
+                       COALESCE(bcb.collected_date, bcb.entereddate) AS trans_date,
+                       COALESCE(NULLIF(TRIM(lrm.requestsnoprint), ''), NULLIF(TRIM(lrm.requestsno::text), ''), lrm.requestguid::text) AS receipt_or_bill_no,
+                       COALESCE(NULLIF(TRIM(lrm.name), ''), NULLIF(TRIM(cm.name), ''), '') AS patient_name,
+                       TRIM(CONCAT(
+                           CASE WHEN NULLIF(TRIM(COALESCE(lrm.ageyears, '')), '') IS NOT NULL AND TRIM(lrm.ageyears) != '0'
+                                THEN CONCAT(TRIM(lrm.ageyears), 'Y',
+                                     CASE WHEN NULLIF(TRIM(COALESCE(lrm.agemonths, '')), '') IS NOT NULL AND TRIM(lrm.agemonths) != '0'
+                                          THEN CONCAT(' ', TRIM(lrm.agemonths), 'M') ELSE '' END)
+                                ELSE '' END,
+                           CASE WHEN COALESCE(NULLIF(TRIM(lrm.gender), ''), NULLIF(TRIM(cm.gender), ''), '') != ''
+                                THEN CONCAT(
+                                    CASE WHEN NULLIF(TRIM(COALESCE(lrm.ageyears, '')), '') IS NOT NULL AND TRIM(lrm.ageyears) != '0' THEN ' / ' ELSE '' END,
+                                    COALESCE(NULLIF(TRIM(lrm.gender), ''), NULLIF(TRIM(cm.gender), ''), '')
+                                )
+                                ELSE '' END
+                       )) AS age_gender,
+                       COALESCE(
+                           NULLIF(TRIM(lrm.address), ''),
+                           NULLIF(CONCAT_WS(', ',
+                               NULLIF(TRIM(cm.street), ''),
+                               NULLIF(TRIM(cm.area), ''),
+                               NULLIF(TRIM(cm.city), ''),
+                               NULLIF(TRIM(cm.state), ''),
+                               NULLIF(TRIM(cm.zipcode), '')
+                           ), ''),
+                           ''
+                       ) AS address,
+                       COALESCE(NULLIF(TRIM(lrm.mobileno), ''), NULLIF(TRIM(cm.mobile), ''), '') AS mobile_no,
+                       'ADVANCE' AS paymode,
+                       COALESCE(bcb.collectedamount, 0)::numeric AS amount
+                FROM balancecollectionby bcb
+                JOIN lab_request_master lrm
+                  ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
+                LEFT JOIN customerdb.customer_master cm ON cm.custid = lrm.custid
+                WHERE bcb.tenant_code = @tenant_code
+                  AND COALESCE(bcb.deleted, false) = false
+                  AND COALESCE(bcb.collectedamount, 0) > 0.004
+                  AND UPPER(COALESCE(bcb.collection_type, '')) IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                  AND COALESCE(bcb.collected_date, bcb.entereddate) >= @fromUtc
+                  AND COALESCE(bcb.collected_date, bcb.entereddate) < @toUtc
+                  AND COALESCE(lrm.isdeleted, false) = false
+                  AND COALESCE(lrm.deleted, false) = false
+                  AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                ORDER BY COALESCE(bcb.collected_date, bcb.entereddate) ASC;";
+
+            var p = new DynamicParameters();
+            p.Add("tenant_code", tenant_code, DbType.String);
+            p.Add("fromUtc", fromUtc, DbType.DateTime);
+            p.Add("toUtc", toUtc, DbType.DateTime);
+            p.Add("typeFilter", typeFilter, DbType.String);
+
+            var allRows = new List<ConsolidatedAdvanceRowDto>();
+
+            if (typeFilter == "all" || typeFilter == "deposit" || typeFilter == "refund")
+            {
+                var drRows = (await db.QueryAsync<dynamic>(depositRefundSql, p, commandTimeout: 120)).ToList();
+                foreach (var r in drRows)
+                {
+                    allRows.Add(new ConsolidatedAdvanceRowDto
+                    {
+                        trans_type = (string)(r.trans_type ?? "DEPOSIT"),
+                        trans_date = AppTimeZoneHelper.ToLocalTimeSafe((DateTime)r.trans_date),
+                        receipt_or_bill_no = (string)(r.receipt_or_bill_no ?? ""),
+                        patient_name = (string)(r.patient_name ?? ""),
+                        age_gender = (string)(r.age_gender ?? ""),
+                        address = (string)(r.address ?? ""),
+                        mobile_no = (string)(r.mobile_no ?? ""),
+                        paymode = (string)(r.paymode ?? "CASH"),
+                        amount = (decimal)(r.amount ?? 0m)
+                    });
+                }
+            }
+
+            if (typeFilter == "all" || typeFilter == "used")
+            {
+                var uRows = (await db.QueryAsync<dynamic>(usedSql, p, commandTimeout: 120)).ToList();
+                foreach (var r in uRows)
+                {
+                    allRows.Add(new ConsolidatedAdvanceRowDto
+                    {
+                        trans_type = "USED",
+                        trans_date = AppTimeZoneHelper.ToLocalTimeSafe((DateTime)r.trans_date),
+                        receipt_or_bill_no = (string)(r.receipt_or_bill_no ?? ""),
+                        patient_name = (string)(r.patient_name ?? ""),
+                        age_gender = (string)(r.age_gender ?? ""),
+                        address = (string)(r.address ?? ""),
+                        mobile_no = (string)(r.mobile_no ?? ""),
+                        paymode = (string)(r.paymode ?? "ADVANCE"),
+                        amount = (decimal)(r.amount ?? 0m)
+                    });
+                }
+            }
+
+            allRows = allRows.OrderBy(r => r.trans_date).ThenBy(r => r.trans_type).ToList();
+
+            var dateGroups = allRows
+                .GroupBy(r => r.trans_date.Date)
+                .OrderBy(g => g.Key)
+                .Select(g =>
+                {
+                    int sl = 1;
+                    var grpRows = g.Select(r =>
+                    {
+                        r.sl_no = sl++;
+                        return r;
+                    }).ToList();
+
+                    return new ConsolidatedAdvanceDateGroupDto
+                    {
+                        date = g.Key,
+                        date_label = g.Key.ToString("dd-MM-yyyy"),
+                        rows = grpRows,
+                        deposit_total = grpRows.Where(x => x.trans_type == "DEPOSIT").Sum(x => x.amount),
+                        refund_total = grpRows.Where(x => x.trans_type == "REFUND").Sum(x => x.amount),
+                        used_total = grpRows.Where(x => x.trans_type == "USED").Sum(x => x.amount)
+                    };
+                })
+                .ToList();
+
+            var pmMap = new Dictionary<string, ConsolidatedAdvancePaymodeDto>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in allRows)
+            {
+                string pmKey = string.IsNullOrWhiteSpace(r.paymode) ? "CASH" : r.paymode.Trim().ToUpperInvariant();
+                if (!pmMap.TryGetValue(pmKey, out var pm))
+                {
+                    pm = new ConsolidatedAdvancePaymodeDto { paymode = pmKey };
+                    pmMap[pmKey] = pm;
+                }
+                if (r.trans_type == "DEPOSIT") pm.deposit_amount += r.amount;
+                else if (r.trans_type == "REFUND") pm.refund_amount += r.amount;
+                else if (r.trans_type == "USED") pm.used_amount += r.amount;
+                pm.net_amount = pm.deposit_amount - pm.refund_amount - pm.used_amount;
+            }
+
+            decimal totalDep = allRows.Where(x => x.trans_type == "DEPOSIT").Sum(x => x.amount);
+            decimal totalRef = allRows.Where(x => x.trans_type == "REFUND").Sum(x => x.amount);
+            decimal totalUsed = allRows.Where(x => x.trans_type == "USED").Sum(x => x.amount);
+
+            return new ConsolidatedAdvanceReportResponse
+            {
+                fromdate = fromdate,
+                todate = todate,
+                advancetype = typeFilter,
+                date_groups = dateGroups,
+                paymode_summary = pmMap.Values.OrderBy(x => x.paymode).ToList(),
+                total_count = allRows.Count,
+                total_deposit = totalDep,
+                total_refund = totalRef,
+                total_used = totalUsed,
+                net_advance = totalDep - totalRef - totalUsed
+            };
+        }
+
+        public async Task<string?> ConsolidatedAdvanceReportPDF(
+            DateTime fromdate,
+            DateTime todate,
+            string tenant_code,
+            string? advancetype = "all")
+        {
+            var data = await GetConsolidatedAdvanceDataAsync(fromdate, todate, tenant_code, advancetype);
+            var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenant_code);
+
+            var payload = new
+            {
+                LogoImage = logoImage,
+                CompanyName = (string?)companyInfo?.legal_name,
+                BranchName = (string?)null,
+                CompanyAddress = (string?)companyInfo?.address_line1,
+                CompanyContactNo = (string?)companyInfo?.contact_number,
+                CompanyEmail = (string?)companyInfo?.contact_email,
+                tenant_code = tenant_code,
+                data.fromdate,
+                data.todate,
+                data.advancetype,
+                data.date_groups,
+                data.paymode_summary,
+                data.total_count,
+                data.total_deposit,
+                data.total_refund,
+                data.total_used,
+                data.net_advance
+            };
+
+            return await PostReportToServerAsync("/api/ConsolidatedAdvanceReport/getconsolidatedadvancereport", payload);
+        }
+
+        // ========================================================================
+        // PHARMACY SALES RETURN BILL (SAME FORMAT AS PHARMACY BILLING)
+        // ========================================================================
+        public async Task<string?> GetSalesReturnBillAsync(
+            string? billNo,
+            string tenantCode,
+            string orientation = "portrait",
+            long? salesreturncode = null)
+        {
+            string inventoryConn = _config.GetConnectionString("inventory_conn") ?? "";
+            if (string.IsNullOrWhiteSpace(inventoryConn))
+                throw new Exception("Inventory connection string missing.");
+
+            using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
+
+            string returnSql = @"
+                SELECT
+                    srm.salesreturncode,
+                    srm.salesdetailcode,
+                    srm.salescode,
+                    srm.itemcode,
+                    im.itemname,
+                    COALESCE(NULLIF(TRIM(im.hsncode::text), '0'), '') AS hsncode,
+                    COALESCE(NULLIF(TRIM(srm.batchno), ''), sd.batchno, '') AS batchno,
+                    sd.expirydate,
+                    COALESCE(srm.returnqty, 0)::numeric AS returnqty,
+                    COALESCE(srm.rate, 0)::numeric AS rate,
+                    COALESCE(srm.grossamount, COALESCE(srm.returnqty, 0) * COALESCE(srm.rate, 0))::numeric AS grossamount,
+                    COALESCE(sd.discountpercentage, 0)::numeric AS discountpercentage,
+                    COALESCE(srm.discountamount, 0)::numeric AS discountamount,
+                    COALESCE(NULLIF(im.gstpercentage, 0), NULLIF(sd.taxpercentage, 0), 0)::numeric AS taxpercentage,
+                    COALESCE(srm.amount, 0)::numeric AS amount,
+                    COALESCE(NULLIF(srm.refundamount, 0), srm.amount, 0)::numeric AS refundamount,
+                    srm.remarks,
+                    srm.createddate,
+                    COALESCE(NULLIF(TRIM(srm.paymentmode), ''), 'CASH') AS paymentmode,
+                    srm.referenceno,
+                    COALESCE(NULLIF(TRIM(sm.billno), ''), NULLIF(TRIM(sm.invoiceno), ''), sm.salescode::text) AS billno,
+                    COALESCE(sm.billdate, sm.invoicedate, sm.createddate) AS billdate,
+                    sm.patientid,
+                    sm.patientname,
+                    sm.address AS patientaddress,
+                    sm.consultant,
+                    sm.branchcode,
+                    COALESCE(NULLIF(TRIM(srm.warehousecode::text), ''), NULLIF(TRIM(sm.warehousecode::text), ''), '') AS warehousecode,
+                    sm.warehousefield
+                FROM public.sales_return_master srm
+                LEFT JOIN public.sales_master sm
+                       ON sm.salescode = srm.salescode
+                      AND (sm.tenantcode::text = srm.tenantcode::text OR TRIM(LEADING '0' FROM sm.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))
+                LEFT JOIN public.sales_detail sd
+                       ON sd.salesdetailcode = srm.salesdetailcode
+                      AND (sd.tenantcode::text = srm.tenantcode::text OR TRIM(LEADING '0' FROM sd.tenantcode::text) = TRIM(LEADING '0' FROM srm.tenantcode::text))
+                LEFT JOIN public.item_master im
+                       ON im.itemcode = srm.itemcode
+                      AND (im.tenantcode::text = srm.tenantcode::text OR im.tenantcode IS NULL)
+                WHERE COALESCE(srm.deleted, false) = false
+                  AND (srm.tenantcode::text = @tenantCode::text OR TRIM(LEADING '0' FROM srm.tenantcode::text) = TRIM(LEADING '0' FROM @tenantCode::text))
+                  AND (
+                      (@salesreturncode IS NOT NULL AND srm.salesreturncode = @salesreturncode)
+                      OR (
+                          @salesreturncode IS NULL
+                          AND @billNo::text IS NOT NULL
+                          AND (sm.billno = @billNo::text OR sm.invoiceno = @billNo::text OR sm.salescode::text = @billNo::text)
+                      )
+                  )
+                ORDER BY srm.salesreturncode ASC;";
+
+            var rows = (await dbInv.QueryAsync<dynamic>(returnSql, new
+            {
+                tenantCode,
+                billNo = billNo?.Trim(),
+                salesreturncode
+            })).ToList();
+
+            if (rows.Count == 0)
+                return null;
+
+            var first = rows[0];
+            string? consultantRaw = (string?)first.consultant;
+            string? doctorName = consultantRaw;
+            if (!string.IsNullOrWhiteSpace(consultantRaw) && int.TryParse(consultantRaw.Trim(), out int docId) && docId > 0)
+            {
+                using IDbConnection mainDb = new NpgsqlConnection(_conn);
+                var resolvedDoc = await mainDb.QueryFirstOrDefaultAsync<string>(
+                    "SELECT name FROM doctor_master WHERE dcode = @docId AND (tenant_code = @tenantCode OR tenant_code IS NULL) AND COALESCE(deleted, false) = false LIMIT 1",
+                    new { docId, tenantCode });
+                if (!string.IsNullOrWhiteSpace(resolvedDoc))
+                    doctorName = resolvedDoc;
+            }
+
+            string? whCodeStr = (string?)first.warehousecode;
+            string? whName = null, gstNo = null, dlNo = null;
+            if (long.TryParse(whCodeStr, out long whCode) && whCode > 0)
+            {
+                var wh = await dbInv.QueryFirstOrDefaultAsync<dynamic>(
+                    "SELECT warehousename, gstno, pharmacyregistrationno FROM public.warehouse_master WHERE warehousecode = @whCode AND COALESCE(isdeleted, false) = false LIMIT 1",
+                    new { whCode });
+                if (wh != null)
+                {
+                    whName = (string?)wh.warehousename;
+                    gstNo = (string?)wh.gstno;
+                    dlNo = (string?)wh.pharmacyregistrationno;
+                }
+            }
+
+            var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenantCode);
+
+            var items = rows.Select(r => new
+            {
+                salesreturncode = (long)r.salesreturncode,
+                salesdetailcode = (long)r.salesdetailcode,
+                salescode = (long)r.salescode,
+                itemcode = (long)r.itemcode,
+                itemname = (string?)r.itemname,
+                hsncode = (string?)r.hsncode,
+                batchno = (string?)r.batchno,
+                expirydate = (DateTime?)r.expirydate,
+                returnqty = (decimal)(r.returnqty ?? 0m),
+                rate = (decimal)(r.rate ?? 0m),
+                grossamount = (decimal)(r.grossamount ?? 0m),
+                discountpercentage = (decimal)(r.discountpercentage ?? 0m),
+                discountamount = (decimal)(r.discountamount ?? 0m),
+                taxpercentage = (decimal)(r.taxpercentage ?? 0m),
+                taxamount = 0m,
+                amount = (decimal)(r.amount ?? 0m),
+                refundamount = (decimal)(r.refundamount ?? 0m),
+                remarks = (string?)r.remarks,
+                createddate = AppTimeZoneHelper.ToLocalTimeSafe((DateTime)r.createddate)
+            }).ToList();
+
+            var payload = new
+            {
+                ReturnNo = $"SR-{first.salesreturncode}",
+                ReturnDate = AppTimeZoneHelper.ToLocalTimeSafe((DateTime)first.createddate),
+                BillNo = (string?)first.billno ?? "",
+                BillDate = first.billdate != null ? AppTimeZoneHelper.ToLocalTimeSafe((DateTime)first.billdate) : DateTime.Now,
+                PatientId = (string?)first.patientid,
+                PatientName = (string?)first.patientname,
+                PatientAddress = (string?)first.patientaddress,
+                DoctorName = doctorName,
+                PaymentMode = (string?)first.paymentmode,
+                ReferenceNo = (string?)first.referenceno,
+                Orientation = orientation ?? "portrait",
+                isletterhead = true,
+                tenant_code = tenantCode,
+                logo = logoImage,
+                CompanyName = (string?)companyInfo?.legal_name,
+                BranchName = whName,
+                branchcode = (string?)first.branchcode,
+                warehousecode = whCodeStr,
+                warehousefield = (string?)first.warehousefield,
+                Address = (string?)companyInfo?.address_line1,
+                MobileNo = (string?)companyInfo?.contact_number,
+                Email = (string?)companyInfo?.contact_email,
+                GSTNo = gstNo,
+                DrugLicenseNo = dlNo,
+                Items = items
+            };
+
+            return await PostReportToServerAsync("/api/SalesReturnBill/getsalesreturnbill", payload);
+        }
     
     }
 }

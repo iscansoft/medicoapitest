@@ -155,13 +155,14 @@ namespace medico_backend.Controllers
         }
         // GET api/OpRegistration/customers-with-op
         [HttpGet("customers-with-op")]
-        public async Task<IActionResult> GetAllCustomersWithOp()
+        public async Task<IActionResult> GetAllCustomersWithOp(
+            DateOnly? from_date = null, DateOnly? to_date = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
             if (string.IsNullOrEmpty(tenant))
                 return BadRequest(new { message = "Tenant code required" });
 
-            var data = await cls.GetAllCustomersWithOp(tenant);
+            var data = await cls.GetAllCustomersWithOp(tenant, from_date, to_date);
             return Ok(data);
         }
         // POST api/OpRegistration/dressing

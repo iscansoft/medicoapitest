@@ -78,7 +78,7 @@ namespace medico_backend.Class
                     ALTER TABLE lab_settings ADD COLUMN IF NOT EXISTS is_net_payable_required BOOLEAN DEFAULT true;
                     
                 ";
-                await db.ExecuteAsync(sql);
+                //await db.ExecuteAsync(sql);
             }
             catch (Exception ex)
             {

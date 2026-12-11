@@ -1129,7 +1129,8 @@ AND b.tenant_code = @tenant_code
         // Anchored on op_registration so every OP always shows,
         // even if the matching customer record can't be found.
         // ─────────────────────────────────────────
-        public async Task<List<dynamic>> GetAllCustomersWithOp(string tenant_code)
+        public async Task<List<dynamic>> GetAllCustomersWithOp(
+            string tenant_code, DateOnly? from_date = null, DateOnly? to_date = null)
         {
             using IDbConnection db = new NpgsqlConnection(_db_conn);
 
@@ -1179,9 +1180,16 @@ AND b.tenant_code = @tenant_code
               AND c.deleted              = false
         WHERE op.isdeleted          = false
         AND   TRIM(op.tenant_code)  = TRIM(@tenant_code)
+        AND   (@from_date IS NULL OR op.visit_date >= @from_date)
+        AND   (@to_date   IS NULL OR op.visit_date <  @to_date + INTERVAL '1 day')
         ORDER BY op.visit_date DESC, op.created_at DESC";
 
-            var res = await db.QueryAsync<dynamic>(sql, new { tenant_code });
+            var res = await db.QueryAsync<dynamic>(sql, new
+            {
+                tenant_code,
+                from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
+            });
             return res.ToList();
         }
         private async Task<(int? tcode, double rate, double amount)> GetDoctorConsultationFee(

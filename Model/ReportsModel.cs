@@ -3385,4 +3385,131 @@ namespace medico_backend.Model
         public decimal TotalQuantity { get; set; }
     }
 
+    // ========================================================================
+    // DEPARTMENT & GROUP WISE BILL / DUE COLLECTION REPORT MODELS
+    // ========================================================================
+    public class DepartmentGroupCollectionRowDto
+    {
+        public int sl_no { get; set; }
+        public string collection_source { get; set; } = "BILL";
+        public DateTime bill_date { get; set; }
+        public DateTime? collected_date { get; set; }
+        public string bill_no { get; set; } = string.Empty;
+        public string custcode { get; set; } = string.Empty;
+        public string patient_name { get; set; } = string.Empty;
+        public string age_gender { get; set; } = string.Empty;
+        public string address { get; set; } = string.Empty;
+        public string mobile_no { get; set; } = string.Empty;
+        public string test_names { get; set; } = string.Empty;
+        public string paymode { get; set; } = string.Empty;
+        public decimal total_amount { get; set; }
+        public decimal discount_amount { get; set; }
+        public decimal paid_amount { get; set; }
+        public decimal balance_amount { get; set; }
+    }
+
+    public class DepartmentGroupPaymodeSummaryDto
+    {
+        public string paymode { get; set; } = string.Empty;
+        public decimal bill_amount { get; set; }
+        public decimal due_amount { get; set; }
+        public decimal total_amount { get; set; }
+    }
+
+    public class DepartmentGroupSectionDto
+    {
+        public decimal dptcode { get; set; }
+        public string department_name { get; set; } = string.Empty;
+        public decimal gcode { get; set; }
+        public string group_name { get; set; } = string.Empty;
+
+        public List<DepartmentGroupCollectionRowDto> bill_rows { get; set; } = new();
+        public List<DepartmentGroupCollectionRowDto> due_rows { get; set; } = new();
+        public List<DepartmentGroupPaymodeSummaryDto> paymode_summary { get; set; } = new();
+
+        public decimal bill_total_amount { get; set; }
+        public decimal bill_discount_amount { get; set; }
+        public decimal bill_paid_amount { get; set; }
+        public decimal bill_balance_amount { get; set; }
+
+        public decimal due_total_amount { get; set; }
+        public decimal due_discount_amount { get; set; }
+        public decimal due_paid_amount { get; set; }
+        public decimal due_balance_amount { get; set; }
+
+        public decimal group_total_collection { get; set; }
+    }
+
+    public class DepartmentGroupCollectionReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public string reportmode { get; set; } = "both";
+        public string? department_filter_name { get; set; }
+        public string? group_filter_name { get; set; }
+
+        public List<DepartmentGroupSectionDto> groups { get; set; } = new();
+        public List<DepartmentGroupPaymodeSummaryDto> overall_paymode_summary { get; set; } = new();
+
+        public int total_bill_count { get; set; }
+        public int total_due_count { get; set; }
+        public decimal grand_total_amount { get; set; }
+        public decimal grand_discount_amount { get; set; }
+        public decimal grand_bill_paid { get; set; }
+        public decimal grand_due_paid { get; set; }
+        public decimal grand_total_collection { get; set; }
+    }
+
+    // ========================================================================
+    // CONSOLIDATED ADVANCE REPORT MODELS (DATE-WISE DEPOSIT / REFUND / USED)
+    // ========================================================================
+    public class ConsolidatedAdvanceRowDto
+    {
+        public int sl_no { get; set; }
+        public DateTime trans_date { get; set; }
+        public string trans_type { get; set; } = "DEPOSIT"; // "DEPOSIT", "REFUND", "USED"
+        public string receipt_or_bill_no { get; set; } = string.Empty;
+        public string patient_name { get; set; } = string.Empty;
+        public string age_gender { get; set; } = string.Empty;
+        public string address { get; set; } = string.Empty;
+        public string mobile_no { get; set; } = string.Empty;
+        public string paymode { get; set; } = string.Empty;
+        public decimal amount { get; set; }
+    }
+
+    public class ConsolidatedAdvanceDateGroupDto
+    {
+        public DateTime date { get; set; }
+        public string date_label { get; set; } = string.Empty;
+        public List<ConsolidatedAdvanceRowDto> rows { get; set; } = new();
+        public decimal deposit_total { get; set; }
+        public decimal refund_total { get; set; }
+        public decimal used_total { get; set; }
+    }
+
+    public class ConsolidatedAdvancePaymodeDto
+    {
+        public string paymode { get; set; } = string.Empty;
+        public decimal deposit_amount { get; set; }
+        public decimal refund_amount { get; set; }
+        public decimal used_amount { get; set; }
+        public decimal net_amount { get; set; }
+    }
+
+    public class ConsolidatedAdvanceReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public string advancetype { get; set; } = "all";
+
+        public List<ConsolidatedAdvanceDateGroupDto> date_groups { get; set; } = new();
+        public List<ConsolidatedAdvancePaymodeDto> paymode_summary { get; set; } = new();
+
+        public int total_count { get; set; }
+        public decimal total_deposit { get; set; }
+        public decimal total_refund { get; set; }
+        public decimal total_used { get; set; }
+        public decimal net_advance { get; set; }
+    }
+
 }
