@@ -1575,7 +1575,55 @@ WHERE  testresultid = @Id
                 await db.OpenAsync();
 
                 const string sql = @"
-            SELECT *
+            SELECT
+                COALESCE(requestsno, 0)::int                                                        AS requestsno,
+                requestdatetime,
+                custcode,
+                name,
+                doctor,
+                COALESCE(requestamount, 0)::numeric                                                 AS requestamount,
+                COALESCE(discountper, 0)::numeric                                                   AS discountper,
+                COALESCE(discountamount, 0)::numeric                                                AS discountamount,
+                COALESCE(totalamount, 0)::numeric                                                   AS totalamount,
+                COALESCE(paidamount, 0)::numeric                                                    AS paidamount,
+                COALESCE(balance, 0)::numeric                                                       AS balance,
+                COALESCE(requestguid, '')                                                           AS requestguid,
+                isinvestigation,
+                isculture,
+                istextreport,
+                resultstatus,
+                tcode,
+                gcode::int                                                                          AS gcode,
+                groupname,
+                isscan,
+                islab,
+                CASE WHEN TRIM(enteredbhcode) ~ '^-?[0-9]+$' THEN TRIM(enteredbhcode)::int ELSE NULL END AS enteredbhcode,
+                CASE WHEN TRIM(alteredbhcode) ~ '^-?[0-9]+$' THEN TRIM(alteredbhcode)::int ELSE NULL END AS alteredbhcode,
+                CASE WHEN TRIM(bncode) ~ '^-?[0-9]+$' THEN TRIM(bncode)::bigint ELSE NULL END           AS bncode,
+                isprinted,
+                isauthorized1,
+                dcode::int                                                                          AS dcode,
+                mobile,
+                doctorfullname,
+                testname,
+                isauthorized2,
+                requestresultstatus,
+                isinvestigationauthorized1,
+                isinvestigationauthorized2,
+                isinvestigationprinted1,
+                isworklistprinted,
+                pathologyno,
+                onlinecode,
+                onlinepassword,
+                hospitalid,
+                hospitalpatientid,
+                issendsms,
+                address,
+                area,
+                city,
+                zipcode,
+                state,
+                tenant_code
             FROM   public.fn_resultsearch(@TenantCode, @DCode, @StartDate, @EndDate)";
 
                 Console.WriteLine($"[GetResultList] TenantCode='{tenantCode}' DCode={dcode} Start={startBound:O} End={endBound:O}");
@@ -1586,7 +1634,7 @@ WHERE  testresultid = @Id
                     DCode = (decimal)dcode,
                     StartDate = startBound,   // plain DateTime, Kind=Unspecified — matches "timestamp without time zone"
                     EndDate = endBound
-                });
+                }, commandTimeout: 120);
 
                 return result.ToList();
             }
