@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using medico_backend.Class;
 using Medico_Backend.Model;
 using Npgsql;
@@ -571,7 +571,8 @@ VALUES
             public int? agedays { get; set; }
             public DateTime? dateofbirth { get; set; }
         }
-        public async Task<List<AppointmentBookingListModel>> GetAll(string tenant_code)
+        public async Task<List<AppointmentBookingListModel>> GetAll(
+            string tenant_code, DateOnly? from_date = null, DateOnly? to_date = null)
         {
             using IDbConnection db = new NpgsqlConnection(_db_conn);
 
@@ -606,9 +607,16 @@ VALUES
            ) crm ON true
            WHERE  b.isdeleted   = false
            AND    b.tenant_code = @tenant_code
+           AND    (@from_date IS NULL OR b.appointment_date >= @from_date)
+           AND    (@to_date   IS NULL OR b.appointment_date <  @to_date + INTERVAL '1 day')
            ORDER  BY b.appointment_date DESC, b.token_no";
 
-            var res = await db.QueryAsync<AppointmentBookingListModel>(sql, new { tenant_code });
+            var res = await db.QueryAsync<AppointmentBookingListModel>(sql, new
+            {
+                tenant_code,
+                from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
+            });
             return res.ToList();
         }
 

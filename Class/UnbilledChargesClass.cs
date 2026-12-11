@@ -182,7 +182,8 @@ namespace medico_backend.Class
 
         // ── Get all unbilled charges for a tenant, optionally narrowed by op_id or ip_id ──
         public async Task<List<UnbilledChargeRow>> GetAllUnbilled(
-            string tenant_code, string? op_id = null, Guid? ip_id = null)
+            string tenant_code, string? op_id = null, Guid? ip_id = null,
+            DateOnly? from_date = null, DateOnly? to_date = null)
         {
             using var db = GetConnection();
             db.Open();
@@ -196,8 +197,27 @@ namespace medico_backend.Class
                    AND (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)) <= 0.05
                   THEN true
                   ELSE false
-              END AS paid_status
+              END AS paid_status,
+              cl.name AS patient_name,
+              cl.mobile,
+              cl.isvip,
+              cl.gender,
+              cl.ageyears,
+              cl.agemonths,
+              cl.agedays,
+              cl.dateofbirth,
+              crm.custcode
           FROM unbilledcharges u
+          LEFT JOIN customerdb.customer_master cl
+                 ON cl.custid = u.custid AND cl.deleted = false
+          LEFT JOIN LATERAL (
+              SELECT c.custcode
+              FROM customerdb.customer_registration_master c
+              WHERE c.custid = cl.custid
+                AND c.tenant_code = u.tenant_code
+              ORDER BY c.regid
+              LIMIT 1
+          ) crm ON true
           LEFT JOIN lab_request_master lrm
                  ON  lrm.requestguid = u.billid
                  AND lrm.tenant_code = u.tenant_code
@@ -206,8 +226,17 @@ namespace medico_backend.Class
           WHERE u.tenant_code = @tenant_code
           AND (@op_id IS NULL OR u.opvisitid = @op_id)
           AND (@ip_id IS NULL OR u.ip_id = @ip_id)
+          AND (@from_date IS NULL OR u.chargedate >= @from_date)
+          AND (@to_date   IS NULL OR u.chargedate <  @to_date + INTERVAL '1 day')
           ORDER BY u.chargedate",
-                new { tenant_code, op_id, ip_id },
+                new
+                {
+                    tenant_code,
+                    op_id,
+                    ip_id,
+                    from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                    to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
+                },
                 commandTimeout: 60
             );
             return rows.ToList();

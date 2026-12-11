@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace medico_backend.Model
 {
@@ -29,6 +29,15 @@ namespace medico_backend.Model
         public string? tenant_code { get; set; }
         [Write(false)]
         public bool? paid_status { get; set; }
+        [Write(false)] public string? patient_name { get; set; }
+        [Write(false)] public string? mobile { get; set; }
+        [Write(false)] public bool? isvip { get; set; }
+        [Write(false)] public string? gender { get; set; }
+        [Write(false)] public int? ageyears { get; set; }
+        [Write(false)] public int? agemonths { get; set; }
+        [Write(false)] public int? agedays { get; set; }
+        [Write(false)] public DateTime? dateofbirth { get; set; }
+        [Write(false)] public string? custcode { get; set; }
     }
 
     // ── Request DTOs ─────────────────────────────────────────────
