@@ -585,39 +585,78 @@ VALUES
                 b.rescheduled_from, b.reschedule_reason,
                 b.tenant_code, b.isdeleted,b.usercode,
                 b.created_at AT TIME ZONE 'UTC' AS created_at,
-                b.updated_at AT TIME ZONE 'UTC' AS updated_at,
-                c.name AS patient_name,
-                c.mobile,
-                c.isvip,
-                c.gender,
-                c.ageyears,
-                c.agemonths,
-                c.agedays,
-                c.dateofbirth,
-                crm.custcode
+                b.updated_at AT TIME ZONE 'UTC' AS updated_at
            FROM   appointment_booking b
-           LEFT JOIN customerdb.customer_master c ON c.custid = b.custid
-           LEFT JOIN LATERAL (
-               SELECT r.custcode
-               FROM customerdb.customer_registration_master r
-               WHERE r.custid = c.custid
-                 AND r.tenant_code = b.tenant_code
-               ORDER BY r.regid
-               LIMIT 1
-           ) crm ON true
            WHERE  b.isdeleted   = false
            AND    b.tenant_code = @tenant_code
            AND    (@from_date IS NULL OR b.appointment_date >= @from_date)
            AND    (@to_date   IS NULL OR b.appointment_date <  @to_date + INTERVAL '1 day')
            ORDER  BY b.appointment_date DESC, b.token_no";
 
-            var res = await db.QueryAsync<AppointmentBookingListModel>(sql, new
+            var list = (await db.QueryAsync<AppointmentBookingListModel>(sql, new
             {
                 tenant_code,
                 from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
                 to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
-            });
-            return res.ToList();
+            })).ToList();
+
+            if (list.Count == 0) return list;
+
+            var custIds = list
+                .Where(x => x.custid > 0)
+                .Select(x => (long)x.custid)
+                .Distinct()
+                .ToArray();
+
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_customer_conn);
+                var custRows = await custDb.QueryAsync<dynamic>(@"
+                    SELECT
+                        c.custid,
+                        c.name AS patient_name,
+                        c.mobile,
+                        c.isvip,
+                        c.gender,
+                        c.ageyears,
+                        c.agemonths,
+                        c.agedays,
+                        c.dateofbirth,
+                        crm.custcode
+                    FROM customer_master c
+                    LEFT JOIN LATERAL (
+                        SELECT r.custcode
+                        FROM customer_registration_master r
+                        WHERE r.custid = c.custid
+                          AND r.tenant_code = @tenant_code
+                        ORDER BY r.regid
+                        LIMIT 1
+                    ) crm ON true
+                    WHERE c.custid = ANY(@custIds);",
+                    new { custIds, tenant_code });
+
+                var custMap = custRows
+                    .GroupBy(c => (long)c.custid)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                foreach (var item in list)
+                {
+                    if (custMap.TryGetValue((long)item.custid, out var c))
+                    {
+                        item.patient_name = (string?)c.patient_name;
+                        item.mobile = (string?)c.mobile;
+                        item.isvip = (bool?)c.isvip;
+                        item.gender = (string?)c.gender;
+                        item.ageyears = (int?)c.ageyears;
+                        item.agemonths = (int?)c.agemonths;
+                        item.agedays = (int?)c.agedays;
+                        item.dateofbirth = (DateTime?)c.dateofbirth;
+                        item.custcode = (string?)c.custcode;
+                    }
+                }
+            }
+
+            return list;
         }
 
         // ─────────────────────────────────────────

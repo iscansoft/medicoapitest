@@ -9,12 +9,16 @@ namespace medico_backend.Class
     public class IpRegistrationClass
     {
         private readonly string _db_conn;
+        private readonly string _cust_conn;
         private readonly BedStatusClass _bedStatusCls;
         private readonly UnbilledChargesClass _unbilledCls;
 
         public IpRegistrationClass(IConfiguration configuration, BedStatusClass bedStatusCls, UnbilledChargesClass unbilledCls)
         {
             _db_conn = configuration.GetConnectionString("conn")!;
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"]
+                         ?? configuration.GetConnectionString("cust_conn")!;
             _bedStatusCls = bedStatusCls;
             _unbilledCls = unbilledCls;
         }
@@ -286,27 +290,8 @@ namespace medico_backend.Class
             DateTime? fromDt = from_date?.Date;
             DateTime? toDtEnd = to_date?.Date.AddDays(1);
 
-            string sql = $@"SELECT
-                    i.*,
-                    c.name AS patient_name,
-                    c.mobile,
-                    c.isvip,
-                    c.gender,
-                    c.ageyears,
-                    c.agemonths,
-                    c.agedays,
-                    c.dateofbirth,
-                    crm.custcode
+            string sql = $@"SELECT i.*
                FROM ip_registration i
-               LEFT JOIN customerdb.customer_master c ON c.custid = i.custid
-               LEFT JOIN LATERAL (
-                   SELECT r.custcode
-                   FROM customerdb.customer_registration_master r
-                   WHERE r.custid = c.custid
-                     AND TRIM(r.tenant_code) = TRIM(i.tenant_code)
-                   ORDER BY r.regid
-                   LIMIT 1
-               ) crm ON true
                WHERE i.isdeleted = false AND i.tenant_code = @tenant_code
                AND (@ip_status IS NULL OR i.ip_status = @ip_status)
                AND (@dcode IS NULL OR i.dcode = @dcode)
@@ -314,7 +299,7 @@ namespace medico_backend.Class
                AND (@to_date::timestamp   IS NULL OR {dateCol} <  @to_date::timestamp)
                ORDER BY i.admitdate DESC";
 
-            var res = await db.QueryAsync<IpRegistrationListModel>(
+            var list = (await db.QueryAsync<IpRegistrationListModel>(
                 sql, new
                 {
                     tenant_code,
@@ -322,9 +307,65 @@ namespace medico_backend.Class
                     dcode,
                     from_date = fromDt,
                     to_date = toDtEnd
-                });
+                })).ToList();
 
-            return res.ToList();
+            if (list.Count == 0) return list;
+
+            var custIds = list
+                .Where(x => x.custid > 0)
+                .Select(x => (long)x.custid)
+                .Distinct()
+                .ToArray();
+
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<dynamic>(@"
+                    SELECT
+                        c.custid,
+                        c.name AS patient_name,
+                        c.mobile,
+                        c.isvip,
+                        c.gender,
+                        c.ageyears,
+                        c.agemonths,
+                        c.agedays,
+                        c.dateofbirth,
+                        crm.custcode
+                    FROM customer_master c
+                    LEFT JOIN LATERAL (
+                        SELECT r.custcode
+                        FROM customer_registration_master r
+                        WHERE r.custid = c.custid
+                          AND TRIM(r.tenant_code) = TRIM(@tenant_code)
+                        ORDER BY r.regid
+                        LIMIT 1
+                    ) crm ON true
+                    WHERE c.custid = ANY(@custIds);",
+                    new { custIds, tenant_code });
+
+                var custMap = custRows
+                    .GroupBy(c => (long)c.custid)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                foreach (var item in list)
+                {
+                    if (item.custid > 0 && custMap.TryGetValue((long)item.custid, out var c))
+                    {
+                        item.patient_name = (string?)c.patient_name;
+                        item.mobile = (string?)c.mobile;
+                        item.isvip = (bool?)c.isvip;
+                        item.gender = (string?)c.gender;
+                        item.ageyears = (int?)c.ageyears;
+                        item.agemonths = (int?)c.agemonths;
+                        item.agedays = (int?)c.agedays;
+                        item.dateofbirth = (DateTime?)c.dateofbirth;
+                        item.custcode = (string?)c.custcode;
+                    }
+                }
+            }
+
+            return list;
         }
 
         // ─────────────────────────────────────────

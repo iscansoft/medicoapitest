@@ -10,12 +10,16 @@ namespace medico_backend.Class
     public class OpRegistrationClass
     {
         private readonly string _db_conn;
+        private readonly string _cust_conn;
         private readonly UnbilledChargesClass _unbilledCls;   // ADD
         private readonly HmsBillingClass _billingCls;
 
         public OpRegistrationClass(IConfiguration configuration, UnbilledChargesClass unbilledCls, HmsBillingClass billingCls)
         {
             _db_conn = configuration.GetConnectionString("conn")!;
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"]
+                         ?? configuration.GetConnectionString("cust_conn")!;
             _unbilledCls = unbilledCls;
             _billingCls = billingCls;
         }
@@ -340,15 +344,6 @@ SELECT
     o.visit_date, o.token_no, o.queue_no, o.visit_status, o.notes,o.walkin_time,
     o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
     o.is_dressing, o.tenant_code,o.usercode, o.isdeleted, o.created_at, o.updated_at,o.service_id,
-    cl.name AS patient_name,
-    cl.mobile,
-    cl.isvip,
-    cl.gender,
-    cl.ageyears,
-    cl.agemonths,
-    cl.agedays,
-    cl.dateofbirth,
-    crm.custcode,
     cs.refer_to_ip,
     uc.billedstatus AS unbilled_status,
     CASE
@@ -361,16 +356,6 @@ SELECT
     sd.slot_start_time,
     sd.slot_end_time
 FROM op_registration o
-LEFT JOIN customerdb.customer_master cl
-       ON cl.custid = o.custid AND cl.deleted = false
-LEFT JOIN LATERAL (
-    SELECT c.custcode
-    FROM customerdb.customer_registration_master c
-    WHERE c.custid = cl.custid
-      AND c.tenant_code = o.tenant_code
-    ORDER BY c.regid
-    LIMIT 1
-) crm ON true
 LEFT JOIN doctor_master dm
        ON dm.dcode = o.dcode AND dm.tenant_code = o.tenant_code AND dm.deleted = false
 LEFT JOIN doctor_appointment_slot_details sd
@@ -421,9 +406,62 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
             sw.Restart();
 
             var list = res.ToList();
-            //Console.WriteLine($"[TIMING][GetAllOpList] .ToList() materialize: {sw.ElapsedMilliseconds}ms");
+            if (list.Count == 0) return list;
 
-            //Console.WriteLine($"[TIMING][GetAllOpList] TOTAL: {totalSw.ElapsedMilliseconds}ms, rows={list.Count}");
+            var custIds = list
+                .Where(x => x.custid > 0)
+                .Select(x => (long)x.custid)
+                .Distinct()
+                .ToArray();
+
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<dynamic>(@"
+                    SELECT
+                        c.custid,
+                        c.name AS patient_name,
+                        c.mobile,
+                        c.isvip,
+                        c.gender,
+                        c.ageyears,
+                        c.agemonths,
+                        c.agedays,
+                        c.dateofbirth,
+                        crm.custcode
+                    FROM customer_master c
+                    LEFT JOIN LATERAL (
+                        SELECT r.custcode
+                        FROM customer_registration_master r
+                        WHERE r.custid = c.custid
+                          AND r.tenant_code = @tenant_code
+                        ORDER BY r.regid
+                        LIMIT 1
+                    ) crm ON true
+                    WHERE c.custid = ANY(@custIds)
+                      AND c.deleted = false;",
+                    new { custIds, tenant_code });
+
+                var custMap = custRows
+                    .GroupBy(c => (long)c.custid)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                foreach (var item in list)
+                {
+                    if (item.custid > 0 && custMap.TryGetValue((long)item.custid, out var c))
+                    {
+                        item.patient_name = (string?)c.patient_name;
+                        item.mobile = (string?)c.mobile;
+                        item.isvip = (bool?)c.isvip;
+                        item.gender = (string?)c.gender;
+                        item.ageyears = (int?)c.ageyears;
+                        item.agemonths = (int?)c.agemonths;
+                        item.agedays = (int?)c.agedays;
+                        item.dateofbirth = (DateTime?)c.dateofbirth;
+                        item.custcode = (string?)c.custcode;
+                    }
+                }
+            }
 
             return list;
         }
@@ -1158,39 +1196,102 @@ AND b.tenant_code = @tenant_code
             op.usercode,
             op.walkin_time,
             op.created_at         AS op_created_at,
-            op.updated_at         AS op_updated_at,
-            c.custcode,
-            c.name,
-            c.mobile,
-            c.email,
-            c.gender,
-            c.dateofbirth,
-            c.ageyears,
-            c.agemonths,
-            c.agedays,
-            c.city,
-            c.area,
-            c.street,
-            c.customerimage,
-            c.tenant_code         AS cust_tenant_code
+            op.updated_at         AS op_updated_at
         FROM op_registration op
-        LEFT JOIN customerdb.customer_master c
-               ON c.custid::numeric      = op.custid::numeric
-              AND TRIM(c.tenant_code)    = TRIM(op.tenant_code)
-              AND c.deleted              = false
         WHERE op.isdeleted          = false
         AND   TRIM(op.tenant_code)  = TRIM(@tenant_code)
         AND   (@from_date IS NULL OR op.visit_date >= @from_date)
         AND   (@to_date   IS NULL OR op.visit_date <  @to_date + INTERVAL '1 day')
         ORDER BY op.visit_date DESC, op.created_at DESC";
 
-            var res = await db.QueryAsync<dynamic>(sql, new
+            var res = (await db.QueryAsync<dynamic>(sql, new
             {
                 tenant_code,
                 from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
                 to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
-            });
-            return res.ToList();
+            })).ToList();
+
+            if (res.Count == 0) return res;
+
+            var custIds = res
+                .Where(r => r.custid != null && (long)Convert.ToDecimal(r.custid) > 0)
+                .Select(r => (long)Convert.ToDecimal(r.custid))
+                .Distinct()
+                .ToArray();
+
+            var custMap = new Dictionary<long, dynamic>();
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<dynamic>(@"
+                    SELECT
+                        c.custid,
+                        c.custcode,
+                        c.name,
+                        c.mobile,
+                        c.email,
+                        c.gender,
+                        c.dateofbirth,
+                        c.ageyears,
+                        c.agemonths,
+                        c.agedays,
+                        c.city,
+                        c.area,
+                        c.street,
+                        c.customerimage,
+                        c.tenant_code AS cust_tenant_code
+                    FROM customer_master c
+                    WHERE c.custid = ANY(@custIds)
+                      AND TRIM(c.tenant_code) = TRIM(@tenant_code)
+                      AND c.deleted = false;",
+                    new { custIds, tenant_code });
+
+                custMap = custRows
+                    .GroupBy(c => (long)Convert.ToDecimal(c.custid))
+                    .ToDictionary(g => g.Key, g => g.First());
+            }
+
+            foreach (var row in res)
+            {
+                var dict = (IDictionary<string, object>)row;
+                long cid = row.custid != null ? (long)Convert.ToDecimal(row.custid) : 0;
+                if (cid > 0 && custMap.TryGetValue(cid, out var c))
+                {
+                    dict["custcode"] = c.custcode;
+                    dict["name"] = c.name;
+                    dict["mobile"] = c.mobile;
+                    dict["email"] = c.email;
+                    dict["gender"] = c.gender;
+                    dict["dateofbirth"] = c.dateofbirth;
+                    dict["ageyears"] = c.ageyears;
+                    dict["agemonths"] = c.agemonths;
+                    dict["agedays"] = c.agedays;
+                    dict["city"] = c.city;
+                    dict["area"] = c.area;
+                    dict["street"] = c.street;
+                    dict["customerimage"] = c.customerimage;
+                    dict["cust_tenant_code"] = c.cust_tenant_code;
+                }
+                else
+                {
+                    dict["custcode"] = null;
+                    dict["name"] = null;
+                    dict["mobile"] = null;
+                    dict["email"] = null;
+                    dict["gender"] = null;
+                    dict["dateofbirth"] = null;
+                    dict["ageyears"] = null;
+                    dict["agemonths"] = null;
+                    dict["agedays"] = null;
+                    dict["city"] = null;
+                    dict["area"] = null;
+                    dict["street"] = null;
+                    dict["customerimage"] = null;
+                    dict["cust_tenant_code"] = null;
+                }
+            }
+
+            return res;
         }
         private async Task<(int? tcode, double rate, double amount)> GetDoctorConsultationFee(
     IDbConnection db, int dcode, string tenant_code, decimal? custid = null)

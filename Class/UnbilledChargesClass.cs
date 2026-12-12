@@ -10,8 +10,14 @@ namespace medico_backend.Class
     public class UnbilledChargesClass
     {
         private readonly string _conn;
-        public UnbilledChargesClass(IConfiguration cfg) =>
+        private readonly string _cust_conn;
+        public UnbilledChargesClass(IConfiguration cfg)
+        {
             _conn = cfg.GetConnectionString("conn")!;
+            var env = cfg["Environment"] ?? "live";
+            _cust_conn = cfg[$"Environments:{env}:ConnectionStrings:cust_conn"]
+                         ?? cfg.GetConnectionString("cust_conn")!;
+        }
 
         private IDbConnection GetConnection() => new NpgsqlConnection(_conn);
 
@@ -188,7 +194,7 @@ namespace medico_backend.Class
             using var db = GetConnection();
             db.Open();
 
-            var rows = await db.QueryAsync<UnbilledChargeRow>(
+            var rows = (await db.QueryAsync<UnbilledChargeRow>(
                 @"SELECT
               u.*,
               CASE
@@ -197,27 +203,8 @@ namespace medico_backend.Class
                    AND (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)) <= 0.05
                   THEN true
                   ELSE false
-              END AS paid_status,
-              cl.name AS patient_name,
-              cl.mobile,
-              cl.isvip,
-              cl.gender,
-              cl.ageyears,
-              cl.agemonths,
-              cl.agedays,
-              cl.dateofbirth,
-              crm.custcode
+              END AS paid_status
           FROM unbilledcharges u
-          LEFT JOIN customerdb.customer_master cl
-                 ON cl.custid = u.custid AND cl.deleted = false
-          LEFT JOIN LATERAL (
-              SELECT c.custcode
-              FROM customerdb.customer_registration_master c
-              WHERE c.custid = cl.custid
-                AND c.tenant_code = u.tenant_code
-              ORDER BY c.regid
-              LIMIT 1
-          ) crm ON true
           LEFT JOIN lab_request_master lrm
                  ON  lrm.requestguid = u.billid
                  AND lrm.tenant_code = u.tenant_code
@@ -238,8 +225,66 @@ namespace medico_backend.Class
                     to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
                 },
                 commandTimeout: 60
-            );
-            return rows.ToList();
+            )).ToList();
+
+            if (rows.Count == 0) return rows;
+
+            var custIds = rows
+                .Where(x => x.custid.HasValue && x.custid.Value > 0)
+                .Select(x => (long)x.custid!.Value)
+                .Distinct()
+                .ToArray();
+
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<dynamic>(@"
+                    SELECT
+                        c.custid,
+                        c.name AS patient_name,
+                        c.mobile,
+                        c.isvip,
+                        c.gender,
+                        c.ageyears,
+                        c.agemonths,
+                        c.agedays,
+                        c.dateofbirth,
+                        crm.custcode
+                    FROM customer_master c
+                    LEFT JOIN LATERAL (
+                        SELECT r.custcode
+                        FROM customer_registration_master r
+                        WHERE r.custid = c.custid
+                          AND r.tenant_code = @tenant_code
+                        ORDER BY r.regid
+                        LIMIT 1
+                    ) crm ON true
+                    WHERE c.custid = ANY(@custIds)
+                      AND c.deleted = false;",
+                    new { custIds, tenant_code });
+
+                var custMap = custRows
+                    .GroupBy(c => (long)c.custid)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                foreach (var item in rows)
+                {
+                    if (item.custid.HasValue && custMap.TryGetValue((long)item.custid.Value, out var c))
+                    {
+                        item.patient_name = (string?)c.patient_name;
+                        item.mobile = (string?)c.mobile;
+                        item.isvip = (bool?)c.isvip;
+                        item.gender = (string?)c.gender;
+                        item.ageyears = (int?)c.ageyears;
+                        item.agemonths = (int?)c.agemonths;
+                        item.agedays = (int?)c.agedays;
+                        item.dateofbirth = (DateTime?)c.dateofbirth;
+                        item.custcode = (string?)c.custcode;
+                    }
+                }
+            }
+
+            return rows;
         }
         public async Task AddInvestigationChargeRow(
     IDbConnection db, string? op_id, Guid? ip_id, decimal custid, string tenant_code,
