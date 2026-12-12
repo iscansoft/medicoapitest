@@ -1,4 +1,4 @@
-﻿using medico_backend.Class;
+using medico_backend.Class;
 using Microsoft.AspNetCore.Mvc;
 using static medico_backend.Model.IPRegistrationModel;
 
@@ -38,10 +38,11 @@ namespace medico_backend.Controllers
         // That endpoint updates ip_registration's bed/room fields AND bed_status in one transaction.
 
         [HttpGet("get")]
-        public async Task<IActionResult> GetAll(string? ip_status, int? dcode)
+        public async Task<IActionResult> GetAll(
+            string? ip_status, int? dcode, DateTime? from_date = null, DateTime? to_date = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
-            var res = await cls.GetAll(tenant, ip_status, dcode);
+            var res = await cls.GetAll(tenant, ip_status, dcode, from_date, to_date);
             return Ok(res);
         }
 

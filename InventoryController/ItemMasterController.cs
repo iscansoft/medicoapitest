@@ -304,7 +304,9 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getallpurchases")]
-        public async Task<IActionResult> GetAllPurchases()
+        public async Task<IActionResult> GetAllPurchases(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
@@ -312,7 +314,7 @@ namespace medico_backend.InventoryController
                 if (string.IsNullOrEmpty(tenantcode))
                     return MissingTenantCode();
 
-                var result = await itemclass.GetAllPurchases(tenantcode);
+                var result = await itemclass.GetAllPurchases(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -569,14 +571,16 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getallindents")]
-        public async Task<IActionResult> GetAllIndents()
+        public async Task<IActionResult> GetAllIndents(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllIndents(tenantcode);
+                var result = await itemclass.GetAllIndents(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -1401,13 +1405,15 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getsales")]
-        public async Task<IActionResult> GetSales()
+        public async Task<IActionResult> GetSales(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             var tenantcode = GetTenantCode();
             if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-            var data = await itemclass.GetSales(tenantcode);
-            return Ok(new { status = "Success", data = data });
+            var (data, summary) = await itemclass.GetSalesWithSummary(tenantcode, fromdate, todate);
+            return Ok(new { status = "Success", data = data, summary = summary });
         }
 
         [HttpGet("deletesales")]
@@ -2078,7 +2084,9 @@ namespace medico_backend.InventoryController
 
 
         [HttpGet("getallstocktransfer")]
-        public async Task<IActionResult> GetAllStockTransfer()
+        public async Task<IActionResult> GetAllStockTransfer(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
@@ -2096,7 +2104,7 @@ namespace medico_backend.InventoryController
                     });
                 }
 
-                var result = await itemclass.GetStockTransferList(tenantcode);
+                var result = await itemclass.GetStockTransferList(tenantcode, fromdate, todate);
 
                 return Ok(new
                 {
@@ -2514,14 +2522,16 @@ namespace medico_backend.InventoryController
 
         // ─── GET ALL — PURCHASE RETURN ─────────────────────────────────────────────────
         [HttpGet("getallpurchasereturn")]
-        public async Task<IActionResult> GetAllPurchaseReturns()
+        public async Task<IActionResult> GetAllPurchaseReturns(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllPurchaseReturns(tenantcode);
+                var result = await itemclass.GetAllPurchaseReturns(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)

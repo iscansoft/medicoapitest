@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using medico_backend.Model;
 using Npgsql;
 using System.Data;
@@ -368,9 +368,13 @@ namespace medico_backend.Class
         }
 
         public async Task<List<OtSurgeryRequestListModel>> GetSurgeryRequestList(
-            string tenant_code, string? status = null, decimal? custid = null)
+            string tenant_code, string? status = null, decimal? custid = null,
+            DateTime? fromdate = null, DateTime? todate = null)
         {
             using IDbConnection db = GetConnection();
+
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtEnd = todate?.Date.AddDays(1);
 
             string sql = @"
         SELECT
@@ -395,10 +399,19 @@ namespace medico_backend.Class
 
             if (!string.IsNullOrWhiteSpace(status)) sql += " AND r.status = @status";
             if (custid.HasValue) sql += " AND r.custid = @custid";
+            if (fromDt.HasValue) sql += " AND r.created_at >= @fromdate::timestamp";
+            if (toDtEnd.HasValue) sql += " AND r.created_at < @todate::timestamp";
             sql += " ORDER BY r.created_at DESC";
 
             var res = await db.QueryAsync<OtSurgeryRequestListModel>(sql,
-                new { tenant_code, status = status?.ToUpper(), custid });
+                new
+                {
+                    tenant_code,
+                    status = status?.ToUpper(),
+                    custid,
+                    fromdate = fromDt,
+                    todate = toDtEnd
+                });
             return res.ToList();
         }
 

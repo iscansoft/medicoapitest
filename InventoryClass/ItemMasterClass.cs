@@ -853,9 +853,13 @@ namespace medico_backend.InventoryClass
                 }
             }
         }
-        public async Task<IEnumerable<purchase_request>> GetAllPurchases(string tenantcode)
+        public async Task<IEnumerable<purchase_request>> GetAllPurchases(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
+
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtEnd = todate?.Date.AddDays(1);
 
             var query = @"
     SELECT
@@ -922,6 +926,8 @@ namespace medico_backend.InventoryClass
 
     WHERE m.deleted = false
       AND m.tenantcode = @tenantcode
+      AND (@fromdate::timestamp IS NULL OR COALESCE(m.billdate, m.invoicedate, m.createddate) >= @fromdate::timestamp)
+      AND (@todate::timestamp   IS NULL OR COALESCE(m.billdate, m.invoicedate, m.createddate) <  @todate::timestamp)
 
     ORDER BY m.purchasecode DESC;";
 
@@ -949,7 +955,7 @@ namespace medico_backend.InventoryClass
 
                     return purchase;
                 },
-                new { tenantcode },
+                new { tenantcode, fromdate = fromDt, todate = toDtEnd },
                 splitOn: "purchasedetailcode"
             );
 
@@ -1596,40 +1602,40 @@ string tenantcode)
             }
         }
 
-        public async Task<IEnumerable<object>> GetAllIndents(string tenantcode)
+        public async Task<IEnumerable<object>> GetAllIndents(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
-            var masters = await db.QueryAsync<indent_master>(@"
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtEnd = todate?.Date.AddDays(1);
+
+            var masters = (await db.QueryAsync<indent_master>(@"
         SELECT *
         FROM indent_master
         WHERE deleted = false
           AND tenantcode = @tenantcode
+          AND (@fromdate::timestamp IS NULL OR COALESCE(indentdate, createddate) >= @fromdate::timestamp)
+          AND (@todate::timestamp   IS NULL OR COALESCE(indentdate, createddate) <  @todate::timestamp)
         ORDER BY indentcode DESC;",
-                new { tenantcode });
+                new { tenantcode, fromdate = fromDt, todate = toDtEnd })).ToList();
 
-            var result = new List<object>();
-
-            foreach (var master in masters)
+            var indentCodes = masters.Select(m => m.indentcode).Distinct().ToArray();
+            var allDetails = new List<indent_detail>();
+            if (indentCodes.Length > 0)
             {
-                var details = await db.QueryAsync<indent_detail>(@"
+                allDetails = (await db.QueryAsync<indent_detail>(@"
             SELECT *
             FROM indent_detail
-            WHERE indentcode = @indentcode;",
-                    new
-                    {
-                        indentcode = master.indentcode,
-                        tenantcode
-                    });
-
-                result.Add(new
-                {
-                    master,
-                    details
-                });
+            WHERE indentcode = ANY(@indentCodes);",
+                    new { indentCodes, tenantcode })).ToList();
             }
 
-            return result;
+            return masters.Select(master => new
+            {
+                master,
+                details = allDetails.Where(d => d.indentcode == master.indentcode).ToList()
+            }).ToList();
         }
 
         public async Task<object?> GetIndentByCode(long indentcode, string tenantcode)
@@ -3558,28 +3564,23 @@ LIMIT 1;";
                                 },
                                 trans);
 
-                            if (stock == null)
+                            if (stock != null)
                             {
-                                throw new Exception(string.IsNullOrEmpty(item.batchno)
-                                    ? $"Stock not found for Item : {item.itemcode} (no batch)"
-                                    : $"Stock not found for Item : {item.itemcode}, Batch : {item.batchno}");
-                            }
+                                decimal closingStock = stock.closingstock;
 
-                            decimal closingStock = stock.closingstock;
+                                if (closingStock < item.quantity)
+                                {
+                                    throw new Exception($"Insufficient stock for Item : {item.itemcode}");
+                                }
 
-                            if (closingStock < item.quantity)
-                            {
-                                throw new Exception($"Insufficient stock for Item : {item.itemcode}");
-                            }
+                                decimal batchMrp = (decimal)(stock.mrpunit ?? 0m);
+                                if (batchMrp > 0 && item.rate > batchMrp + 0.01m)
+                                    throw new Exception($"Rate {item.rate} is higher than batch MRP {batchMrp} for Item : {item.itemcode}, Batch : {item.batchno}");
 
-                            decimal batchMrp = (decimal)(stock.mrpunit ?? 0m);
-                            if (batchMrp > 0 && item.rate > batchMrp + 0.01m)
-                                throw new Exception($"Rate {item.rate} is higher than batch MRP {batchMrp} for Item : {item.itemcode}, Batch : {item.batchno}");
-
-                            //---------------------------------------
-                            // Update Stock
-                            //---------------------------------------
-                            string updateStock = @"
+                                //---------------------------------------
+                                // Update Stock
+                                //---------------------------------------
+                                string updateStock = @"
 UPDATE stock_master
 SET
     soldqty = COALESCE(soldqty,0) + @qty,
@@ -3588,10 +3589,11 @@ SET
     modifieddate = CURRENT_TIMESTAMP
 WHERE stockcode=@stockcode;";
 
-                            await conn.ExecuteAsync(
-                                updateStock,
-                                new { qty = item.quantity, stockcode = stock.stockcode },
-                                trans);
+                                await conn.ExecuteAsync(
+                                    updateStock,
+                                    new { qty = item.quantity, stockcode = stock.stockcode },
+                                    trans);
+                            }
                         }
 
                         // ── Mark pharmacy queue rows as BILLED (same transaction) ──
@@ -3888,29 +3890,98 @@ WHERE stockcode=@stockcode;";
                 }
             }
         }
-        public async Task<IEnumerable<sales_request>> GetSales(string tenantcode)
+        public async Task<IEnumerable<sales_request>> GetSales(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
+        {
+            var (data, _) = await GetSalesWithSummary(tenantcode, fromdate, todate);
+            return data;
+        }
+
+        public async Task<(IEnumerable<sales_request> data, object summary)> GetSalesWithSummary(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
         {
             using (var conn = new NpgsqlConnection(con))
             {
                 await conn.OpenAsync();
 
+                DateTime? fromDt = fromdate?.Date;
+                DateTime? toDtEnd = todate?.Date.AddDays(1);
+
                 string masterQuery = @"
             SELECT * FROM sales_master
             WHERE deleted = false AND tenantcode = @tenantcode
+              AND (@fromdate::timestamp IS NULL OR billdate >= @fromdate::timestamp)
+              AND (@todate::timestamp   IS NULL OR billdate <  @todate::timestamp)
             ORDER BY salescode DESC;";
-                var masters = (await conn.QueryAsync<sales_master>(masterQuery, new { tenantcode })).ToList();
+                var masters = (await conn.QueryAsync<sales_master>(masterQuery, new
+                {
+                    tenantcode,
+                    fromdate = fromDt,
+                    todate = toDtEnd
+                })).ToList();
 
-                string detailQuery = @"
+                var salesCodes = masters.Select(m => m.salescode).Distinct().ToArray();
+                var details = new List<sales_detail>();
+                if (salesCodes.Length > 0)
+                {
+                    string detailQuery = @"
             SELECT * FROM sales_detail
             WHERE tenantcode = @tenantcode
+              AND salescode = ANY(@salesCodes)
             ORDER BY salesdetailcode;";
-                var details = (await conn.QueryAsync<sales_detail>(detailQuery, new { tenantcode })).ToList();
+                    details = (await conn.QueryAsync<sales_detail>(detailQuery, new { tenantcode, salesCodes })).ToList();
+                }
 
-                return masters.Select(master => new sales_request
+                decimal salesReturnAmt = 0m;
+                try
+                {
+                    salesReturnAmt = await conn.ExecuteScalarAsync<decimal>(@"
+            SELECT COALESCE(SUM(COALESCE(refundamount, amount, 0)), 0)
+            FROM public.sales_return_master
+            WHERE tenantcode = @tenantcode
+              AND COALESCE(deleted, false) = false
+              AND (@fromdate::timestamp IS NULL OR createddate >= @fromdate::timestamp)
+              AND (@todate::timestamp   IS NULL OR createddate <  @todate::timestamp);",
+                        new { tenantcode, fromdate = fromDt, todate = toDtEnd });
+                }
+                catch { }
+
+                decimal totalCollected = 0m;
+                decimal totalDue = 0m;
+                foreach (var m in masters)
+                {
+                    string st = (m.paymentstatus ?? "").Trim().ToUpperInvariant();
+                    bool isOpen = st is "DUE" or "PARTIAL" or "PENDING" or "UNPAID" or "CREDIT";
+                    decimal paid = isOpen
+                        ? Math.Min(m.netamount, Math.Max(0m, m.collectedamount + m.paidviarecipt))
+                        : m.netamount;
+                    decimal due = Math.Max(0m, m.netamount - paid);
+                    totalCollected += paid;
+                    totalDue += due;
+                }
+
+                decimal netTotal = masters.Sum(m => m.netamount);
+                var summary = new
+                {
+                    bill_count = masters.Count,
+                    gross_amount = masters.Sum(m => m.grossamount > 0 ? m.grossamount : m.netamount + Math.Abs(m.discountamount)),
+                    discount_amount = masters.Sum(m => Math.Abs(m.discountamount)),
+                    tax_amount = masters.Sum(m => m.taxamount),
+                    roundoff = masters.Sum(m => m.roundoff),
+                    net_amount = netTotal,
+                    collected_amount = totalCollected,
+                    due_amount = totalDue,
+                    sales_return_amount = salesReturnAmt,
+                    net_after_return = netTotal - salesReturnAmt
+                };
+
+                var data = masters.Select(master => new sales_request
                 {
                     master = master,
                     details = details.Where(x => x.salescode == master.salescode).ToList()
-                });
+                }).ToList();
+
+                return (data, summary);
             }
         }
 
@@ -5707,9 +5778,13 @@ AND tenantcode = @tenantcode;";
         }
 
 
-        public async Task<IEnumerable<stock_transfer_request>> GetStockTransferList(string tenantcode)
+        public async Task<IEnumerable<stock_transfer_request>> GetStockTransferList(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
         {
             using var conn = new NpgsqlConnection(con);
+
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtEnd = todate?.Date.AddDays(1);
 
             var masters = (await conn.QueryAsync<stock_transfer_master>(
                 @"
@@ -5737,17 +5812,25 @@ reversedby, reverseddate, reversereason,
             tenantcode
         FROM stock_transfer_master
         WHERE tenantcode = @tenantcode
+          AND (@fromdate::timestamp IS NULL OR COALESCE(transferdate, createddate) >= @fromdate::timestamp)
+          AND (@todate::timestamp   IS NULL OR COALESCE(transferdate, createddate) <  @todate::timestamp)
         ORDER BY transfercode DESC
         ",
-                new { tenantcode })).ToList();
+                new { tenantcode, fromdate = fromDt, todate = toDtEnd })).ToList();
 
-            var details = (await conn.QueryAsync<stock_transfer_detail>(
-                @"
+            var transferCodes = masters.Select(m => m.transfercode).Distinct().ToArray();
+            var details = new List<stock_transfer_detail>();
+            if (transferCodes.Length > 0)
+            {
+                details = (await conn.QueryAsync<stock_transfer_detail>(
+                    @"
         SELECT *
         FROM stock_transfer_detail
         WHERE tenantcode = @tenantcode
+          AND transfercode = ANY(@transferCodes)
         ",
-                new { tenantcode })).ToList();
+                    new { tenantcode, transferCodes })).ToList();
+            }
 
             return masters.Select(m => new stock_transfer_request
             {
@@ -7303,9 +7386,13 @@ stock_transfer_partial_reject_request request)
         }
 
         // ─── GET ALL — PURCHASE RETURN ─────────────────────────────────────────────────
-        public async Task<IEnumerable<purchase_return_master>> GetAllPurchaseReturns(string tenantcode)
+        public async Task<IEnumerable<purchase_return_master>> GetAllPurchaseReturns(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
+
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtEnd = todate?.Date.AddDays(1);
 
             string query = @"
                 SELECT
@@ -7332,9 +7419,16 @@ stock_transfer_partial_reject_request request)
                 FROM public.purchase_return_master
                 WHERE deleted = false
                   AND tenantcode = @tenantcode
+                  AND (@fromdate::timestamp IS NULL OR createddate >= @fromdate::timestamp)
+                  AND (@todate::timestamp   IS NULL OR createddate <  @todate::timestamp)
                 ORDER BY purchasereturncode DESC;";
 
-            return await db.QueryAsync<purchase_return_master>(query, new { tenantcode });
+            return await db.QueryAsync<purchase_return_master>(query, new
+            {
+                tenantcode,
+                fromdate = fromDt,
+                todate = toDtEnd
+            });
         }
         // ─── UPSERT — STOCK ADJUSTMENT ─────────────────────────────────────────────────
         // If adjustmentlog.adjustmentlogcode is 0/null -> Insert (same as InsertStockAdjustment)
@@ -10738,27 +10832,25 @@ AND COALESCE(billed_status, false) = false",
         FOR UPDATE;",
                 new { item.itemcode, item.warehousecode, batchno = item.batchno, tenantcode }, tx);
 
-            if (stock == null)
-                throw new Exception(string.IsNullOrEmpty(item.batchno)
-                    ? $"Stock not found for Item : {item.itemcode} (no batch)"
-                    : $"Stock not found for Item : {item.itemcode}, Batch : {item.batchno}");
+            if (stock != null)
+            {
+                decimal closingStock = stock.closingstock;
+                if (closingStock < qty)
+                    throw new Exception($"Insufficient stock for Item : {item.itemcode}. Available: {closingStock}, Required: {qty}");
 
-            decimal closingStock = stock.closingstock;
-            if (closingStock < qty)
-                throw new Exception($"Insufficient stock for Item : {item.itemcode}. Available: {closingStock}, Required: {qty}");
+                decimal batchMrp = (decimal)(stock.mrpunit ?? 0m);
+                if (batchMrp > 0 && item.rate > batchMrp + 0.01m)
+                    throw new Exception($"Rate {item.rate} is higher than batch MRP {batchMrp} for Item : {item.itemcode}, Batch : {item.batchno}");
 
-            decimal batchMrp = (decimal)(stock.mrpunit ?? 0m);
-            if (batchMrp > 0 && item.rate > batchMrp + 0.01m)
-                throw new Exception($"Rate {item.rate} is higher than batch MRP {batchMrp} for Item : {item.itemcode}, Batch : {item.batchno}");
-
-            await db.ExecuteAsync(@"
+                await db.ExecuteAsync(@"
         UPDATE stock_master
         SET soldqty      = COALESCE(soldqty,0) + @qty,
             closingstock = COALESCE(closingstock,0) - @qty,
             stockvalue   = (COALESCE(closingstock,0) - @qty) * unitcost,
             modifieddate = CURRENT_TIMESTAMP
         WHERE stockcode = @stockcode;",
-                new { qty, stockcode = (long)stock.stockcode }, tx);
+                    new { qty, stockcode = (long)stock.stockcode }, tx);
+            }
         }
         // ============================================================
         // EDIT ISSUE STOCK (stock transfer)

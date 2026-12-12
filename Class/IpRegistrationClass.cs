@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using medico_backend.Model;
 using Npgsql;
 using System.Data;
@@ -274,11 +274,19 @@ namespace medico_backend.Class
             public DateTime? dateofbirth { get; set; }
         }
         public async Task<List<IpRegistrationListModel>> GetAll(
-    string tenant_code, string? ip_status = null, int? dcode = null)
+            string tenant_code, string? ip_status = null, int? dcode = null,
+            DateTime? from_date = null, DateTime? to_date = null)
         {
             using IDbConnection db = new NpgsqlConnection(_db_conn);
 
-            string sql = @"SELECT
+            string? normalizedStatus = ip_status?.Trim().ToUpperInvariant();
+            string dateCol = normalizedStatus == "DISCHARGED"
+                ? "COALESCE(i.dischargedate, i.admitdate)"
+                : "i.admitdate";
+            DateTime? fromDt = from_date?.Date;
+            DateTime? toDtEnd = to_date?.Date.AddDays(1);
+
+            string sql = $@"SELECT
                     i.*,
                     c.name AS patient_name,
                     c.mobile,
@@ -302,10 +310,19 @@ namespace medico_backend.Class
                WHERE i.isdeleted = false AND i.tenant_code = @tenant_code
                AND (@ip_status IS NULL OR i.ip_status = @ip_status)
                AND (@dcode IS NULL OR i.dcode = @dcode)
+               AND (@from_date::timestamp IS NULL OR {dateCol} >= @from_date::timestamp)
+               AND (@to_date::timestamp   IS NULL OR {dateCol} <  @to_date::timestamp)
                ORDER BY i.admitdate DESC";
 
             var res = await db.QueryAsync<IpRegistrationListModel>(
-                sql, new { tenant_code, ip_status = ip_status?.ToUpper(), dcode });
+                sql, new
+                {
+                    tenant_code,
+                    ip_status = normalizedStatus,
+                    dcode,
+                    from_date = fromDt,
+                    to_date = toDtEnd
+                });
 
             return res.ToList();
         }
