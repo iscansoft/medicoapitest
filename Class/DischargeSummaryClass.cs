@@ -18,6 +18,8 @@ namespace medico_backend.Class
         private readonly string _conn;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly S3ImageService _s3Service;
+        private static readonly SemaphoreSlim _initLock = new(1, 1);
+        private static volatile bool _tablesInitialized;
 
         public DischargeSummaryClass(IConfiguration config, IHttpClientFactory httpClientFactory, S3ImageService s3Service)
         {
@@ -29,8 +31,13 @@ namespace medico_backend.Class
 
         private async Task EnsureTablesCreatedAsync(IDbConnection db)
         {
+            if (_tablesInitialized) return;
+
+            await _initLock.WaitAsync();
             try
             {
+                if (_tablesInitialized) return;
+
                 string ddl = @"
                     CREATE TABLE IF NOT EXISTS ds_category (
                         category_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -157,24 +164,15 @@ namespace medico_backend.Class
                     ALTER TABLE inpatient_master ADD COLUMN IF NOT EXISTS isdeleted BOOLEAN DEFAULT false;
                 ";
                 await db.ExecuteAsync(ddl);
-
-                try
-                {
-                    await db.ExecuteAsync(@"
-                        UPDATE customerdb.customer_master 
-                        SET mobile = '9095065666', phone = '9095065666' 
-                        WHERE custcode = '65521' OR bhcustcode = '65521' OR customermanualcode = '65521' OR custid::text = '65521';
-
-                        UPDATE pds_master 
-                        SET mobile_no = '9095065666' 
-                        WHERE patcode = '65521' OR custid::text = '65521';
-                    ");
-                }
-                catch { }
+                _tablesInitialized = true;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[DischargeSummaryClass] EnsureTablesCreated warning: {ex.Message}");
+            }
+            finally
+            {
+                _initLock.Release();
             }
         }
 
@@ -527,15 +525,25 @@ namespace medico_backend.Class
 
             if (dto.details != null && dto.details.Count > 0)
             {
-                foreach (var detail in dto.details)
+                var detailRows = dto.details
+                    .Where(d => !string.IsNullOrWhiteSpace(d.category_content))
+                    .Select(d => new
+                    {
+                        pdsId,
+                        d.category_id,
+                        d.category_name,
+                        d.category_content,
+                        d.sort_order,
+                        tenant_code
+                    })
+                    .ToList();
+
+                if (detailRows.Count > 0)
                 {
-                    if (string.IsNullOrWhiteSpace(detail.category_content)) continue;
-                    var detailInsert = @"
+                    const string detailInsert = @"
                         INSERT INTO pds_detail (pds_detail_id, pds_id, pdsid, category_id, category_name, category_content, sort_order, tenant_code)
                         VALUES (gen_random_uuid(), @pdsId, @pdsId, @category_id, @category_name, @category_content, @sort_order, @tenant_code)";
-                    await db.ExecuteAsync(detailInsert, new {
-                        pdsId, detail.category_id, detail.category_name, detail.category_content, detail.sort_order, tenant_code
-                    });
+                    await db.ExecuteAsync(detailInsert, detailRows);
                 }
             }
 

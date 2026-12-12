@@ -7302,41 +7302,63 @@ stock_transfer_partial_reject_request request)
         }
 
         // ─── GET ALL — SALES RETURN ────────────────────────────────────────────────────
-        public async Task<IEnumerable<sales_return_master>> GetAllSalesReturns(string tenantcode)
+        public async Task<IEnumerable<sales_return_master>> GetAllSalesReturns(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtEnd = todate?.Date.AddDays(1);
+
             string query = @"
                 SELECT
-                    salesreturncode,
-                    salesdetailcode,
-                    salescode,
-                    itemcode,
-                    customercode,
-                    batchno,
-                    returnqty,
-                    packsize,
-                    totalqty,
-                    rate,
-                    grossamount,
-                    linediscountamount,
-                    billdiscountamount,
-                    discountamount,
-                    amount,
-                    warehousecode,
-                    remarks,
-                    bh_code, cntcode, cnttid, paymentmode, referenceno, refundamount,
-                    isactive,
-                    deleted,
-                    createddate,
-                    usercode,
-                    tenantcode
-                FROM public.sales_return_master
-                WHERE deleted = false
-                  AND tenantcode = @tenantcode
-                ORDER BY salesreturncode DESC;";
+                    r.salesreturncode,
+                    r.salesdetailcode,
+                    r.salescode,
+                    r.itemcode,
+                    r.customercode,
+                    r.batchno,
+                    r.returnqty,
+                    r.packsize,
+                    r.totalqty,
+                    r.rate,
+                    r.grossamount,
+                    r.linediscountamount,
+                    r.billdiscountamount,
+                    r.discountamount,
+                    r.amount,
+                    r.warehousecode,
+                    r.remarks,
+                    r.bh_code, r.cntcode, r.cnttid, r.paymentmode, r.referenceno, r.refundamount,
+                    r.isactive,
+                    r.deleted,
+                    r.createddate,
+                    r.usercode,
+                    r.tenantcode,
+                    COALESCE(NULLIF(sm.billno, ''), NULLIF(sm.invoiceno, ''), r.salescode::text) AS billno,
+                    sm.billdate,
+                    sm.salestype,
+                    sm.patientid,
+                    sm.patientname,
+                    sm.mobileno,
+                    sm.address,
+                    sm.consultant
+                FROM public.sales_return_master r
+                LEFT JOIN public.sales_master sm
+                       ON sm.salescode = r.salescode
+                      AND sm.tenantcode = r.tenantcode
+                WHERE r.deleted = false
+                  AND r.tenantcode = @tenantcode
+                  AND (@fromdate::timestamp IS NULL OR r.createddate >= @fromdate::timestamp)
+                  AND (@todate::timestamp   IS NULL OR r.createddate <  @todate::timestamp)
+                ORDER BY r.salesreturncode DESC;";
 
-            return await db.QueryAsync<sales_return_master>(query, new { tenantcode });
+            return await db.QueryAsync<sales_return_master>(query, new
+            {
+                tenantcode,
+                fromdate = fromDt,
+                todate = toDtEnd
+            });
         }
         public async Task<IEnumerable<sales_return_customer_summary>> GetSalesRefundCustomerSummary(
     string tenantcode, int? bhcode, decimal? cntcode, string? cnttid, DateTime? fromdate, DateTime? todate)

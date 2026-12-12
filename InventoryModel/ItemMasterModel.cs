@@ -973,6 +973,15 @@ public long? customercode { get; set; }
         public long? usercode { get; set; }
 
         public string? tenantcode { get; set; }
+
+        [Write(false)] public string? billno { get; set; }
+        [Write(false)] public DateTime? billdate { get; set; }
+        [Write(false)] public string? salestype { get; set; }
+        [Write(false)] public string? patientid { get; set; }
+        [Write(false)] public string? patientname { get; set; }
+        [Write(false)] public string? mobileno { get; set; }
+        [Write(false)] public string? address { get; set; }
+        [Write(false)] public string? consultant { get; set; }
     }
 
      public class stock_adjustment_log

@@ -2504,14 +2504,16 @@ namespace medico_backend.InventoryController
 
         // ─── GET ALL — SALES RETURN ────────────────────────────────────────────────────
         [HttpGet("getallsalesreturn")]
-        public async Task<IActionResult> GetAllSalesReturns()
+        public async Task<IActionResult> GetAllSalesReturns(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllSalesReturns(tenantcode);
+                var result = await itemclass.GetAllSalesReturns(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
