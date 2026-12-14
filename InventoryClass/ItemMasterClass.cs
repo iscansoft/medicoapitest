@@ -11505,14 +11505,16 @@ AND COALESCE(billed_status, false) = false",
                                             ELSE COALESCE(sm.netamount,0) END) - {futureDueExpr})";
             string DueExpr = "(COALESCE(sm.netamount,0) - " + PaidExpr + ")";
 
-            string storeJoin = @"
+            const string SmWhBigint = "(CASE WHEN TRIM(COALESCE(sm.warehousecode::text,'')) ~ '^[0-9]+$' THEN TRIM(sm.warehousecode::text)::bigint ELSE NULL END)";
+
+            string storeJoin = $@"
                 LEFT JOIN LATERAL (
                     SELECT wm.warehousecode, wm.warehousename
                       FROM public.warehouse_master wm
                      WHERE wm.tenantcode = sm.tenantcode
                        AND COALESCE(wm.isdeleted, false) = false
                        AND (
-                            (sm.warehousecode IS NOT NULL AND sm.warehousecode > 0 AND wm.warehousecode = sm.warehousecode)
+                            ({SmWhBigint} > 0 AND wm.warehousecode = {SmWhBigint})
                             OR (NULLIF(TRIM(COALESCE(sm.warehousefield,'')), '') IS NOT NULL
                                 AND (wm.warehousecode::text = TRIM(sm.warehousefield) OR LOWER(TRIM(wm.warehousename)) = LOWER(TRIM(sm.warehousefield))))
                        )
@@ -11524,7 +11526,7 @@ AND COALESCE(billed_status, false) = false",
 
             var billRows = (await db.QueryAsync<dynamic>($@"
                 SELECT
-                    COALESCE(wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                    COALESCE(wm.warehousecode, {SmWhBigint}, 0)::bigint AS warehousecode,
                     COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
                     COALESCE(NULLIF(sm.patientid,''), sm.salescode::text) AS visit_key,
                     COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)), 0)::float8 AS gross_amount,
@@ -11549,12 +11551,12 @@ AND COALESCE(billed_status, false) = false",
                    AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
                    AND (@bh IS NULL OR sm.bh_code = @bh)
                    AND (@cnt IS NULL OR sm.cntcode = @cnt)
-                   AND (@wh IS NULL OR COALESCE(wm.warehousecode, sm.warehousecode, 0) = @wh);", p)).ToList();
+                   AND (@wh IS NULL OR COALESCE(wm.warehousecode, {SmWhBigint}, 0) = @wh);", p)).ToList();
 
             var dueRows = hasDueTables
                 ? (await db.QueryAsync<dynamic>($@"
                     SELECT
-                        COALESCE(wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                        COALESCE(wm.warehousecode, {SmWhBigint}, 0)::bigint AS warehousecode,
                         COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
                         UPPER(COALESCE(NULLIF(TRIM(m.paymentmode),''),'CASH')) AS paymode,
                         COALESCE(d.collectedamount, 0)::float8 AS amount
@@ -11567,12 +11569,12 @@ AND COALESCE(billed_status, false) = false",
                        AND sm.billdate < @fromLocal
                        AND (@bh IS NULL OR m.bh_code = @bh)
                        AND (@cnt IS NULL OR m.cntcode = @cnt)
-                       AND (@wh IS NULL OR COALESCE(wm.warehousecode, sm.warehousecode, 0) = @wh);", p)).ToList()
+                       AND (@wh IS NULL OR COALESCE(wm.warehousecode, {SmWhBigint}, 0) = @wh);", p)).ToList()
                 : new List<dynamic>();
 
             var returnRows = (await db.QueryAsync<dynamic>($@"
                 SELECT
-                    COALESCE(r.warehousecode, wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                    COALESCE(r.warehousecode, wm.warehousecode, {SmWhBigint}, 0)::bigint AS warehousecode,
                     COALESCE(NULLIF(TRIM(rwm.warehousename),''), NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
                     UPPER(COALESCE(NULLIF(TRIM(r.paymentmode),''),'CASH')) AS paymode,
                     COALESCE(NULLIF(r.refundamount,0), r.amount, 0)::float8 AS amount
@@ -11587,11 +11589,11 @@ AND COALESCE(billed_status, false) = false",
                    AND r.createddate >= @fromLocal AND r.createddate < @toLocal
                    AND (@bh  IS NULL OR r.bh_code = @bh OR sm.bh_code = @bh)
                    AND (@cnt IS NULL OR r.cntcode = @cnt)
-                   AND (@wh IS NULL OR COALESCE(r.warehousecode, wm.warehousecode, sm.warehousecode, 0) = @wh);", p)).ToList();
+                   AND (@wh IS NULL OR COALESCE(r.warehousecode, wm.warehousecode, {SmWhBigint}, 0) = @wh);", p)).ToList();
 
             var outstandingRows = (await db.QueryAsync<dynamic>($@"
                 SELECT
-                    COALESCE(wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                    COALESCE(wm.warehousecode, {SmWhBigint}, 0)::bigint AS warehousecode,
                     COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
                     COUNT(*)::int AS bill_count,
                     COALESCE(SUM({DueExpr}),0)::float8 AS amount
@@ -11602,7 +11604,7 @@ AND COALESCE(billed_status, false) = false",
                    AND ({OpenStatus} OR {futureDueExpr} > 0.004)
                    AND (@bh IS NULL OR sm.bh_code = @bh)
                    AND sm.billdate < @toLocal
-                   AND (@wh IS NULL OR COALESCE(wm.warehousecode, sm.warehousecode, 0) = @wh)
+                   AND (@wh IS NULL OR COALESCE(wm.warehousecode, {SmWhBigint}, 0) = @wh)
                    AND ({DueExpr}) > 0.05
                  GROUP BY 1, 2;", p)).ToList();
 
