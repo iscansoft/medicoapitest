@@ -395,19 +395,52 @@ namespace medico_backend.Class
                     ip.bedcode, bm.bedname,
                     rm.name AS roomtype_name,
                     wm.name AS ward_name,
-                    fm.name AS floor_name,
-                    c.name AS patient_name, c.mobile, c.gender
+                    fm.name AS floor_name
                 FROM ip_registration ip
                 LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND bm.tenant_code = ip.tenant_code
                 LEFT JOIN public.roomtype_master rm ON rm.rmtcode = ip.rmtcode AND rm.tenant_code = ip.tenant_code
                 LEFT JOIN public.ward_master wm ON wm.wrdcode = ip.wrdcode AND wm.tenant_code = ip.tenant_code
                 LEFT JOIN public.floor_master fm ON fm.flrcode = ip.flrcode AND fm.tenant_code = ip.tenant_code
-                LEFT JOIN customerdb.customer_master c ON c.custid::numeric = ip.custid AND TRIM(c.tenant_code) = TRIM(ip.tenant_code)
                 WHERE ip.isdeleted = false AND ip.ip_status = 'ADMITTED' AND ip.tenant_code = @tenant_code
                 ORDER BY ip.admitdate DESC";
 
-            var res = await db.QueryAsync<dynamic>(sql, new { tenant_code });
-            return res.ToList();
+            var res = (await db.QueryAsync<dynamic>(sql, new { tenant_code })).ToList();
+            if (res.Count == 0) return res;
+
+            var custIds = res.Select(r => (long?)r.custid).Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+            var custMap = new Dictionary<long, (string? patient_name, string? mobile, string? gender)>();
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<(long custid, string? patient_name, string? mobile, string? gender)>(@"
+                    SELECT c.custid::bigint, c.name AS patient_name, c.mobile, c.gender
+                    FROM customer_master c
+                    WHERE c.custid = ANY(@custIds)
+                      AND TRIM(c.tenant_code) = TRIM(@tenant_code)",
+                    new { custIds, tenant_code });
+                foreach (var c in custRows)
+                    custMap[c.custid] = (c.patient_name, c.mobile, c.gender);
+            }
+
+            foreach (var r in res)
+            {
+                var dict = (IDictionary<string, object?>)r;
+                long? cid = dict.TryGetValue("custid", out var v) && v != null ? Convert.ToInt64(v) : null;
+                if (cid.HasValue && custMap.TryGetValue(cid.Value, out var c))
+                {
+                    dict["patient_name"] = c.patient_name;
+                    dict["mobile"] = c.mobile;
+                    dict["gender"] = c.gender;
+                }
+                else
+                {
+                    dict["patient_name"] = null;
+                    dict["mobile"] = null;
+                    dict["gender"] = null;
+                }
+            }
+
+            return res;
         }
 
         // ─────────────────────────────────────────
@@ -637,8 +670,6 @@ namespace medico_backend.Class
         )
         SELECT
             a.ip_id, a.ip_no, a.custid,
-            crm.custcode,
-            c.name AS patient_name, c.mobile, c.gender, c.ageyears, c.isvip,
             a.dcode, dm.name AS doctor_name,
             a.admission_type, a.admission_reason, a.admitdate, a.expected_dischargedate, a.ip_status,
             a.bedcode, bm.bedname,
@@ -655,22 +686,48 @@ namespace medico_backend.Class
         LEFT JOIN public.roomtype_master rt ON rt.rmtcode = a.rmtcode AND rt.tenant_code = a.tenant_code
         LEFT JOIN public.ward_master wm     ON wm.wrdcode = a.wrdcode AND wm.tenant_code = a.tenant_code
         LEFT JOIN public.floor_master fm    ON fm.flrcode = a.flrcode AND fm.tenant_code = a.tenant_code
-        LEFT JOIN customerdb.customer_master c
-               ON c.custid::numeric = a.custid AND TRIM(c.tenant_code) = TRIM(a.tenant_code)
-        LEFT JOIN LATERAL (
-            SELECT r.custcode
-              FROM customerdb.customer_registration_master r
-             WHERE r.custid = c.custid AND TRIM(r.tenant_code) = TRIM(a.tenant_code)
-             ORDER BY r.regid LIMIT 1
-        ) crm ON true
         LEFT JOIN LATERAL (
             SELECT d.name FROM doctor_master d
              WHERE d.dcode = a.dcode AND d.tenant_code = a.tenant_code LIMIT 1
         ) dm ON true
         ORDER BY a.admitdate DESC";
 
-            var res = await db.QueryAsync<ActiveAdmissionListItem>(sql, new { tenant_code });
-            return res.ToList();
+            var res = (await db.QueryAsync<ActiveAdmissionListItem>(sql, new { tenant_code })).ToList();
+            if (res.Count == 0) return res;
+
+            var custIds = res.Select(r => (long)r.custid).Distinct().ToArray();
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<(long custid, string? custcode, string? patient_name, string? mobile, string? gender, int? ageyears, bool? isvip)>(@"
+                    SELECT c.custid::bigint, crm.custcode, c.name AS patient_name, c.mobile, c.gender, c.ageyears, c.isvip
+                    FROM customer_master c
+                    LEFT JOIN LATERAL (
+                        SELECT r.custcode
+                        FROM customer_registration_master r
+                        WHERE r.custid = c.custid AND TRIM(r.tenant_code) = TRIM(@tenant_code)
+                        ORDER BY r.regid LIMIT 1
+                    ) crm ON true
+                    WHERE c.custid = ANY(@custIds)
+                      AND TRIM(c.tenant_code) = TRIM(@tenant_code)",
+                    new { custIds, tenant_code });
+
+                var custMap = custRows.ToDictionary(x => x.custid);
+                foreach (var r in res)
+                {
+                    if (custMap.TryGetValue((long)r.custid, out var c))
+                    {
+                        r.custcode = c.custcode;
+                        r.patient_name = c.patient_name;
+                        r.mobile = c.mobile;
+                        r.gender = c.gender;
+                        r.ageyears = c.ageyears;
+                        r.isvip = c.isvip;
+                    }
+                }
+            }
+
+            return res;
         }
 
         // ─────────────────────────────────────────
@@ -698,14 +755,28 @@ namespace medico_backend.Class
             }
             if (!string.IsNullOrWhiteSpace(search))
             {
-                where += " AND (c.name ILIKE @s OR c.mobile ILIKE @s OR d.ip_no ILIKE @s) ";
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var matchedCustIds = (await custDb.QueryAsync<long>(@"
+                    SELECT c.custid::bigint
+                    FROM customer_master c
+                    WHERE TRIM(c.tenant_code) = TRIM(@t)
+                      AND (c.name ILIKE @s OR c.mobile ILIKE @s)",
+                    new { t = tenant_code, s = $"%{search.Trim()}%" })).ToArray();
+
+                if (matchedCustIds.Length > 0)
+                {
+                    where += " AND (d.ip_no ILIKE @s OR d.custid = ANY(@matchedCustIds)) ";
+                    p.Add("matchedCustIds", matchedCustIds);
+                }
+                else
+                {
+                    where += " AND d.ip_no ILIKE @s ";
+                }
                 p.Add("s", $"%{search.Trim()}%");
             }
 
             string baseJoins = @"
-        FROM ip_registration d
-        LEFT JOIN customerdb.customer_master c
-               ON c.custid::numeric = d.custid AND TRIM(c.tenant_code) = TRIM(d.tenant_code)";
+        FROM ip_registration d";
 
             int total = await db.ExecuteScalarAsync<int>($"SELECT COUNT(*) {baseJoins} {where}", p);
             if (total == 0) return new DischargedAdmissionListResult();
@@ -716,8 +787,6 @@ namespace medico_backend.Class
             var rows = (await db.QueryAsync<DischargedAdmissionListItem>($@"
         SELECT
             d.ip_id, d.ip_no, d.custid,
-            crm.custcode,
-            c.name AS patient_name, c.mobile, c.gender,
             d.dcode, dm.name AS doctor_name,
             d.admitdate, d.dischargedate, d.discharge_type,
             d.bedcode, bm.bedname,
@@ -737,11 +806,6 @@ namespace medico_backend.Class
         LEFT JOIN public.bed_master bm      ON bm.bedcode = d.bedcode AND bm.tenant_code = d.tenant_code
         LEFT JOIN public.roomtype_master rt ON rt.rmtcode = d.rmtcode AND rt.tenant_code = d.tenant_code
         LEFT JOIN public.ward_master wm     ON wm.wrdcode = d.wrdcode AND wm.tenant_code = d.tenant_code
-        LEFT JOIN LATERAL (
-            SELECT r.custcode FROM customerdb.customer_registration_master r
-             WHERE r.custid = c.custid AND TRIM(r.tenant_code) = TRIM(d.tenant_code)
-             ORDER BY r.regid LIMIT 1
-        ) crm ON true
         LEFT JOIN LATERAL (
             SELECT x.name FROM doctor_master x
              WHERE x.dcode = d.dcode AND x.tenant_code = d.tenant_code LIMIT 1
@@ -794,6 +858,39 @@ namespace medico_backend.Class
         {where}
         ORDER BY d.dischargedate DESC NULLS LAST
         LIMIT @lim OFFSET @off", p)).ToList();
+
+            if (rows.Count > 0)
+            {
+                var custIds = rows.Select(r => (long)r.custid).Distinct().ToArray();
+                if (custIds.Length > 0)
+                {
+                    using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                    var custRows = await custDb.QueryAsync<(long custid, string? custcode, string? patient_name, string? mobile, string? gender)>(@"
+                        SELECT c.custid::bigint, crm.custcode, c.name AS patient_name, c.mobile, c.gender
+                        FROM customer_master c
+                        LEFT JOIN LATERAL (
+                            SELECT r.custcode
+                            FROM customer_registration_master r
+                            WHERE r.custid = c.custid AND TRIM(r.tenant_code) = TRIM(@t)
+                            ORDER BY r.regid LIMIT 1
+                        ) crm ON true
+                        WHERE c.custid = ANY(@custIds)
+                          AND TRIM(c.tenant_code) = TRIM(@t)",
+                        new { custIds, t = tenant_code });
+
+                    var custMap = custRows.ToDictionary(x => x.custid);
+                    foreach (var r in rows)
+                    {
+                        if (custMap.TryGetValue((long)r.custid, out var c))
+                        {
+                            r.custcode = c.custcode;
+                            r.patient_name = c.patient_name;
+                            r.mobile = c.mobile;
+                            r.gender = c.gender;
+                        }
+                    }
+                }
+            }
 
             return new DischargedAdmissionListResult { data = rows, totalCount = total };
         }

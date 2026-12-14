@@ -38,6 +38,7 @@ namespace medico_backend.Class
     public class HmsDueCollectionClass
     {
         private readonly string _conn;
+        private readonly string _custConn;
         private readonly ILogger<HmsDueCollectionClass> _logger;
 
         public HmsDueCollectionClass(
@@ -46,6 +47,9 @@ namespace medico_backend.Class
         {
             _conn = cfg.GetConnectionString("conn")
                 ?? throw new InvalidOperationException("Connection string 'conn' not found.");
+            var env = cfg["Environment"] ?? "live";
+            _custConn = cfg[$"Environments:{env}:ConnectionStrings:cust_conn"]
+                        ?? cfg.GetConnectionString("cust_conn")!;
             _logger = logger;
         }
 
@@ -1627,7 +1631,8 @@ LEFT JOIN lab_request_master lrm
     SELECT
         r.receiptguid                                               AS receipt_guid,
         r.receiptsnoprint                                           AS receipt_no,
-        COALESCE(crm.custcode, '')                                  AS patient_id,
+        COALESCE(lrm.custid, r.custid)                              AS custid,
+        ''::text                                                    AS patient_id,
         rd.requestguid                                              AS bill_guid,
         lrm.name                                                    AS patient_name,
         lrm.mobileno,
@@ -1661,9 +1666,6 @@ LEFT JOIN lab_request_master lrm
     LEFT JOIN lab_request_master lrm
            ON lrm.requestguid = rd.requestguid
           AND lrm.tenant_code = rd.tenant_code
-    LEFT JOIN customerdb.customer_registration_master crm
-           ON crm.custid = lrm.custid
-          AND (crm.tenant_code = r.tenant_code OR crm.tenant_code IS NULL)
     LEFT JOIN LATERAL (
         SELECT name FROM doctor_master
          WHERE dcode = lrm.dcode AND tenant_code = lrm.tenant_code
@@ -1679,6 +1681,18 @@ LEFT JOIN lab_request_master lrm
                            AND ct.request_guid = rd.requestguid
     WHERE r.receiptguid = ANY(@rguids)                              -- ← scoped to this page
     ORDER BY r.receiptdate DESC, lrm.name ASC", p)).ToList();
+
+            var custIds = rows
+                .Where(r => r.custid.HasValue && r.custid.Value > 0)
+                .Select(r => (long)r.custid!.Value)
+                .Distinct()
+                .ToArray();
+            var custMap = await FetchCustomersByIdsAsync(custIds, tenantCode);
+            foreach (var r in rows)
+            {
+                if (r.custid.HasValue && custMap.TryGetValue((long)r.custid.Value, out var c) && !string.IsNullOrWhiteSpace(c.custcode))
+                    r.patient_id = c.custcode;
+            }
 
             return (rows, total);
         }
@@ -1942,9 +1956,6 @@ INNER JOIN receipt_details rd
 LEFT JOIN lab_request_master lrm
        ON lrm.requestguid = rd.requestguid
       AND lrm.tenant_code = rm.tenant_code
-LEFT JOIN customerdb.customer_registration_master crm
-       ON crm.custid = lrm.custid
-      AND (crm.tenant_code = rm.tenant_code OR crm.tenant_code IS NULL)
 LEFT JOIN LATERAL (
     SELECT name FROM doctor_master
      WHERE dcode = lrm.dcode AND tenant_code = lrm.tenant_code
@@ -2011,8 +2022,8 @@ LEFT JOIN LATERAL (
        -- Per-bill share of this receipt (NOT the batch total)
        COALESCE(rd.receiptamount, 0) AS amount,
 
-       rm.custid,
-       COALESCE(crm.custcode, '')  AS patient_id,
+       COALESCE(lrm.custid, rm.custid) AS custid,
+       ''::text                    AS patient_id,
        lrm.name                    AS patient_name,
        lrm.mobileno,
        lrm.requestsnoprint         AS bill_no,
@@ -2054,6 +2065,18 @@ LEFT JOIN LATERAL (
    {joins} {where}
    ORDER BY rm.receiptdate DESC, lrm.name ASC
    LIMIT @limit OFFSET @offset", p, commandTimeout: 60)).ToList();
+
+            var custIds = rows
+                .Where(r => r.custid.HasValue && r.custid.Value > 0)
+                .Select(r => (long)r.custid!.Value)
+                .Distinct()
+                .ToArray();
+            var custMap = await FetchCustomersByIdsAsync(custIds, tenantCode);
+            foreach (var r in rows)
+            {
+                if (r.custid.HasValue && custMap.TryGetValue((long)r.custid.Value, out var c) && !string.IsNullOrWhiteSpace(c.custcode))
+                    r.patient_id = c.custcode;
+            }
 
             return (rows, totalCount, new HmsPaidHistorySummary
             {
@@ -2671,9 +2694,9 @@ LEFT JOIN doctor_master dm
     SELECT
         rm.receiptguid                                               AS receipt_guid,
         rm.receiptsnoprint                                           AS receipt_no,
-        rm.custid,
-        COALESCE(crm.custcode, '')                                  AS patient_id,
-        rd.requestguid                                              AS bill_guid,
+        COALESCE(lrm.custid, rm.custid)                              AS custid,
+        ''::text                                                     AS patient_id,
+        rd.requestguid                                               AS bill_guid,
         lrm.name                                                     AS patient_name,
         lrm.mobileno,
         lrm.requestsnoprint                                          AS bill_no,
@@ -2702,9 +2725,6 @@ LEFT JOIN doctor_master dm
           AND COALESCE(rd.deleted, false) = false
     LEFT JOIN lab_request_master lrm
            ON lrm.requestguid = rd.requestguid AND lrm.tenant_code = rd.tenant_code
-    LEFT JOIN customerdb.customer_registration_master crm
-           ON crm.custid = lrm.custid
-          AND (crm.tenant_code = rm.tenant_code OR crm.tenant_code IS NULL)
     LEFT JOIN LATERAL (
         SELECT name FROM doctor_master
          WHERE dcode = lrm.dcode AND tenant_code = lrm.tenant_code
@@ -2720,6 +2740,18 @@ LEFT JOIN doctor_master dm
     LEFT JOIN col_fallback cf ON cf.receipt_guid = rm.receiptguid
     WHERE rm.receiptguid = ANY(@rguids)
     ORDER BY rm.receiptdate DESC", p, commandTimeout: 30)).ToList();
+
+            var custIds = rows
+                .Where(r => r.custid.HasValue && r.custid.Value > 0)
+                .Select(r => (long)r.custid!.Value)
+                .Distinct()
+                .ToArray();
+            var custMap = await FetchCustomersByIdsAsync(custIds, tenantCode);
+            foreach (var r in rows)
+            {
+                if (r.custid.HasValue && custMap.TryGetValue((long)r.custid.Value, out var c) && !string.IsNullOrWhiteSpace(c.custcode))
+                    r.patient_id = c.custcode;
+            }
 
             // ── SUMMARY — scoped to the entire FILTERED id set (not just this page,
             //    and NOT the whole tenant table). Same WHERE as count, just used to
@@ -3189,12 +3221,13 @@ LEFT JOIN doctor_master dm
                 string mobileNo = req.mobile_no ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(patientName) || string.IsNullOrWhiteSpace(mobileNo))
                 {
-                    var pat = await db.QueryFirstOrDefaultAsync<dynamic>(
+                    using IDbConnection custDb = new NpgsqlConnection(_custConn);
+                    var pat = await custDb.QueryFirstOrDefaultAsync<dynamic>(
                         @"SELECT COALESCE(NULLIF(TRIM(CONCAT(initial, ' ', name)), ''), name) AS pname,
                                  COALESCE(mobile, phone, '') AS mob
-                          FROM customerdb.customer_master
+                          FROM customer_master
                           WHERE custid = @c LIMIT 1",
-                        new { c = req.custid }, tx);
+                        new { c = req.custid });
 
                     if (pat != null)
                     {
@@ -3658,11 +3691,12 @@ LEFT JOIN doctor_master dm
                     }
                     if (string.IsNullOrWhiteSpace(patientName))
                     {
-                        var cmPat = await db.QueryFirstOrDefaultAsync<dynamic>(
+                        using IDbConnection custDb = new NpgsqlConnection(_custConn);
+                        var cmPat = await custDb.QueryFirstOrDefaultAsync<dynamic>(
                             @"SELECT COALESCE(NULLIF(TRIM(CONCAT(initial, ' ', name)), ''), name) AS pname,
                                      COALESCE(mobile, phone, '') AS mob
-                              FROM customerdb.customer_master WHERE custid = @c LIMIT 1",
-                            new { c = req.custid }, tx);
+                              FROM customer_master WHERE custid = @c LIMIT 1",
+                            new { c = req.custid });
                         if (cmPat != null)
                         {
                             if (string.IsNullOrWhiteSpace(patientName)) patientName = cmPat.pname ?? "";
@@ -3943,6 +3977,68 @@ LEFT JOIN doctor_master dm
         }
 
                 // 5. List of patients who have deposited advance
+        private async Task<Dictionary<long, (string custcode, string name, string mobile, string gender, string age)>>
+            FetchCustomersByIdsAsync(long[] custIds, string tenantCode)
+        {
+            var map = new Dictionary<long, (string custcode, string name, string mobile, string gender, string age)>();
+            if (custIds.Length == 0) return map;
+
+            using IDbConnection custDb = new NpgsqlConnection(_custConn);
+            var rows = await custDb.QueryAsync<dynamic>(@"
+                SELECT
+                    c.custid,
+                    COALESCE(NULLIF(crm.custcode, ''), NULLIF(c.custcode, ''), '') AS custcode,
+                    COALESCE(NULLIF(TRIM(CONCAT(c.initial, ' ', c.name)), ''), NULLIF(c.name, ''), '') AS name,
+                    COALESCE(NULLIF(c.mobile, ''), NULLIF(c.phone, ''), '') AS mobile,
+                    COALESCE(c.gender, '') AS gender,
+                    COALESCE(NULLIF(c.ageyears::text, ''), '0') AS age
+                FROM customer_master c
+                LEFT JOIN LATERAL (
+                    SELECT r.custcode
+                    FROM customer_registration_master r
+                    WHERE r.custid = c.custid
+                      AND r.tenant_code = @tenantCode
+                    ORDER BY r.regid
+                    LIMIT 1
+                ) crm ON true
+                WHERE c.custid = ANY(@custIds);",
+                new { custIds, tenantCode });
+
+            foreach (var r in rows)
+            {
+                long id = (long)Convert.ToDecimal(r.custid);
+                if (!map.ContainsKey(id))
+                {
+                    map[id] = (
+                        (string)(r.custcode ?? ""),
+                        (string)(r.name ?? ""),
+                        (string)(r.mobile ?? ""),
+                        (string)(r.gender ?? ""),
+                        (string)(r.age ?? "0")
+                    );
+                }
+            }
+            return map;
+        }
+
+        private async Task<long[]> SearchCustomerIdsAsync(string searchTerm, string tenantCode)
+        {
+            using IDbConnection custDb = new NpgsqlConnection(_custConn);
+            var ids = await custDb.QueryAsync<long>(@"
+                SELECT DISTINCT c.custid::bigint
+                FROM customer_master c
+                LEFT JOIN customer_registration_master r
+                       ON r.custid = c.custid AND r.tenant_code = @tenantCode
+                WHERE c.name ILIKE @s
+                   OR c.custcode ILIKE @s
+                   OR r.custcode ILIKE @s
+                   OR c.mobile ILIKE @s
+                   OR c.phone ILIKE @s
+                LIMIT 500;",
+                new { s = $"%{searchTerm}%", tenantCode });
+            return ids.ToArray();
+        }
+
         public async Task<(List<HmsPatientAdvanceDepositRow> data, int totalCount, HmsPatientAdvanceDepositSummary summary)>
             GetPatientAdvanceDeposits(HmsPatientAdvanceDepositFilterRequest filter, string tenantCode)
         {
@@ -3988,12 +4084,15 @@ LEFT JOIN doctor_master dm
 
             if (!string.IsNullOrWhiteSpace(filter.search))
             {
-                outerWhere += @" AND (patient_name ILIKE @s 
-                                 OR custcode ILIKE @s 
-                                 OR mobile_no ILIKE @s 
+                string term = filter.search.Trim();
+                long[] matchedCustIds = await SearchCustomerIdsAsync(term, tenantCode);
+                p.Add("s", $"%{term}%");
+                p.Add("matchedCustIds", matchedCustIds);
+                outerWhere += @" AND (patient_name ILIKE @s
+                                 OR mobile_no ILIKE @s
                                  OR custid::text ILIKE @s
-                                 OR last_receipt_no ILIKE @s) ";
-                p.Add("s", $"%{filter.search.Trim()}%");
+                                 OR last_receipt_no ILIKE @s
+                                 OR custid = ANY(@matchedCustIds)) ";
             }
 
             string sqlCte = $@"
@@ -4025,11 +4124,11 @@ LEFT JOIN doctor_master dm
                 pat_agg AS (
                     SELECT
                         b.custid,
-                        COALESCE(cm.custcode, '') AS custcode,
-                        COALESCE(NULLIF(TRIM(CONCAT(cm.initial, ' ', cm.name)), ''), NULLIF(cm.name, ''), lrm.name, 'Patient #' || b.custid::text) AS patient_name,
-                        COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), lrm.mobileno, '') AS mobile_no,
-                        COALESCE(cm.gender, lrm.gender, '') AS gender,
-                        COALESCE(NULLIF(cm.ageyears::text, ''), '0') AS age,
+                        ''::text AS custcode,
+                        COALESCE(lrm.name, 'Patient #' || b.custid::text) AS patient_name,
+                        COALESCE(lrm.mobileno, '') AS mobile_no,
+                        COALESCE(lrm.gender, '') AS gender,
+                        '0'::text AS age,
                         ROUND(b.total_deposited::numeric, 2) AS total_deposited,
                         ROUND(b.total_used::numeric, 2) AS total_used,
                         ROUND(b.total_refunded::numeric, 2) AS total_refunded,
@@ -4040,8 +4139,6 @@ LEFT JOIN doctor_master dm
                         last_rcp.receiptsnoprint AS last_receipt_no,
                         CASE WHEN (b.total_deposited - b.total_used - b.total_refunded) > 0.05 THEN 'HAS_BALANCE' ELSE 'EXHAUSTED' END AS status
                     FROM base_adv b
-                    LEFT JOIN customerdb.customer_master cm 
-                           ON cm.custid = b.custid
                     LEFT JOIN LATERAL (
                         SELECT l.name, l.mobileno, l.gender
                           FROM lab_request_master l
@@ -4085,6 +4182,20 @@ LEFT JOIN doctor_master dm
                    {outerWhere}
                    ORDER BY last_deposit_date DESC
                    LIMIT @lim OFFSET @off", p)).ToList();
+
+            var custIds = rows.Where(r => r.custid > 0).Select(r => (long)r.custid).Distinct().ToArray();
+            var custMap = await FetchCustomersByIdsAsync(custIds, tenantCode);
+            foreach (var r in rows)
+            {
+                if (custMap.TryGetValue((long)r.custid, out var c))
+                {
+                    if (!string.IsNullOrWhiteSpace(c.custcode)) r.custcode = c.custcode;
+                    if (!string.IsNullOrWhiteSpace(c.name)) r.patient_name = c.name;
+                    if (!string.IsNullOrWhiteSpace(c.mobile)) r.mobile_no = c.mobile;
+                    if (!string.IsNullOrWhiteSpace(c.gender)) r.gender = c.gender;
+                    if (!string.IsNullOrWhiteSpace(c.age) && c.age != "0") r.age = c.age;
+                }
+            }
 
             return (rows, totalCount, summary);
         }
@@ -4132,20 +4243,19 @@ LEFT JOIN doctor_master dm
             }
             if (!string.IsNullOrWhiteSpace(filter.search))
             {
+                string term = filter.search.Trim();
+                long[] matchedCustIds = await SearchCustomerIdsAsync(term, tenantCode);
+                p.Add("s", $"%{term}%");
+                p.Add("matchedCustIds", matchedCustIds);
                 where += @" AND (rm.receiptsnoprint ILIKE @s
-                             OR cm.name ILIKE @s
-                             OR cm.custcode ILIKE @s
-                             OR cm.mobile ILIKE @s
                              OR lrm.name ILIKE @s
                              OR lrm.mobileno ILIKE @s
-                             OR rm.custid::text ILIKE @s) ";
-                p.Add("s", $"%{filter.search.Trim()}%");
+                             OR rm.custid::text ILIKE @s
+                             OR rm.custid = ANY(@matchedCustIds)) ";
             }
 
             string sqlJoins = @"
                 FROM receipt_master rm
-                LEFT JOIN customerdb.customer_master cm 
-                       ON cm.custid = rm.custid
                 LEFT JOIN LATERAL (
                     SELECT l.name, l.mobileno
                       FROM lab_request_master l
@@ -4183,9 +4293,9 @@ LEFT JOIN doctor_master dm
                      rm.receiptbarcode,
                      rm.receiptdate,
                      rm.custid,
-                     COALESCE(cm.custcode, '') AS custcode,
-                     COALESCE(NULLIF(TRIM(CONCAT(cm.initial, ' ', cm.name)), ''), NULLIF(cm.name, ''), lrm.name, 'Patient #' || rm.custid::text) AS patient_name,
-                     COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), lrm.mobileno, '') AS mobile_no,
+                     ''::text AS custcode,
+                     COALESCE(lrm.name, 'Patient #' || rm.custid::text) AS patient_name,
+                     COALESCE(lrm.mobileno, '') AS mobile_no,
                      COALESCE(rm.amountpaid, 0)::numeric AS refund_amount,
                      rm.usercode,
                      COALESCE(um.name, 'User #' || rm.usercode::text) AS entered_by,
@@ -4198,6 +4308,18 @@ LEFT JOIN doctor_master dm
                    {where}
                    ORDER BY rm.receiptdate DESC
                    LIMIT @lim OFFSET @off", p)).ToList();
+
+            var custIds = rows.Where(r => r.custid > 0).Select(r => (long)r.custid).Distinct().ToArray();
+            var custMap = await FetchCustomersByIdsAsync(custIds, tenantCode);
+            foreach (var r in rows)
+            {
+                if (custMap.TryGetValue((long)r.custid, out var c))
+                {
+                    if (!string.IsNullOrWhiteSpace(c.custcode)) r.custcode = c.custcode;
+                    if (!string.IsNullOrWhiteSpace(c.name)) r.patient_name = c.name;
+                    if (!string.IsNullOrWhiteSpace(c.mobile)) r.mobile_no = c.mobile;
+                }
+            }
 
             return (rows, totalCount, summary);
         }

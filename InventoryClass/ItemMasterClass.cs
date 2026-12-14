@@ -11443,5 +11443,279 @@ AND COALESCE(billed_status, false) = false",
         }
 
         private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+        public async Task<object> GetPharmacyAccountSummary(
+            string tenantcode, DateTime fromdate, DateTime todate,
+            int? bhcode = null, decimal? cntcode = null, long? warehousecode = null)
+        {
+            DateTime fromLocal = fromdate.Date;
+            DateTime toLocal = todate.Date.AddDays(1);
+            int? bh = (bhcode.HasValue && bhcode.Value > 0) ? bhcode.Value : null;
+            decimal? cnt = (cntcode.HasValue && cntcode.Value > 0) ? cntcode.Value : null;
+            long? wh = (warehousecode.HasValue && warehousecode.Value > 0) ? warehousecode.Value : null;
+
+            using var db = new NpgsqlConnection(con);
+            await db.OpenAsync();
+
+            var pmMap = new Dictionary<int, string>();
+            try
+            {
+                using var mainDb = new NpgsqlConnection(_hmsCon);
+                var pms = await mainDb.QueryAsync<(int pmcode, string name)>(@"
+                    SELECT pmcode::int AS pmcode, UPPER(TRIM(name)) AS name
+                      FROM public.paymode_master
+                     WHERE (tenant_code = @t OR tenant_code IS NULL OR tenant_code IN ('0',''))
+                       AND COALESCE(deleted, false) = false
+                       AND NULLIF(TRIM(name), '') IS NOT NULL;",
+                    new { t = tenantcode });
+                foreach (var pm in pms)
+                    pmMap[pm.pmcode] = pm.name;
+            }
+            catch { }
+
+            string ResolvePm(string? codeOrName, string fallback)
+            {
+                if (string.IsNullOrWhiteSpace(codeOrName)) return fallback;
+                string s = codeOrName.Trim().ToUpperInvariant();
+                if (int.TryParse(s, out int pmCode))
+                    return pmCode > 0 && pmMap.TryGetValue(pmCode, out var n) && !string.IsNullOrWhiteSpace(n) ? n : fallback;
+                return s;
+            }
+
+            bool hasDueTables = await db.ExecuteScalarAsync<bool>(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='due_collection_detail') " +
+                "AND EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='due_collection_master')");
+
+            string futureDueJoin = hasDueTables
+                ? @"LEFT JOIN (
+                        SELECT d.salescode, SUM(d.collectedamount) AS future_due
+                          FROM public.due_collection_detail d
+                          JOIN public.due_collection_master m ON m.duecollectioncode = d.duecollectioncode
+                         WHERE COALESCE(m.deleted,false) = false
+                           AND m.tenantcode = @t
+                           AND m.requestdate >= @toLocal
+                         GROUP BY d.salescode
+                    ) fd ON fd.salescode = sm.salescode"
+                : "";
+            string futureDueExpr = hasDueTables ? "COALESCE(fd.future_due, 0)" : "0";
+
+            const string OpenStatus = "UPPER(COALESCE(sm.paymentstatus,'')) IN ('DUE','PARTIAL','PENDING','UNPAID','CREDIT')";
+            string PaidExpr = $@"GREATEST(0, (CASE WHEN {OpenStatus}
+                                            THEN LEAST(COALESCE(sm.netamount,0), COALESCE(sm.collectedamount,0) + COALESCE(sm.paidviarecipt,0))
+                                            ELSE COALESCE(sm.netamount,0) END) - {futureDueExpr})";
+            string DueExpr = "(COALESCE(sm.netamount,0) - " + PaidExpr + ")";
+
+            string storeJoin = @"
+                LEFT JOIN LATERAL (
+                    SELECT wm.warehousecode, wm.warehousename
+                      FROM public.warehouse_master wm
+                     WHERE wm.tenantcode = sm.tenantcode
+                       AND COALESCE(wm.isdeleted, false) = false
+                       AND (
+                            (sm.warehousecode IS NOT NULL AND sm.warehousecode > 0 AND wm.warehousecode = sm.warehousecode)
+                            OR (NULLIF(TRIM(COALESCE(sm.warehousefield,'')), '') IS NOT NULL
+                                AND (wm.warehousecode::text = TRIM(sm.warehousefield) OR LOWER(TRIM(wm.warehousename)) = LOWER(TRIM(sm.warehousefield))))
+                       )
+                     ORDER BY wm.warehousecode
+                     LIMIT 1
+                ) wm ON true";
+
+            var p = new { t = tenantcode, fromLocal, toLocal, bh, cnt, wh };
+
+            var billRows = (await db.QueryAsync<dynamic>($@"
+                SELECT
+                    COALESCE(wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                    COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
+                    COALESCE(NULLIF(sm.patientid,''), sm.salescode::text) AS visit_key,
+                    COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)), 0)::float8 AS gross_amount,
+                    ABS(COALESCE(sm.discountamount,0))::float8 AS discount_amount,
+                    COALESCE(sm.roundoff,0)::float8 AS roundoff,
+                    COALESCE(sm.netamount,0)::float8 AS net_amount,
+                    ({PaidExpr})::float8 AS paid_amt,
+                    ({DueExpr})::float8 AS due_amt,
+                    CASE WHEN UPPER(COALESCE(sm.paymentmode,'')) IN ('','CREDIT','DUE') THEN 'CASH'
+                         ELSE UPPER(TRIM(sm.paymentmode)) END AS raw_paymode,
+                    COALESCE(sm.pmc1::text,'') AS pmc1,
+                    COALESCE(sm.pmc2::text,'') AS pmc2,
+                    COALESCE(sm.pmc3::text,'') AS pmc3,
+                    COALESCE(sm.pmc1_amount,0)::float8 AS pmc1_amt,
+                    COALESCE(sm.pmc2_amount,0)::float8 AS pmc2_amt,
+                    COALESCE(sm.pmc3_amount,0)::float8 AS pmc3_amt
+                  FROM public.sales_master sm
+                  {futureDueJoin}
+                  {storeJoin}
+                 WHERE COALESCE(sm.deleted,false) = false
+                   AND sm.tenantcode = @t
+                   AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
+                   AND (@bh IS NULL OR sm.bh_code = @bh)
+                   AND (@cnt IS NULL OR sm.cntcode = @cnt)
+                   AND (@wh IS NULL OR COALESCE(wm.warehousecode, sm.warehousecode, 0) = @wh);", p)).ToList();
+
+            var dueRows = hasDueTables
+                ? (await db.QueryAsync<dynamic>($@"
+                    SELECT
+                        COALESCE(wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                        COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
+                        UPPER(COALESCE(NULLIF(TRIM(m.paymentmode),''),'CASH')) AS paymode,
+                        COALESCE(d.collectedamount, 0)::float8 AS amount
+                      FROM public.due_collection_detail d
+                      JOIN public.due_collection_master m ON m.duecollectioncode = d.duecollectioncode
+                      JOIN public.sales_master sm ON sm.salescode = d.salescode AND sm.tenantcode = d.tenantcode
+                      {storeJoin}
+                     WHERE COALESCE(m.deleted,false) = false AND m.tenantcode = @t
+                       AND m.requestdate >= @fromLocal AND m.requestdate < @toLocal
+                       AND sm.billdate < @fromLocal
+                       AND (@bh IS NULL OR m.bh_code = @bh)
+                       AND (@cnt IS NULL OR m.cntcode = @cnt)
+                       AND (@wh IS NULL OR COALESCE(wm.warehousecode, sm.warehousecode, 0) = @wh);", p)).ToList()
+                : new List<dynamic>();
+
+            var returnRows = (await db.QueryAsync<dynamic>($@"
+                SELECT
+                    COALESCE(r.warehousecode, wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                    COALESCE(NULLIF(TRIM(rwm.warehousename),''), NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
+                    UPPER(COALESCE(NULLIF(TRIM(r.paymentmode),''),'CASH')) AS paymode,
+                    COALESCE(NULLIF(r.refundamount,0), r.amount, 0)::float8 AS amount
+                  FROM public.sales_return_master r
+                  LEFT JOIN public.sales_master sm ON sm.salescode = r.salescode AND sm.tenantcode = r.tenantcode
+                  {storeJoin}
+                  LEFT JOIN public.warehouse_master rwm
+                         ON rwm.warehousecode = r.warehousecode
+                        AND rwm.tenantcode = r.tenantcode
+                        AND COALESCE(rwm.isdeleted, false) = false
+                 WHERE COALESCE(r.deleted,false) = false AND r.tenantcode = @t
+                   AND r.createddate >= @fromLocal AND r.createddate < @toLocal
+                   AND (@bh  IS NULL OR r.bh_code = @bh OR sm.bh_code = @bh)
+                   AND (@cnt IS NULL OR r.cntcode = @cnt)
+                   AND (@wh IS NULL OR COALESCE(r.warehousecode, wm.warehousecode, sm.warehousecode, 0) = @wh);", p)).ToList();
+
+            var outstandingRows = (await db.QueryAsync<dynamic>($@"
+                SELECT
+                    COALESCE(wm.warehousecode, sm.warehousecode, 0)::bigint AS warehousecode,
+                    COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
+                    COUNT(*)::int AS bill_count,
+                    COALESCE(SUM({DueExpr}),0)::float8 AS amount
+                  FROM public.sales_master sm
+                  {futureDueJoin}
+                  {storeJoin}
+                 WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
+                   AND ({OpenStatus} OR {futureDueExpr} > 0.004)
+                   AND (@bh IS NULL OR sm.bh_code = @bh)
+                   AND sm.billdate < @toLocal
+                   AND (@wh IS NULL OR COALESCE(wm.warehousecode, sm.warehousecode, 0) = @wh)
+                   AND ({DueExpr}) > 0.05
+                 GROUP BY 1, 2;", p)).ToList();
+
+            static double Rnd(double v) => Math.Round(v, 2);
+
+            var allStoreKeys = billRows.Select(r => ((long)r.warehousecode, (string)r.warehousename))
+                .Concat(dueRows.Select(r => ((long)r.warehousecode, (string)r.warehousename)))
+                .Concat(returnRows.Select(r => ((long)r.warehousecode, (string)r.warehousename)))
+                .Concat(outstandingRows.Select(r => ((long)r.warehousecode, (string)r.warehousename)))
+                .GroupBy(k => k.Item1)
+                .Select(g => g.First())
+                .OrderBy(k => k.Item1)
+                .ToList();
+
+            List<object> BuildPaymodes(IEnumerable<dynamic> sBills, IEnumerable<dynamic> sDues)
+            {
+                var map = new Dictionary<string, (double amt, int cnt)>(StringComparer.OrdinalIgnoreCase);
+                void Add(string pm, double amt, int cntInc)
+                {
+                    if (amt <= 0.004) return;
+                    map[pm] = map.TryGetValue(pm, out var cur) ? (cur.amt + amt, cur.cnt + cntInc) : (amt, cntInc);
+                }
+
+                foreach (var r in sBills)
+                {
+                    string raw = (string)r.raw_paymode;
+                    double paid = (double)r.paid_amt;
+                    if (paid <= 0.004) continue;
+                    string pmc1 = (string)(r.pmc1 ?? ""), pmc2 = (string)(r.pmc2 ?? ""), pmc3 = (string)(r.pmc3 ?? "");
+                    double a1 = (double)r.pmc1_amt, a2 = (double)r.pmc2_amt, a3 = (double)r.pmc3_amt;
+                    double pmcSum = a1 + a2 + a3;
+                    int activeModes = (a1 > 0.004 ? 1 : 0) + (a2 > 0.004 ? 1 : 0) + (a3 > 0.004 ? 1 : 0);
+
+                    if ((raw == "MIXED" || activeModes > 1) && pmcSum > 0.004)
+                    {
+                        if (a1 > 0.004) Add(ResolvePm(pmc1, "CASH"), paid * (a1 / pmcSum), 1);
+                        if (a2 > 0.004) Add(ResolvePm(pmc2, "CARD"), paid * (a2 / pmcSum), 1);
+                        if (a3 > 0.004) Add(ResolvePm(pmc3, "UPI"), paid * (a3 / pmcSum), 1);
+                    }
+                    else if (pmcSum > 0.004 && activeModes == 1)
+                    {
+                        if (a1 > 0.004) Add(ResolvePm(pmc1, raw), paid, 1);
+                        else if (a2 > 0.004) Add(ResolvePm(pmc2, raw), paid, 1);
+                        else Add(ResolvePm(pmc3, raw), paid, 1);
+                    }
+                    else
+                    {
+                        Add(raw, paid, 1);
+                    }
+                }
+
+                foreach (var d in sDues)
+                    Add((string)d.paymode, (double)d.amount, 1);
+
+                return map
+                    .Select(kv => (object)new { paymode = kv.Key, amount = Rnd(kv.Value.amt), bill_count = kv.Value.cnt })
+                    .OrderByDescending(x => ((dynamic)x).amount)
+                    .ToList();
+            }
+
+            var storeWise = new List<object>();
+            foreach (var (whId, whName) in allStoreKeys)
+            {
+                var sb = billRows.Where(r => (long)r.warehousecode == whId).ToList();
+                var sd = dueRows.Where(r => (long)r.warehousecode == whId).ToList();
+                var sr = returnRows.Where(r => (long)r.warehousecode == whId).ToList();
+                var so = outstandingRows.Where(r => (long)r.warehousecode == whId).ToList();
+
+                double collected = Rnd(sb.Sum(x => (double)x.paid_amt));
+                double dueCol = Rnd(sd.Sum(x => (double)x.amount));
+                storeWise.Add(new
+                {
+                    warehousecode = whId,
+                    warehousename = whName,
+                    visit_count = sb.Select(x => (string)x.visit_key).Distinct().Count(),
+                    bill_count = sb.Count,
+                    gross_amount = Rnd(sb.Sum(x => (double)x.gross_amount)),
+                    discount_amount = Rnd(sb.Sum(x => (double)x.discount_amount)),
+                    roundoff = Rnd(sb.Sum(x => (double)x.roundoff)),
+                    net_amount = Rnd(sb.Sum(x => (double)x.net_amount)),
+                    collected_amount = collected,
+                    due_collected = dueCol,
+                    total_collected = Rnd(collected + dueCol),
+                    sales_return = Rnd(sr.Sum(x => (double)x.amount)),
+                    due_amount = Rnd(sb.Sum(x => (double)x.due_amt)),
+                    outstanding_due_overall = Rnd(so.Sum(x => (double)x.amount)),
+                    paymodes = BuildPaymodes(sb, sd)
+                });
+            }
+
+            double totalCollected = Rnd(billRows.Sum(x => (double)x.paid_amt));
+            double totalDueCol = Rnd(dueRows.Sum(x => (double)x.amount));
+
+            return new
+            {
+                dept = "PHARMACY",
+                fromdate = fromLocal,
+                todate = todate.Date,
+                visit_count = billRows.Select(x => (string)x.visit_key).Distinct().Count(),
+                bill_count = billRows.Count,
+                gross_amount = Rnd(billRows.Sum(x => (double)x.gross_amount)),
+                discount_amount = Rnd(billRows.Sum(x => (double)x.discount_amount)),
+                roundoff = Rnd(billRows.Sum(x => (double)x.roundoff)),
+                net_amount = Rnd(billRows.Sum(x => (double)x.net_amount)),
+                collected_amount = totalCollected,
+                due_collected = totalDueCol,
+                total_collected = Rnd(totalCollected + totalDueCol),
+                sales_return = Rnd(returnRows.Sum(x => (double)x.amount)),
+                due_amount = Rnd(billRows.Sum(x => (double)x.due_amt)),
+                outstanding_due_overall = Rnd(outstandingRows.Sum(x => (double)x.amount)),
+                paymodes = BuildPaymodes(billRows, dueRows),
+                store_wise = storeWise
+            };
+        }
     }
 }

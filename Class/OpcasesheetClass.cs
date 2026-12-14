@@ -12,12 +12,15 @@ namespace medico_backend.Class
     public class NewOPCaseSheetClass
     {
         private readonly string _db_conn;
+        private readonly string _cust_conn;
         private readonly UnbilledChargesClass _unbilledCls;
         private readonly ItemMasterClass _itemMasterCls;
 
         public NewOPCaseSheetClass(IConfiguration configuration, UnbilledChargesClass unbilledCls, ItemMasterClass itemMasterCls)
         {
             _db_conn = configuration.GetConnectionString("conn")!;
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
             _unbilledCls = unbilledCls;
             _itemMasterCls = itemMasterCls;
         }
@@ -1168,11 +1171,8 @@ namespace medico_backend.Class
                 s.referred_to_visiting_doctor,
                 s.referred_to_operation, 
                 s.tenant_code, s.isdeleted, s.created_at, s.updated_at,
-                c.name AS patient_name,
-                c.mobile,
                 d.name AS doctor_name
             FROM   op_case_sheet s
-            LEFT JOIN customerdb.customer_master c ON c.custid = s.custid
             LEFT JOIN doctor_master d ON d.dcode = s.dcode AND d.tenant_code = s.tenant_code
             WHERE  s.custid      = @custid
             AND    s.tenant_code = @tenant_code
@@ -1352,6 +1352,22 @@ namespace medico_backend.Class
             {
                 using IDbConnection db = new NpgsqlConnection(_db_conn);
 
+                long[] matchedCustIds = Array.Empty<long>();
+                bool hasSearch = !string.IsNullOrWhiteSpace(search);
+                if (hasSearch)
+                {
+                    using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                    matchedCustIds = (await custDb.QueryAsync<long>(@"
+                        SELECT DISTINCT cm.custid::bigint
+                        FROM customer_master cm
+                        LEFT JOIN customer_registration_master crm
+                            ON crm.custid = cm.custid AND crm.tenant_code = @tenant_code
+                        WHERE cm.name ILIKE @like
+                           OR cm.mobile ILIKE @like
+                           OR crm.custcode ILIKE @like",
+                        new { tenant_code, like = $"%{search}%" })).ToArray();
+                }
+
                 string sql = @"
         SELECT
     im.inv_id,
@@ -1361,9 +1377,6 @@ namespace medico_backend.Class
     cs.sheet_status,
 
     im.custid,
-    cm.name AS patient_name,
-    cm.mobile,
-    crm.custcode,
 
     im.dcode,
     dm.name,
@@ -1378,13 +1391,6 @@ FROM op_investigation_master im
 INNER JOIN op_case_sheet cs
     ON cs.sheet_id = im.sheet_id
 
-INNER JOIN customerdb.customer_master cm
-    ON cm.custid = im.custid
-
-LEFT JOIN customerdb.customer_registration_master crm
-    ON crm.custid = cm.custid
-   AND crm.tenant_code = im.tenant_code
-
 LEFT JOIN doctor_master dm
     ON dm.dcode = im.dcode
    AND dm.tenant_code = im.tenant_code
@@ -1397,9 +1403,7 @@ WHERE im.tenant_code = @tenant_code
   AND im.isdeleted = false
   AND (
         @search = ''
-        OR cm.name ILIKE @like
-        OR cm.mobile ILIKE @like
-        OR crm.custcode ILIKE @like
+        OR im.custid = ANY(@matchedCustIds)
         OR dm.name ILIKE @like
         OR im.inv_code ILIKE @like
       )
@@ -1411,9 +1415,6 @@ GROUP BY
     im.status,
     cs.sheet_status,
     im.custid,
-    cm.name,
-    cm.mobile,
-    crm.custcode,
     im.dcode,
     dm.name,
     im.op_id,
@@ -1421,12 +1422,51 @@ GROUP BY
 
 ORDER BY im.created_at DESC;";
 
-                return await db.QueryAsync(sql, new
+                var rows = (await db.QueryAsync(sql, new
                 {
                     tenant_code,
                     search = search ?? "",
-                    like = $"%{search}%"
-                });
+                    like = $"%{search}%",
+                    matchedCustIds
+                })).ToList();
+
+                if (rows.Count == 0) return rows;
+
+                var custIds = rows.Select(r => (long?)r.custid).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray();
+                var custMap = new Dictionary<long, (string? patient_name, string? mobile, string? custcode)>();
+                if (custIds.Length > 0)
+                {
+                    using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                    var custRows = await custDb.QueryAsync<(long custid, string? patient_name, string? mobile, string? custcode)>(@"
+                        SELECT cm.custid::bigint, cm.name AS patient_name, cm.mobile, crm.custcode
+                        FROM customer_master cm
+                        LEFT JOIN LATERAL (
+                            SELECT r.custcode
+                            FROM customer_registration_master r
+                            WHERE r.custid = cm.custid AND r.tenant_code = @tenant_code
+                            ORDER BY r.regid LIMIT 1
+                        ) crm ON true
+                        WHERE cm.custid = ANY(@custIds)",
+                        new { custIds, tenant_code });
+                    foreach (var c in custRows)
+                        custMap[c.custid] = (c.patient_name, c.mobile, c.custcode);
+                }
+
+                var result = new List<dynamic>();
+                foreach (var r in rows)
+                {
+                    var dict = (IDictionary<string, object?>)r;
+                    long? cid = dict.TryGetValue("custid", out var v) && v != null ? Convert.ToInt64(v) : null;
+                    if (cid.HasValue && custMap.TryGetValue(cid.Value, out var c))
+                    {
+                        dict["patient_name"] = c.patient_name;
+                        dict["mobile"] = c.mobile;
+                        dict["custcode"] = c.custcode;
+                        result.Add(r);
+                    }
+                }
+
+                return result;
             }
             catch (Exception ex)
             {

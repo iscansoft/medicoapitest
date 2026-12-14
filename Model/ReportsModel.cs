@@ -3512,4 +3512,106 @@ namespace medico_backend.Model
         public decimal net_advance { get; set; }
     }
 
+    // ========================================================================
+    // CONSOLIDATED DEPARTMENT & GROUP DATE-WISE SUMMARY REPORT MODELS
+    // ========================================================================
+    public class ConsolidatedDepartmentDateRowDto
+    {
+        public DateTime date { get; set; }
+        public string date_label { get; set; } = string.Empty;
+        public int bill_count { get; set; }
+        public string bill_no_from { get; set; } = string.Empty;
+        public string bill_no_to { get; set; } = string.Empty;
+        public decimal gross_amount { get; set; }
+        public decimal discount_amount { get; set; }
+        public decimal net_amount { get; set; }
+        public decimal collected_amount { get; set; }
+        public decimal old_due_collected { get; set; }
+        public decimal balance_amount { get; set; }
+        public decimal total_collection { get; set; }
+        public Dictionary<string, decimal> paymode_amounts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public class ConsolidatedDepartmentSectionDto
+    {
+        public decimal dptcode { get; set; }
+        public string department_name { get; set; } = string.Empty;
+        public decimal gcode { get; set; }
+        public string group_name { get; set; } = string.Empty;
+        public List<ConsolidatedDepartmentDateRowDto> rows { get; set; } = new();
+
+        public int total_bill_count { get; set; }
+        public decimal total_gross { get; set; }
+        public decimal total_discount { get; set; }
+        public decimal total_net { get; set; }
+        public decimal total_collected { get; set; }
+        public decimal total_old_due { get; set; }
+        public decimal total_balance { get; set; }
+        public decimal total_collection { get; set; }
+        public Dictionary<string, decimal> paymode_totals { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public class ConsolidatedDepartmentReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public string? department_filter_name { get; set; }
+        public string? group_filter_name { get; set; }
+
+        public List<string> paymode_columns { get; set; } = new();
+        public List<ConsolidatedDepartmentSectionDto> sections { get; set; } = new();
+
+        public int grand_bill_count { get; set; }
+        public decimal grand_gross { get; set; }
+        public decimal grand_discount { get; set; }
+        public decimal grand_net { get; set; }
+        public decimal grand_collected { get; set; }
+        public decimal grand_old_due { get; set; }
+        public decimal grand_balance { get; set; }
+        public decimal grand_total_collection { get; set; }
+        public Dictionary<string, decimal> grand_paymode_totals { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    // ========================================================================
+    // CONSOLIDATED ADVANCE SUMMARY REPORT MODELS (ONE LINE PER DATE)
+    // ========================================================================
+    public class ConsolidatedAdvanceSummaryDateRowDto
+    {
+        public DateTime date { get; set; }
+        public string date_label { get; set; } = string.Empty;
+        public int deposit_count { get; set; }
+        public decimal deposit_total { get; set; }
+        public Dictionary<string, decimal> deposit_paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public int refund_count { get; set; }
+        public decimal refund_total { get; set; }
+        public Dictionary<string, decimal> refund_paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public int used_count { get; set; }
+        public decimal used_total { get; set; }
+        public decimal net_advance { get; set; }
+    }
+
+    public class ConsolidatedAdvanceSummaryReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+
+        public List<string> deposit_paymode_columns { get; set; } = new();
+        public List<string> refund_paymode_columns { get; set; } = new();
+        public List<ConsolidatedAdvanceSummaryDateRowDto> rows { get; set; } = new();
+
+        public int total_deposit_count { get; set; }
+        public decimal total_deposit { get; set; }
+        public Dictionary<string, decimal> total_deposit_paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public int total_refund_count { get; set; }
+        public decimal total_refund { get; set; }
+        public Dictionary<string, decimal> total_refund_paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public int total_used_count { get; set; }
+        public decimal total_used { get; set; }
+        public decimal net_advance { get; set; }
+    }
+
 }

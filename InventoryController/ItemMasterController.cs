@@ -3706,5 +3706,31 @@ namespace medico_backend.InventoryController
             }
             catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
         }
+
+        [HttpGet("getpharmacysummary")]
+        [HttpGet("pharmacy-account-summary")]
+        public async Task<IActionResult> GetPharmacyAccountSummary(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] int? bhcode = null,
+            [FromQuery] decimal? cntcode = null,
+            [FromQuery] long? warehousecode = null)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                DateTime from = (fromdate ?? DateTime.Today).Date;
+                DateTime to = (todate ?? DateTime.Today).Date;
+
+                var result = await itemclass.GetPharmacyAccountSummary(tenantcode, from, to, bhcode, cntcode, warehousecode);
+                return Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
     }
 }

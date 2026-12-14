@@ -1625,6 +1625,22 @@ public long? customercode { get; set; }
         // Financials
         public decimal rate { get; set; }
         public decimal total_amount { get; set; }
+
+        // Store / Warehouse
+        public string? warehouse_code { get; set; }
+        public string? warehouse_name { get; set; }
+    }
+    public class ItemSalesStoreSectionDto
+    {
+        public string warehouse_code { get; set; } = string.Empty;
+        public string warehouse_name { get; set; } = "Main Store";
+        public decimal opening_balance { get; set; }
+        public decimal total_received { get; set; }
+        public decimal total_issued { get; set; }
+        public decimal closing_balance { get; set; }
+        public decimal total_sales_amount { get; set; }
+        public decimal current_stock { get; set; }
+        public List<ItemSalesReportRowDto> transactions { get; set; } = new();
     }
     public class ItemSalesReportSummary
     {
@@ -1639,6 +1655,7 @@ public long? customercode { get; set; }
         public ItemSalesReportItemHeader Item { get; set; } = new();
         public ItemSalesReportSummary Summary { get; set; } = new();
         public List<ItemSalesReportRowDto> Transactions { get; set; } = new();
+        public List<ItemSalesStoreSectionDto> StoreWise { get; set; } = new();
     }
 
     public class ItemSalesReportHeaderInfo
@@ -1695,6 +1712,21 @@ public long? customercode { get; set; }
         public decimal BalanceQty { get; set; }
         public decimal Rate { get; set; }
         public decimal TotalAmount { get; set; }
+        public string? WarehouseCode { get; set; }
+        public string? WarehouseName { get; set; }
+    }
+
+    public class ItemSalesStoreSectionInfo
+    {
+        public string WarehouseCode { get; set; } = string.Empty;
+        public string WarehouseName { get; set; } = "Main Store";
+        public decimal OpeningBalance { get; set; }
+        public decimal TotalReceived { get; set; }
+        public decimal TotalIssued { get; set; }
+        public decimal ClosingBalance { get; set; }
+        public decimal TotalSalesAmount { get; set; }
+        public decimal CurrentStock { get; set; }
+        public List<ItemSalesReportRowInfo> Transactions { get; set; } = new();
     }
 
     public class ItemSalesReportSummaryInfo
@@ -1711,6 +1743,7 @@ public long? customercode { get; set; }
         public ItemSalesReportHeaderInfo Header { get; set; } = new();
         public ItemSalesReportSummaryInfo Summary { get; set; } = new();
         public List<ItemSalesReportRowInfo> Transactions { get; set; } = new();
+        public List<ItemSalesStoreSectionInfo> StoreWise { get; set; } = new();
     }
     public class UnbillCancelQueueRequest
     {

@@ -1350,9 +1350,10 @@ AND b.tenant_code = @tenant_code
                 // silently excludes the row → cust becomes null → age null → fee falls
                 // through to 0. Look up by custid first (globally unique), and only use
                 // tenant_code to prefer an exact-tenant match when duplicates exist.
-                var custMatches = (await db.QueryAsync(
+                using var custDb = new NpgsqlConnection(_cust_conn);
+                var custMatches = (await custDb.QueryAsync(
                     @"SELECT ageyears, dateofbirth, tenant_code
-              FROM   customerdb.customer_master
+              FROM   customer_master
               WHERE  custid::numeric = @custid::numeric
               AND    deleted = false",
                     new { custid })).ToList();

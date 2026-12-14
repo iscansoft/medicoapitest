@@ -15,6 +15,7 @@ namespace medico_backend.Class
     public class HmsBillingClass
     {
         private readonly string _conn;
+        private readonly string _custConn;
         private readonly string? _inventoryConn;
         private readonly ILogger<HmsBillingClass> _logger;
         private readonly UnbilledChargesClass _unbilledCls;   // ADD
@@ -24,6 +25,8 @@ namespace medico_backend.Class
         {
             _conn = cfg.GetConnectionString("conn")
                 ?? throw new InvalidOperationException("Database connection string 'conn' not found.");
+            var env = cfg["Environment"] ?? "live";
+            _custConn = cfg[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? cfg.GetConnectionString("cust_conn")!;
             _logger = logger;
             _unbilledCls = unbilledCls;
             _inventoryConn = cfg.GetConnectionString("inventory_conn");
@@ -227,6 +230,7 @@ namespace medico_backend.Class
                         standardprice = line.unit_rate,
                         testamount = line.amount,
                         discount = line.discount,
+                        discountper = line.discount_per,
                         newamount = (line.amount ?? 0) - (line.discount ?? 0),
                         gstper = line.gst_per,
                         gstamount = ((line.amount ?? 0) - (line.discount ?? 0)) * ((line.gst_per ?? 0) / 100.0),
@@ -559,6 +563,7 @@ namespace medico_backend.Class
                         standardprice = line.unit_rate,
                         testamount = line.amount,
                         discount = line.discount,
+                        discountper = line.discount_per,
                         newamount = (line.amount ?? 0) - (line.discount ?? 0),
                         gstper = line.gst_per,
                         gstamount = ((line.amount ?? 0) - (line.discount ?? 0)) * ((line.gst_per ?? 0) / 100.0),
@@ -1671,7 +1676,7 @@ namespace medico_backend.Class
 
             var items = await db.QueryAsync<HmsBillLineResponse>(
                 @"SELECT requestdetailsid, chargetype as charge_type, item_name, tcode, item_ref_id, 
-                         testrate as unit_rate, testamount as amount, discount, newamount as final_amount, qty, gstper as gst_per, gstamount as gst_amount
+                         testrate as unit_rate, testamount as amount, discount, discountper as discount_per, newamount as final_amount, qty, gstper as gst_per, gstamount as gst_amount
                   FROM lab_request_details 
                   WHERE requestguid = @requestGuid AND tenant_code = @tenantCode ORDER BY testsno ASC", new { requestGuid, tenantCode });
 
@@ -2534,6 +2539,7 @@ namespace medico_backend.Class
                         standardprice = line.unit_rate,
                         testamount = line.amount,
                         discount = line.discount,
+                        discountper = line.discount_per,
                         newamount = (line.amount ?? 0) - (line.discount ?? 0),
                         gstper = line.gst_per,
                         gstamount = ((line.amount ?? 0) - (line.discount ?? 0))
@@ -2687,9 +2693,10 @@ namespace medico_backend.Class
                 using var db = GetConnection();
 
                 // 2. Patient + doctor display info for the bill header
-                var patient = await db.QueryFirstOrDefaultAsync<dynamic>(
+                using var custDbHeader = new NpgsqlConnection(_custConn);
+                var patient = await custDbHeader.QueryFirstOrDefaultAsync<dynamic>(
                     @"SELECT name, mobile, gender, dateofbirth, ageyears, agemonths, agedays
-      FROM customerdb.customer_master
+      FROM customer_master
       WHERE custid = @custid AND deleted = false",
                     new { custid });
 
@@ -4676,13 +4683,8 @@ namespace medico_backend.Class
                     rm.receiptsnoprint AS receipt_no,
                     rm.receiptdate AS receipt_date,
                     rm.custid,
-                    COALESCE(
-                        NULLIF(TRIM(CONCAT(cm.initial, ' ', cm.name)), ''),
-                        NULLIF(cm.name, ''),
-                        lrm.name,
-                        ''
-                    ) AS patient_name,
-                    COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), lrm.mobileno, '') AS mobileno,
+                    COALESCE(lrm.name, '') AS patient_name,
+                    COALESCE(lrm.mobileno, '') AS mobileno,
                     COALESCE(rm.amountpaid, 0)::float8 AS amount,
                     UPPER(COALESCE(
                         NULLIF(TRIM(pm.name), ''), 
@@ -4707,8 +4709,6 @@ namespace medico_backend.Class
                       AND COALESCE(deleted, false) = false 
                     LIMIT 1
                 ) bcb ON true
-                LEFT JOIN customerdb.customer_master cm 
-                       ON cm.custid = rm.custid
                 LEFT JOIN counter_master cnt 
                        ON cnt.cntcode = rm.cntcode 
                       AND cnt.tenant_code = rm.tenant_code
@@ -4845,13 +4845,8 @@ namespace medico_backend.Class
                     COALESCE(lrm.requestdatetime, lrm.entereddate) AS billed_date,
                     aug.used_date,
                     lrm.custid,
-                    COALESCE(
-                        NULLIF(TRIM(CONCAT(cm.initial, ' ', cm.name)), ''),
-                        NULLIF(cm.name, ''),
-                        lrm.name,
-                        ''
-                    ) AS patient_name,
-                    COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), lrm.mobileno, '') AS mobileno,
+                    COALESCE(lrm.name, '') AS patient_name,
+                    COALESCE(lrm.mobileno, '') AS mobileno,
                     COALESCE(lrm.totalamount, 0)::float8 AS bill_total,
                     aug.advance_used,
                     dm.name AS doctor_name,
@@ -4868,8 +4863,6 @@ namespace medico_backend.Class
                       AND lrm.tenant_code = @t
                       AND COALESCE(lrm.isdeleted, false) = false
                       AND COALESCE(lrm.deleted, false) = false
-                LEFT JOIN customerdb.customer_master cm 
-                       ON cm.custid = lrm.custid
                 LEFT JOIN doctor_master dm 
                        ON dm.dcode = lrm.dcode 
                       AND dm.tenant_code = lrm.tenant_code
@@ -4886,13 +4879,8 @@ namespace medico_backend.Class
                     rm.receiptsnoprint AS receipt_no,
                     rm.receiptdate AS refund_date,
                     rm.custid,
-                    COALESCE(
-                        NULLIF(TRIM(CONCAT(cm.initial, ' ', cm.name)), ''),
-                        NULLIF(cm.name, ''),
-                        lrm.name,
-                        ''
-                    ) AS patient_name,
-                    COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), lrm.mobileno, '') AS mobileno,
+                    COALESCE(lrm.name, '') AS patient_name,
+                    COALESCE(lrm.mobileno, '') AS mobileno,
                     COALESCE(rm.amountpaid, 0)::float8 AS amount,
                     UPPER(COALESCE(
                         NULLIF(TRIM(pm.name), ''), 
@@ -4909,8 +4897,6 @@ namespace medico_backend.Class
                        ON pm.pmcode = rm.pmcode 
                       AND pm.tenant_code = rm.tenant_code 
                       AND COALESCE(pm.deleted, false) = false
-                LEFT JOIN customerdb.customer_master cm 
-                       ON cm.custid = rm.custid
                 LEFT JOIN counter_master cnt 
                        ON cnt.cntcode = rm.cntcode 
                       AND cnt.tenant_code = rm.tenant_code
@@ -4954,6 +4940,48 @@ namespace medico_backend.Class
             var advanceCollectedBills = (await multiFinal.ReadAsync<HmsAdvanceCollectedDetail>()).ToList();
             var advanceUsedBills = (await multiFinal.ReadAsync<HmsAdvanceUsedDetail>()).ToList();
             var advanceRefundedBills = (await multiFinal.ReadAsync<HmsAdvanceRefundedDetail>()).ToList();
+
+            var advCustIds = advanceCollectedBills.Where(x => x.custid.HasValue).Select(x => (long)x.custid!.Value)
+                .Concat(advanceUsedBills.Where(x => x.custid.HasValue).Select(x => (long)x.custid!.Value))
+                .Concat(advanceRefundedBills.Where(x => x.custid.HasValue).Select(x => (long)x.custid!.Value))
+                .Distinct().ToArray();
+            if (advCustIds.Length > 0)
+            {
+                using var custDbAdv = new NpgsqlConnection(_custConn);
+                var custRows = await custDbAdv.QueryAsync<(long custid, string? patient_name, string? mobileno)>(@"
+                    SELECT cm.custid::bigint,
+                           COALESCE(NULLIF(TRIM(CONCAT(cm.initial, ' ', cm.name)), ''), NULLIF(cm.name, ''), '') AS patient_name,
+                           COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS mobileno
+                    FROM customer_master cm
+                    WHERE cm.custid = ANY(@advCustIds)",
+                    new { advCustIds });
+                var custMap = custRows.ToDictionary(x => x.custid);
+
+                foreach (var x in advanceCollectedBills)
+                {
+                    if (x.custid.HasValue && custMap.TryGetValue((long)x.custid.Value, out var c))
+                    {
+                        if (!string.IsNullOrWhiteSpace(c.patient_name)) x.patient_name = c.patient_name;
+                        if (!string.IsNullOrWhiteSpace(c.mobileno)) x.mobileno = c.mobileno;
+                    }
+                }
+                foreach (var x in advanceUsedBills)
+                {
+                    if (x.custid.HasValue && custMap.TryGetValue((long)x.custid.Value, out var c))
+                    {
+                        if (!string.IsNullOrWhiteSpace(c.patient_name)) x.patient_name = c.patient_name;
+                        if (!string.IsNullOrWhiteSpace(c.mobileno)) x.mobileno = c.mobileno;
+                    }
+                }
+                foreach (var x in advanceRefundedBills)
+                {
+                    if (x.custid.HasValue && custMap.TryGetValue((long)x.custid.Value, out var c))
+                    {
+                        if (!string.IsNullOrWhiteSpace(c.patient_name)) x.patient_name = c.patient_name;
+                        if (!string.IsNullOrWhiteSpace(c.mobileno)) x.mobileno = c.mobileno;
+                    }
+                }
+            }
 
             // Format dates and ensure billed_date / due_cleared_date are consistently set
             foreach (var b in dueClearedBills)

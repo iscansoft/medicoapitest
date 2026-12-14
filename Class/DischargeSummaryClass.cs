@@ -16,6 +16,7 @@ namespace medico_backend.Class
     public class DischargeSummaryClass
     {
         private readonly string _conn;
+        private readonly string _cust_conn;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly S3ImageService _s3Service;
         private static readonly SemaphoreSlim _initLock = new(1, 1);
@@ -25,6 +26,8 @@ namespace medico_backend.Class
         {
             _conn = config.GetConnectionString("conn")
                 ?? throw new InvalidOperationException("DefaultConnection string not found.");
+            var env = config["Environment"] ?? "live";
+            _cust_conn = config[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? config.GetConnectionString("cust_conn")!;
             _httpClientFactory = httpClientFactory;
             _s3Service = s3Service;
         }
@@ -311,14 +314,7 @@ namespace medico_backend.Class
             // 1. Try fetch demography from ip_registration
             string ipDemoSql = @"
                 SELECT 
-                    COALESCE(NULLIF(cm.name, ''), '') AS patientname,
-                    COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(cm.bhcustcode::text, ''), NULLIF(cm.custid::text, ''), NULLIF(ip.ip_no, ''), '') AS patientid,
-                    COALESCE(NULLIF(cm.gender, ''), '') AS gender,
-                    COALESCE(
-                        NULLIF(TRIM(CONCAT(NULLIF(cm.ageyears::text, ''), ' Y / ', NULLIF(cm.agemonths::text, ''), ' M / ', NULLIF(cm.agedays::text, ''), ' D')), 'Y /  M /  D'),
-                        ''
-                    ) AS age,
-                    COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS mobileno,
+                    COALESCE(NULLIF(ip.ip_no, ''), '') AS patientid,
                     COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), '') AS doctorname,
                     COALESCE(NULLIF(bm.bedname, ''), NULLIF(ip.bedcode::text, ''), '') AS bedno,
                     ip.admitdate AS admissiondate,
@@ -327,7 +323,6 @@ namespace medico_backend.Class
                     ip.dcode AS dcode,
                     ip.ip_no AS ipno
                 FROM ip_registration ip
-                LEFT JOIN customerdb.customer_master cm ON cm.custid = ip.custid
                 LEFT JOIN doctor_master dm ON dm.dcode = COALESCE(@lookupDcode, ip.dcode)
                 LEFT JOIN public.bed_master bm ON bm.bedcode = ip.bedcode AND (bm.tenant_code = @tenant_code OR bm.tenant_code IS NULL)
                 WHERE (ip.ip_no = @lookupCode OR ip.ip_id::text = @lookupCode OR ip.custid::text = @lookupCode OR (@lookupCustid > 0 AND ip.custid = @lookupCustid))
@@ -337,10 +332,47 @@ namespace medico_backend.Class
                 LIMIT 1";
 
             var demo = await db.QueryFirstOrDefaultAsync<dynamic>(ipDemoSql, new { lookupCode, lookupCustid, lookupDcode, tenant_code });
+            if (demo != null && demo.custid != null)
+            {
+                using var custDb = new NpgsqlConnection(_cust_conn);
+                var cm = await custDb.QueryFirstOrDefaultAsync<dynamic>(@"
+                    SELECT
+                        COALESCE(NULLIF(cm.name, ''), '') AS patientname,
+                        COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(cm.bhcustcode::text, ''), NULLIF(cm.custid::text, ''), '') AS patientid,
+                        COALESCE(NULLIF(cm.gender, ''), '') AS gender,
+                        COALESCE(
+                            NULLIF(TRIM(CONCAT(NULLIF(cm.ageyears::text, ''), ' Y / ', NULLIF(cm.agemonths::text, ''), ' M / ', NULLIF(cm.agedays::text, ''), ' D')), 'Y /  M /  D'),
+                            ''
+                        ) AS age,
+                        COALESCE(NULLIF(cm.mobile, ''), NULLIF(cm.phone, ''), '') AS mobileno
+                    FROM customer_master cm
+                    WHERE cm.custid = @custid
+                    LIMIT 1", new { custid = (long)demo.custid });
 
-            // 2. If not found in ip_registration, try customer_master
+                var demoDict = (IDictionary<string, object?>)demo;
+                if (cm != null)
+                {
+                    var cmDict = (IDictionary<string, object?>)cm;
+                    demoDict["patientname"] = cmDict["patientname"];
+                    if (!string.IsNullOrWhiteSpace(cmDict["patientid"]?.ToString()))
+                        demoDict["patientid"] = cmDict["patientid"];
+                    demoDict["gender"] = cmDict["gender"];
+                    demoDict["age"] = cmDict["age"];
+                    demoDict["mobileno"] = cmDict["mobileno"];
+                }
+                else
+                {
+                    demoDict["patientname"] = "";
+                    demoDict["gender"] = "";
+                    demoDict["age"] = "";
+                    demoDict["mobileno"] = "";
+                }
+            }
+
+            // 2. If not found in ip_registration, try customer_master directly
             if (demo == null)
             {
+                using var custDb = new NpgsqlConnection(_cust_conn);
                 string custDemoSql = @"
                     SELECT 
                         c.name AS patientname,
@@ -348,15 +380,30 @@ namespace medico_backend.Class
                         c.gender AS gender,
                         COALESCE(NULLIF(TRIM(CONCAT(NULLIF(c.ageyears::text, ''), ' Y / ', NULLIF(c.agemonths::text, ''), ' M / ', NULLIF(c.agedays::text, ''), ' D')), 'Y /  M /  D'), '') AS age,
                         COALESCE(NULLIF(c.mobile, ''), NULLIF(c.phone, ''), '') AS mobileno,
-                        COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), '') AS doctorname,
                         c.custid AS custid,
                         @lookupDcode AS dcode
-                    FROM customerdb.customer_master c
-                    LEFT JOIN doctor_master dm ON dm.dcode = @lookupDcode
+                    FROM customer_master c
                     WHERE (c.custid::text = @lookupCode OR c.custcode = @lookupCode OR c.bhcustcode = @lookupCode OR c.customermanualcode = @lookupCode OR (@lookupCustid > 0 AND c.custid = @lookupCustid))
                     LIMIT 1";
 
-                demo = await db.QueryFirstOrDefaultAsync<dynamic>(custDemoSql, new { lookupCode, lookupCustid, lookupDcode, tenant_code });
+                demo = await custDb.QueryFirstOrDefaultAsync<dynamic>(custDemoSql, new { lookupCode, lookupCustid, lookupDcode });
+                if (demo != null)
+                {
+                    var demoDict = (IDictionary<string, object?>)demo;
+                    string? docName = null;
+                    if (lookupDcode.HasValue)
+                    {
+                        docName = await db.ExecuteScalarAsync<string?>(@"
+                            SELECT COALESCE(NULLIF(dm.doctorfullname, ''), NULLIF(dm.name, ''), '')
+                            FROM doctor_master dm
+                            WHERE dm.dcode = @lookupDcode
+                            LIMIT 1", new { lookupDcode });
+                    }
+                    demoDict["doctorname"] = docName ?? "";
+                    demoDict["bedno"] = "";
+                    demoDict["admissiondate"] = null;
+                    demoDict["dischargedate"] = null;
+                }
             }
 
             if (master == null)
@@ -510,11 +557,12 @@ namespace medico_backend.Class
                 {
                     try
                     {
+                        using var custDb = new NpgsqlConnection(_cust_conn);
                         var updateCustSql = @"
-                            UPDATE customerdb.customer_master
+                            UPDATE customer_master
                             SET mobile = @mobile_no, phone = @mobile_no
                             WHERE (custid = @custid OR custcode = @patcode OR bhcustcode = @patcode OR customermanualcode = @patcode OR custid::text = @patcode)";
-                        await db.ExecuteAsync(updateCustSql, new { dto.mobile_no, dto.custid, dto.patcode });
+                        await custDb.ExecuteAsync(updateCustSql, new { dto.mobile_no, dto.custid, dto.patcode });
                     }
                     catch { }
                 }

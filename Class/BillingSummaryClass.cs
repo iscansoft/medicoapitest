@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using medico_backend.Model;
 using Npgsql;
 using System.Data;
@@ -8,11 +8,14 @@ namespace medico_backend.Class
     public class BillingSummaryClass
     {
         private readonly string _db_conn;
+        private readonly string _cust_conn;
         private readonly UnbilledChargesClass _unbilledCls;
 
         public BillingSummaryClass(IConfiguration configuration, UnbilledChargesClass unbilledCls)
         {
             _db_conn = configuration.GetConnectionString("conn")!;
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
             _unbilledCls = unbilledCls;
         }
 
@@ -32,11 +35,8 @@ namespace medico_backend.Class
                 db.Open();
 
                 string sql = @"
-                    SELECT o.op_id, o.op_no, o.custid, o.visit_status, o.dcode, o.visit_date,
-                           cl.name AS patient_name, cl.mobile
+                    SELECT o.op_id, o.op_no, o.custid, o.visit_status, o.dcode, o.visit_date
                     FROM op_registration o
-                    LEFT JOIN customerdb.customer_master cl
-                           ON cl.custid = o.custid AND cl.deleted = false
                     WHERE o.isdeleted   = false
                       AND o.tenant_code = @tenant_code
                       AND o.op_no       = @op_no
@@ -49,6 +49,14 @@ namespace medico_backend.Class
                 if (op == null)
                     return "No OP registration found for that OP number and patient";
 
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var cust = await custDb.QueryFirstOrDefaultAsync<(string? patient_name, string? mobile)>(@"
+                    SELECT cl.name AS patient_name, cl.mobile
+                    FROM customer_master cl
+                    WHERE cl.custid = @custid AND cl.deleted = false
+                    LIMIT 1",
+                    new { custid = (long)custid });
+
                 string opIdStr = ((Guid)op.op_id).ToString();
 
                 var unbilledItems = await _unbilledCls.GetUnbilledByVisit(opIdStr, null, tenant_code);
@@ -59,8 +67,8 @@ namespace medico_backend.Class
                     id: op.op_id,
                     number: op.op_no,
                     custid: op.custid,
-                    patient_name: op.patient_name,
-                    mobile: op.mobile,
+                    patient_name: cust.patient_name,
+                    mobile: cust.mobile,
                     status: op.visit_status,
                     extra: new { dcode = op.dcode, visit_date = op.visit_date },
                     unbilledItems: unbilledItems,
@@ -83,11 +91,8 @@ namespace medico_backend.Class
 
                 string sql = @"
                     SELECT i.ip_id, i.ip_no, i.custid, i.ip_status, i.dcode,
-                           i.admitdate, i.dischargedate,
-                           cl.name AS patient_name, cl.mobile
+                           i.admitdate, i.dischargedate
                     FROM ip_registration i
-                    LEFT JOIN customerdb.customer_master cl
-                           ON cl.custid = i.custid AND cl.deleted = false
                     WHERE i.isdeleted   = false
                       AND i.tenant_code = @tenant_code
                       AND i.ip_no       = @ip_no
@@ -99,6 +104,14 @@ namespace medico_backend.Class
 
                 if (ip == null)
                     return "No IP registration found for that IP number and patient";
+
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var cust = await custDb.QueryFirstOrDefaultAsync<(string? patient_name, string? mobile)>(@"
+                    SELECT cl.name AS patient_name, cl.mobile
+                    FROM customer_master cl
+                    WHERE cl.custid = @custid AND cl.deleted = false
+                    LIMIT 1",
+                    new { custid = (long)custid });
 
                 Guid ipId = (Guid)ip.ip_id;
 
@@ -113,8 +126,8 @@ namespace medico_backend.Class
                     id: ip.ip_id,
                     number: ip.ip_no,
                     custid: ip.custid,
-                    patient_name: ip.patient_name,
-                    mobile: ip.mobile,
+                    patient_name: cust.patient_name,
+                    mobile: cust.mobile,
                     status: ip.ip_status,
                     extra: new { dcode = ip.dcode, admitdate = ip.admitdate, dischargedate = ip.dischargedate },
                     unbilledItems: unbilledItems,

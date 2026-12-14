@@ -8,6 +8,7 @@ namespace Medico_Backend.Class
     public class DepartmentMasterClass
     {
         private readonly string db_conn;
+        private readonly string _cust_conn;
 
         private static readonly TimeZoneInfo Tz = GetIndianTimeZone();
 
@@ -23,6 +24,8 @@ namespace Medico_Backend.Class
         public DepartmentMasterClass(IConfiguration configuration)
         {
             db_conn = configuration.GetConnectionString("conn");
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
         }
 
         // ───────── INSERT (tenant-wise, auto-increment key) ─────────
@@ -418,15 +421,12 @@ bill_lines AS (
                        rm.receiptsnoprint   AS receipt_no,
                        rm.receiptdate       AS receipt_date,
                        rm.custid::numeric   AS custid,
-                       COALESCE(NULLIF(TRIM(CONCAT(cm.initial,' ',cm.name)),''), NULLIF(cm.name,''), '') AS patient_name,
-                       COALESCE(NULLIF(cm.mobile,''), NULLIF(cm.phone,''), '') AS mobileno,
                        UPPER(COALESCE(NULLIF(TRIM(pm.name),''), 'CASH')) AS paymode,
                        rm.paymentreference  AS reference_no,
                        COALESCE(rm.amountpaid,0)::float8 AS amount
                   FROM receipt_master rm
                   LEFT JOIN paymode_master pm
                     ON pm.pmcode = rm.pmcode AND pm.tenant_code = rm.tenant_code AND COALESCE(pm.deleted,false)=false
-                  LEFT JOIN customerdb.customer_master cm ON cm.custid = rm.custid
                  WHERE rm.tenant_code = @t
                    AND rm.receipttype IN ('ADVANCE','ADVANCE_REFUND')
                    AND COALESCE(rm.isdeleted,false)=false AND COALESCE(rm.deleted,false)=false
@@ -472,8 +472,9 @@ bill_lines AS (
                        bl.department_name,
                        COALESCE(NULLIF(TRIM(bl.bill_no),''), bl.requestguid) AS bill_no,
                        bl.bill_date,
+                       bl.custid::numeric AS custid,
                        COALESCE(NULLIF(TRIM(bl.patient_name),''), '') AS patient_name,
-                       COALESCE(NULLIF(TRIM(cm.custcode),''), NULLIF(TRIM(cm.bhcustcode),''), bl.custid::text, '') AS uhid,
+                       COALESCE(bl.custid::text, '') AS uhid,
                        COALESCE(NULLIF(TRIM(bl.mobileno),''), '') AS mobileno,
                        COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '') AS ref_by,
                        SUM(bl.bill_discount * bl.share)::float8 AS discount_amount,
@@ -482,12 +483,11 @@ bill_lines AS (
                        SUM((bl.bill_total - bl.bill_paid) * bl.share)::float8 AS balance_amount,
                        COALESCE(NULLIF(TRIM(um.name),''), '') AS user_name
                   FROM bill_lines bl
-                  LEFT JOIN customerdb.customer_master cm ON cm.custid = bl.custid
                   LEFT JOIN doctor_master dm ON dm.dcode = bl.dcode AND dm.tenant_code = @t
                   LEFT JOIN mastertenant.user_master um ON um.user_code = bl.usercode
                  WHERE bl.dptcode > 0 AND (@dpt IS NULL OR bl.dptcode = @dpt)
                  GROUP BY bl.dptcode, bl.department_name, bl.requestguid, bl.bill_no, bl.bill_date, bl.patient_name,
-                          cm.custcode, cm.bhcustcode, bl.custid, bl.mobileno, dm.doctorfullname, dm.name, um.name
+                          bl.custid, bl.mobileno, dm.doctorfullname, dm.name, um.name
                  ORDER BY bl.dptcode, bl.bill_date DESC";
 
             var tLines     = Run<LineRow>(linesSql);
@@ -499,6 +499,45 @@ bill_lines AS (
             var tDocAdvice = RunDocAdvice(docAdviceSql);
             var tBills     = Run<BillRow>(billsSql);
             await Task.WhenAll(tLines, tPay, tDue, tCancel, tAdv, tAdvDet, tDocAdvice, tBills);
+
+            var allCustIds = tAdvDet.Result.Where(x => x.custid.HasValue).Select(x => (long)x.custid!.Value)
+                .Concat(tBills.Result.Where(x => x.custid.HasValue).Select(x => (long)x.custid!.Value))
+                .Distinct().ToArray();
+            if (allCustIds.Length > 0)
+            {
+                using var custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<(long custid, string? patient_name, string? mobileno, string? uhid)>(@"
+                    SELECT cm.custid::bigint,
+                           COALESCE(NULLIF(TRIM(CONCAT(cm.initial,' ',cm.name)),''), NULLIF(cm.name,''), '') AS patient_name,
+                           COALESCE(NULLIF(cm.mobile,''), NULLIF(cm.phone,''), '') AS mobileno,
+                           COALESCE(NULLIF(TRIM(cm.custcode),''), NULLIF(TRIM(cm.bhcustcode),''), '') AS uhid
+                    FROM customer_master cm
+                    WHERE cm.custid = ANY(@allCustIds)",
+                    new { allCustIds });
+                var custMap = custRows.ToDictionary(x => x.custid);
+
+                foreach (var a in tAdvDet.Result)
+                {
+                    if (a.custid.HasValue && custMap.TryGetValue((long)a.custid.Value, out var c))
+                    {
+                        a.patient_name = c.patient_name;
+                        a.mobileno = c.mobileno;
+                    }
+                    else
+                    {
+                        a.patient_name ??= "";
+                        a.mobileno ??= "";
+                    }
+                }
+
+                foreach (var b in tBills.Result)
+                {
+                    if (b.custid.HasValue && custMap.TryGetValue((long)b.custid.Value, out var c) && !string.IsNullOrWhiteSpace(c.uhid))
+                    {
+                        b.uhid = c.uhid;
+                    }
+                }
+            }
 
             // ── assemble ──
             var depts = new Dictionary<decimal, DepartmentCollectionItem>();
@@ -749,6 +788,7 @@ bill_lines AS (
             public string department_name { get; set; } = "";
             public string bill_no { get; set; } = "";
             public DateTime? bill_date { get; set; }
+            public decimal? custid { get; set; }
             public string patient_name { get; set; } = "";
             public string uhid { get; set; } = "";
             public string mobileno { get; set; } = "";
