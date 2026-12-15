@@ -126,6 +126,7 @@ namespace medico_backend.Class
                     id_proof_id = req.id_proof_id,
                     identification_mark = req.identification_mark,
                     notes = req.notes,
+                    usercode = req.usercode ?? 1,
                     tenant_code = tenant_code,
                     isdeleted = false,
                     created_at = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Utc),
@@ -141,7 +142,7 @@ namespace medico_backend.Class
                      insurance_approved_amount, insurance_status,
                      guardian_name, guardian_relation, guardian_contact,
                      id_proof_name, id_proof_id, identification_mark,
-                     notes, tenant_code, isdeleted, created_at, updated_at)
+                     notes, usercode, tenant_code, isdeleted, created_at, updated_at)
                     VALUES
                     (@ip_id, @ip_no, @custid, @booking_id, @op_id, @dcode, @referring_dcode, @department_code,
                      @admission_type, @admission_reason, @admitdate, @expected_dischargedate,
@@ -150,7 +151,7 @@ namespace medico_backend.Class
                      @insurance_approved_amount, @insurance_status,
                      @guardian_name, @guardian_relation, @guardian_contact,
                      @id_proof_name, @id_proof_id, @identification_mark,
-                     @notes, @tenant_code, @isdeleted, @created_at, @updated_at)",
+                     @notes, @usercode, @tenant_code, @isdeleted, @created_at, @updated_at)",
                     data, tx);
 
                 // ── Log OCCUPIED in bed_status ONLY (no bed_transfer insert here) ──
@@ -491,6 +492,7 @@ namespace medico_backend.Class
                 notes                      = @notes,
                 billing_rmtcode = @billing_rmtcode,
                 billing_type    = @billing_type,
+                usercode        = COALESCE(@usercode, usercode),
                 updated_at                 = now()
                 WHERE ip_id = @ip_id AND tenant_code = @tenant_code";
 
@@ -524,6 +526,7 @@ namespace medico_backend.Class
                 // Update() params object — add
                 req.billing_rmtcode,
                 req.billing_type,
+                req.usercode,
                 req.ip_id,
                 tenant_code
             });

@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace medico_backend.Model
 {
@@ -104,6 +104,7 @@ namespace medico_backend.Model
             public string? billing_type { get; set; }   // "AC" / "NON_AC" — for display only
 
             public string? notes { get; set; }
+            public int? usercode { get; set; }
         }
 
         public class DischargeRequest
@@ -147,6 +148,7 @@ namespace medico_backend.Model
             public string? id_proof_id { get; set; }
             public string? identification_mark { get; set; }
             public string? notes { get; set; }
+            public int? usercode { get; set; }
         }
 
         public class CancelAdmissionRequest

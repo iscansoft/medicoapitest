@@ -21,11 +21,16 @@ var builder = WebApplication.CreateBuilder(args);
 
 var env = builder.Configuration["Environment"] ?? "live";
 var envConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:conn"];
+var envInventoryConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:inventory_conn"];
 var envReportServer = builder.Configuration[$"Environments:{env}:ConnectionStrings:reportserver"];
 
 if (!string.IsNullOrWhiteSpace(envConn))
 {
     builder.Configuration["ConnectionStrings:conn"] = envConn;
+}
+if (!string.IsNullOrWhiteSpace(envInventoryConn))
+{
+    builder.Configuration["ConnectionStrings:inventory_conn"] = envInventoryConn;
 }
 if (!string.IsNullOrWhiteSpace(envReportServer))
 {

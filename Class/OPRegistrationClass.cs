@@ -327,31 +327,75 @@ namespace medico_backend.Class
     int? dcode = null,
     DateOnly? from_date = null,
     DateOnly? to_date = null,
-    string? visit_status = null)
+    string? visit_status = null,
+    string[]? visit_statuses = null)
         {
             var totalSw = System.Diagnostics.Stopwatch.StartNew();
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
-            using IDbConnection db = new NpgsqlConnection(_db_conn);
-            db.Open();
-            //Console.WriteLine($"[TIMING][GetAllOpList] db.Open(): {sw.ElapsedMilliseconds}ms");
+            await using var db = new NpgsqlConnection(_db_conn);
+            await db.OpenAsync();
+            //Console.WriteLine($"[TIMING][GetAllOpList] db.OpenAsync(): {sw.ElapsedMilliseconds}ms");
             sw.Restart();
 
-            string sql = @"
+            var statusList = new List<string>();
+            static void AddStatusVariants(List<string> target, string raw)
+            {
+                var trimmed = raw.Trim();
+                if (string.IsNullOrEmpty(trimmed)) return;
+                var upper = trimmed.ToUpperInvariant();
+                var underscored = string.Join("_", upper.Replace('-', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                target.Add(upper);
+                if (underscored != upper) target.Add(underscored);
+            }
+
+            if (!string.IsNullOrWhiteSpace(visit_status))
+            {
+                foreach (var s in visit_status.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    AddStatusVariants(statusList, s);
+            }
+            if (visit_statuses != null)
+            {
+                foreach (var item in visit_statuses.Where(s => !string.IsNullOrWhiteSpace(s)))
+                {
+                    foreach (var s in item.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        AddStatusVariants(statusList, s);
+                }
+            }
+            var distinctStatuses = statusList.Distinct().ToArray();
+
+            var where = new List<string>
+            {
+                "o.isdeleted = false",
+                "o.tenant_code = @tenant_code"
+            };
+
+            if (dcode.HasValue)
+                where.Add("o.dcode = @dcode");
+
+            if (from_date.HasValue)
+                where.Add("o.visit_date >= @from_date");
+
+            if (to_date.HasValue)
+                where.Add("o.visit_date < @to_date_exclusive");
+
+            if (distinctStatuses.Length > 0)
+                where.Add("o.visit_status = ANY(@visit_statuses)");
+
+            string sql = $@"
 SELECT
     o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
     o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
-    o.visit_date, o.token_no, o.queue_no, o.visit_status, o.notes,o.walkin_time,
+    o.visit_date, o.token_no, o.queue_no, o.visit_status, o.notes, o.walkin_time,
     o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
-    o.is_dressing, o.tenant_code,o.usercode, o.isdeleted, o.created_at, o.updated_at,o.service_id,
+    o.is_dressing, o.tenant_code, o.usercode, o.isdeleted, o.created_at, o.updated_at, o.service_id,
     cs.refer_to_ip,
     uc.billedstatus AS unbilled_status,
-    CASE
-        WHEN uc.billedstatus = true
-         AND lrm.requestguid IS NOT NULL
-         AND (COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0)) <= 0.05
-        THEN true ELSE false
-    END AS paid_status,
+    (
+        uc.billedstatus = true
+        AND lrm.requestguid IS NOT NULL
+        AND COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0) <= 0.05
+    ) AS paid_status,
     dm.name AS doctor_name,
     sd.slot_start_time,
     sd.slot_end_time
@@ -362,31 +406,28 @@ LEFT JOIN doctor_appointment_slot_details sd
        ON sd.slot_detail_id = o.slot_detail_id AND sd.tenant_code = o.tenant_code
 LEFT JOIN LATERAL (
     SELECT refer_to_ip
-    FROM op_case_sheet
-    WHERE op_case_sheet.op_id = o.op_id
-    AND op_case_sheet.tenant_code = o.tenant_code
-    AND op_case_sheet.isdeleted = false
-    ORDER BY created_at DESC LIMIT 1
+    FROM op_case_sheet cs0
+    WHERE cs0.op_id = o.op_id
+      AND cs0.tenant_code = o.tenant_code
+      AND cs0.isdeleted = false
+    ORDER BY cs0.created_at DESC
+    LIMIT 1
 ) cs ON true
 LEFT JOIN LATERAL (
     SELECT billedstatus, billid
-    FROM unbilledcharges
-    WHERE unbilledcharges.opvisitid = o.op_id::text
-    AND unbilledcharges.entrytype = 'CONSULTATION'
-    AND unbilledcharges.tenant_code = o.tenant_code
-    ORDER BY chargedate DESC LIMIT 1
+    FROM unbilledcharges uc0
+    WHERE uc0.opvisitid = o.op_id::text
+      AND uc0.entrytype = 'CONSULTATION'
+      AND uc0.tenant_code = o.tenant_code
+    ORDER BY uc0.chargedate DESC
+    LIMIT 1
 ) uc ON true
 LEFT JOIN lab_request_master lrm
        ON lrm.requestguid = uc.billid
       AND lrm.tenant_code = o.tenant_code
       AND COALESCE(lrm.isdeleted, false) = false
       AND COALESCE(lrm.deleted, false) = false
-WHERE o.isdeleted = false
-AND o.tenant_code = @tenant_code
-AND (@dcode IS NULL OR o.dcode = @dcode)
-AND (@from_date IS NULL OR o.visit_date >= @from_date)
-AND (@to_date IS NULL OR o.visit_date < @to_date + INTERVAL '1 day')
-AND (@visit_status IS NULL OR o.visit_status = @visit_status)
+WHERE {string.Join(" AND ", where)}
 ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
 
             var res = await db.QueryAsync<OpRegistrationListModel>(
@@ -396,8 +437,8 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
                     tenant_code,
                     dcode,
                     from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
-                    to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
-                    visit_status = string.IsNullOrWhiteSpace(visit_status) ? null : visit_status.ToUpper()
+                    to_date_exclusive = to_date.HasValue ? to_date.Value.AddDays(1).ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                    visit_statuses = distinctStatuses
                 },
                 commandTimeout: 60
             );

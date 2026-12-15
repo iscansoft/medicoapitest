@@ -655,7 +655,7 @@ namespace medico_backend.Class
                         @"UPDATE op_investigation_detail
               SET sno=@sno, diag_id=@diag_id, test_name=@test_name, test_code=@test_code,
                   test_category=@test_category, quantity=@quantity, rate=@rate,
-                  amount=@amount, updated_at=NOW()
+                  amount=@amount, discount=@discount, notes=@notes, updated_at=NOW()
               WHERE inv_det_id=@inv_det_id",
                         new
                         {
@@ -667,14 +667,16 @@ namespace medico_backend.Class
                             test.test_category,
                             test.quantity,
                             test.rate,
-                            test.amount
+                            test.amount,
+                            test.discount,
+                            test.notes
                         }, tx);
 
                     await _unbilledCls.AddInvestigationChargeRow(
                         db, tx, op_id,
                         string.IsNullOrWhiteSpace(ip_id) ? (Guid?)null : Guid.Parse(ip_id),
                         custid, tenant_code,
-                        match.inv_det_id.ToString(), test.test_code, test.quantity, test.rate, test.amount);
+                        match.inv_det_id.ToString(), test.test_code, test.quantity, test.rate, test.amount, test.discount);
                     continue;
                 }
 
@@ -683,10 +685,10 @@ namespace medico_backend.Class
                 await db.ExecuteAsync(
                     @"INSERT INTO op_investigation_detail
           (inv_det_id, inv_id, diag_id, sno, test_name, test_code, test_category,
-           quantity, rate, amount, result_status, is_billed, tenant_code, isdeleted, created_at, updated_at)
+           quantity, rate, amount, discount, notes, result_status, is_billed, tenant_code, isdeleted, created_at, updated_at)
           VALUES
           (@inv_det_id, @inv_id, @diag_id, @sno, @test_name, @test_code, @test_category,
-           @quantity, @rate, @amount, 'PENDING', false, @tenant_code, false, NOW(), NOW())",
+           @quantity, @rate, @amount, @discount, @notes, 'PENDING', false, @tenant_code, false, NOW(), NOW())",
                     new
                     {
                         inv_det_id = invDetId,
@@ -699,6 +701,8 @@ namespace medico_backend.Class
                         test.quantity,
                         test.rate,
                         test.amount,
+                        test.discount,
+                        test.notes,
                         tenant_code
                     }, tx);
 
@@ -706,7 +710,7 @@ namespace medico_backend.Class
                     db, tx, op_id,
                     string.IsNullOrWhiteSpace(ip_id) ? (Guid?)null : Guid.Parse(ip_id),
                     custid, tenant_code,
-                    invDetId.ToString(), test.test_code, test.quantity, test.rate, test.amount);
+                    invDetId.ToString(), test.test_code, test.quantity, test.rate, test.amount, test.discount);
             }
 
             // 3. Remove tests the doctor deleted from the list — but never a billed one
@@ -1836,8 +1840,8 @@ ORDER BY im.created_at DESC;";
                  MAX(p.visit_date)::timestamp AS visit_date,
                  MAX(p.dcode)                 AS dcode,
                  MAX(d.name)                  AS doctor_name,
-                 MAX(r.opno::text)            AS op_number,
-                 MAX(ir.ipno::text)           AS ip_number
+                 MAX(r.op_no::text)            AS op_number,
+                 MAX(ir.ip_no::text)           AS ip_number
           FROM   op_prescription_master p
           LEFT JOIN doctor_master d
                  ON d.dcode = p.dcode AND d.tenant_code = p.tenant_code
@@ -1882,6 +1886,161 @@ ORDER BY im.created_at DESC;";
             }
 
             return result;
+        }
+
+        // ─────────────────────────────────────────────────────────
+        // DOCTOR NOTES CRUD (op_casesheet_doctor_notes)
+        // ─────────────────────────────────────────────────────────
+        public async Task<(bool success, string message, Guid? note_id)> SaveDoctorNote(
+            SaveDoctorNoteRequest req, string tenant_code)
+        {
+            try
+            {
+                using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+                Guid? opGuid = string.IsNullOrWhiteSpace(req.op_id) ? null : Guid.Parse(req.op_id);
+                Guid? ipGuid = string.IsNullOrWhiteSpace(req.ip_id) ? null : Guid.Parse(req.ip_id);
+
+                if (string.IsNullOrWhiteSpace(req.note_id))
+                {
+                    Guid noteId = Guid.NewGuid();
+                    await db.ExecuteAsync(
+                        @"INSERT INTO op_casesheet_doctor_notes
+                          (note_id, op_id, ip_id, custid, dcode, notes,
+                           entereddate, updateddate, tenant_code, usercode, isdeleted)
+                          VALUES
+                          (@note_id, @op_id, @ip_id, @custid, @dcode, @notes,
+                           NOW(), NOW(), @tenant_code, @usercode, false)",
+                        new
+                        {
+                            note_id = noteId,
+                            op_id = opGuid,
+                            ip_id = ipGuid,
+                            req.custid,
+                            req.dcode,
+                            req.notes,
+                            tenant_code,
+                            req.usercode
+                        });
+
+                    return (true, "Doctor note saved", noteId);
+                }
+                else
+                {
+                    Guid noteId = Guid.Parse(req.note_id);
+                    int affected = await db.ExecuteAsync(
+                        @"UPDATE op_casesheet_doctor_notes
+                          SET    op_id       = COALESCE(@op_id, op_id),
+                                 ip_id       = COALESCE(@ip_id, ip_id),
+                                 custid      = CASE WHEN @custid > 0 THEN @custid ELSE custid END,
+                                 dcode       = CASE WHEN @dcode > 0 THEN @dcode ELSE dcode END,
+                                 notes       = @notes,
+                                 usercode    = COALESCE(@usercode, usercode),
+                                 updateddate = NOW()
+                          WHERE  note_id     = @note_id
+                          AND    tenant_code = @tenant_code
+                          AND    isdeleted   = false",
+                        new
+                        {
+                            note_id = noteId,
+                            op_id = opGuid,
+                            ip_id = ipGuid,
+                            req.custid,
+                            req.dcode,
+                            req.notes,
+                            req.usercode,
+                            tenant_code
+                        });
+
+                    if (affected == 0) return (false, "Doctor note not found", null);
+                    return (true, "Doctor note updated", noteId);
+                }
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message, null);
+            }
+        }
+
+        public async Task<List<OpCaseSheetDoctorNoteModel>> GetDoctorNotes(
+            string tenant_code,
+            string? op_id = null,
+            string? ip_id = null,
+            decimal? custid = null,
+            int? dcode = null)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            Guid? opGuid = string.IsNullOrWhiteSpace(op_id) ? null : Guid.Parse(op_id);
+            Guid? ipGuid = string.IsNullOrWhiteSpace(ip_id) ? null : Guid.Parse(ip_id);
+
+            var where = new List<string>
+            {
+                "n.tenant_code = @tenant_code",
+                "n.isdeleted = false"
+            };
+            if (opGuid.HasValue) where.Add("n.op_id = @op_id");
+            if (ipGuid.HasValue) where.Add("n.ip_id = @ip_id");
+            if (custid.HasValue && custid.Value > 0) where.Add("n.custid = @custid");
+            if (dcode.HasValue && dcode.Value > 0) where.Add("n.dcode = @dcode");
+
+            string sql = $@"
+                SELECT n.note_id, n.op_id, n.ip_id, n.custid, n.dcode, n.notes,
+                       n.entereddate::timestamp AS entereddate,
+                       n.updateddate::timestamp AS updateddate,
+                       n.tenant_code, n.usercode, n.isdeleted,
+                       d.name AS doctor_name
+                FROM   op_casesheet_doctor_notes n
+                LEFT JOIN doctor_master d
+                       ON d.dcode = n.dcode AND d.tenant_code = n.tenant_code AND d.deleted = false
+                WHERE  {string.Join(" AND ", where)}
+                ORDER  BY n.entereddate DESC";
+
+            var rows = await db.QueryAsync<OpCaseSheetDoctorNoteModel>(sql, new
+            {
+                tenant_code,
+                op_id = opGuid,
+                ip_id = ipGuid,
+                custid,
+                dcode
+            });
+            return rows.ToList();
+        }
+
+        public async Task<OpCaseSheetDoctorNoteModel?> GetDoctorNoteById(Guid note_id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            string sql = @"
+                SELECT n.note_id, n.op_id, n.ip_id, n.custid, n.dcode, n.notes,
+                       n.entereddate::timestamp AS entereddate,
+                       n.updateddate::timestamp AS updateddate,
+                       n.tenant_code, n.usercode, n.isdeleted,
+                       d.name AS doctor_name
+                FROM   op_casesheet_doctor_notes n
+                LEFT JOIN doctor_master d
+                       ON d.dcode = n.dcode AND d.tenant_code = n.tenant_code AND d.deleted = false
+                WHERE  n.note_id     = @note_id
+                AND    n.tenant_code = @tenant_code
+                AND    n.isdeleted   = false
+                LIMIT 1";
+
+            return await db.QueryFirstOrDefaultAsync<OpCaseSheetDoctorNoteModel>(sql, new { note_id, tenant_code });
+        }
+
+        public async Task<string> DeleteDoctorNote(Guid note_id, string tenant_code, int? usercode = null)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            int rows = await db.ExecuteAsync(
+                @"UPDATE op_casesheet_doctor_notes
+                  SET    isdeleted   = true,
+                         usercode    = COALESCE(@usercode, usercode),
+                         updateddate = NOW()
+                  WHERE  note_id     = @note_id
+                  AND    tenant_code = @tenant_code
+                  AND    isdeleted   = false",
+                new { note_id, tenant_code, usercode });
+
+            return rows > 0 ? "Success" : "Doctor note not found";
         }
 
     }

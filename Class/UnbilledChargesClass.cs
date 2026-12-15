@@ -80,7 +80,7 @@ namespace medico_backend.Class
         // ── Add investigation test charges (called from case sheet save, same tx) ──
         public async Task AddInvestigationChargeRow(
     IDbConnection db, IDbTransaction tx, string? op_id, Guid? ip_id, decimal custid, string tenant_code,
-    string entryId, int? testCode, decimal quantity, decimal? rate, decimal? amount)
+    string entryId, int? testCode, decimal quantity, decimal? rate, decimal? amount, decimal? discount = null)
         {
             var row = new UnbilledChargeRow
             {
@@ -95,7 +95,7 @@ namespace medico_backend.Class
                 quantity = (double?)quantity,
                 rate = (double?)rate,
                 amount = (double?)amount,
-                discount = 0,
+                discount = (double)(discount ?? 0),
                 charityamount = 0,
                 billedstatus = false,
                 tenant_code = tenant_code

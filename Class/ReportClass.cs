@@ -1,4 +1,4 @@
-﻿using Amazon.Runtime;
+using Amazon.Runtime;
 
 using Amazon.S3.Model;
 
@@ -13205,7 +13205,7 @@ WHERE lrd.requestguid::text = @requestguid::text
                         sales_agg AS (
                             SELECT
                                 sd.itemcode,
-                                COALESCE(sd.warehousecode, sm_sal.warehousecode) AS warehousecode,
+                                COALESCE(sd.warehousecode::text, sm_sal.warehousecode::text) AS warehousecode,
                                 TRIM(COALESCE(sd.batchno, '')) AS norm_batchno,
                                 SUM(CASE
                                     WHEN COALESCE(sm_sal.billdate, sm_sal.invoicedate, sm_sal.createddate) >= @effectiveFrom
@@ -13224,10 +13224,10 @@ WHERE lrd.requestguid::text = @requestguid::text
                              AND sm_sal.tenantcode = sd.tenantcode
                             WHERE sd.tenantcode = @tenant_code
                               AND COALESCE(sm_sal.deleted, false) = false
-                              AND (COALESCE(@warehousecode, '') = '' OR COALESCE(sd.warehousecode, sm_sal.warehousecode)::text = @warehousecode)
+                              AND (COALESCE(@warehousecode, '') = '' OR COALESCE(sd.warehousecode::text, sm_sal.warehousecode::text) = @warehousecode)
                               AND (@itemcode IS NULL OR sd.itemcode = @itemcode)
                               AND COALESCE(sm_sal.billdate, sm_sal.invoicedate, sm_sal.createddate) >= @effectiveFrom
-                            GROUP BY sd.itemcode, COALESCE(sd.warehousecode, sm_sal.warehousecode), TRIM(COALESCE(sd.batchno, ''))
+                            GROUP BY sd.itemcode, COALESCE(sd.warehousecode::text, sm_sal.warehousecode::text), TRIM(COALESCE(sd.batchno, ''))
                         ),
                         sales_ret_agg AS (
                             SELECT
