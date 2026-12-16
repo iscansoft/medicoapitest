@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -9,11 +9,14 @@ namespace Medico_Backend.Class
     public class VitalsClass
     {
         private readonly string db_conn;
+        private readonly string _cust_conn;
         private readonly OgQueueClass ogQueue;
 
         public VitalsClass(IConfiguration configuration, OgQueueClass _ogQueue)
         {
             db_conn = configuration.GetConnectionString("conn");
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
             ogQueue = _ogQueue;
         }
 
@@ -404,9 +407,7 @@ namespace Medico_Backend.Class
                     v.vitalentryid,
                     v.tenant_code,
                     v.token_no,
-                    c.isvip,
                     v.custcode,
-                    c.name AS patient_name,
                     v.dcode,
                     d.name AS doctor_name,
                     v.in1,
@@ -429,17 +430,54 @@ namespace Medico_Backend.Class
                     v.created_at,
                     v.updated_at
                 FROM vitals_entry v
-                LEFT JOIN customerdb.customer_registration_master r
-    ON r.custcode = v.custcode AND r.tenant_code = v.tenant_code
-LEFT JOIN customerdb.customer_master c
-    ON c.custid = r.custid
                 LEFT JOIN doctor_master d ON d.dcode = v.dcode AND d.tenant_code = v.tenant_code
                 WHERE v.tenant_code = @tenant_code
                 AND v.deleted = false
                 AND v.status != 'dummy'
                 ORDER BY v.created_at DESC";
 
-            var result = await db.QueryAsync(sql, new { tenant_code });
+            var result = (await db.QueryAsync(sql, new { tenant_code })).ToList();
+            if (result.Count == 0) return result;
+
+            var custcodes = result
+                .Select(r => (string?)r.custcode)
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Distinct()
+                .ToArray();
+
+            var custMap = new Dictionary<string, (bool? isvip, string? patient_name)>();
+            if (custcodes.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<(string custcode, bool? isvip, string? patient_name)>(@"
+                    SELECT r.custcode, c.isvip, c.name AS patient_name
+                    FROM customer_registration_master r
+                    LEFT JOIN customer_master c ON c.custid = r.custid
+                    WHERE r.custcode = ANY(@custcodes) AND r.tenant_code = @tenant_code",
+                    new { custcodes, tenant_code });
+                foreach (var cr in custRows)
+                {
+                    if (!custMap.ContainsKey(cr.custcode))
+                        custMap[cr.custcode] = (cr.isvip, cr.patient_name);
+                }
+            }
+
+            foreach (var r in result)
+            {
+                var dict = (IDictionary<string, object?>)r;
+                string? cc = dict.TryGetValue("custcode", out var v) ? v?.ToString() : null;
+                if (!string.IsNullOrEmpty(cc) && custMap.TryGetValue(cc, out var c))
+                {
+                    dict["isvip"] = c.isvip;
+                    dict["patient_name"] = c.patient_name;
+                }
+                else
+                {
+                    dict["isvip"] = null;
+                    dict["patient_name"] = null;
+                }
+            }
+
             return result;
         }
 

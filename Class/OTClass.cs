@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using medico_backend.Model;
 using Npgsql;
 using System.Data;
@@ -33,6 +33,7 @@ namespace medico_backend.Class
     public class OTClass
     {
         private readonly string _db_conn;
+        private readonly string _cust_conn;
         private readonly UnbilledChargesClass _unbilledCls;
         private readonly ItemMasterClass _itemMasterCls;   
 
@@ -41,6 +42,8 @@ namespace medico_backend.Class
                        ItemMasterClass itemMasterCls)      
         {
             _db_conn = configuration.GetConnectionString("conn")!;
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
             _unbilledCls = unbilledCls;
             _itemMasterCls = itemMasterCls;                
         }
@@ -345,48 +348,56 @@ namespace medico_backend.Class
             string sql = @"
         SELECT
             r.*,
-            c.name         AS patient_name,
-            c.mobile,
-            c.gender,
-            c.ageyears,
-            c.isvip,
             dm.name        AS doctor_name,
             dm.qualification AS doctor_qualification,
             dm.spcode      AS doctor_spcode
         FROM ot_surgery_request r
-        LEFT JOIN customerdb.customer_master c
-               ON c.custid::numeric = r.custid::numeric
-              AND c.deleted = false
         LEFT JOIN doctor_master dm
                ON dm.dcode = r.dcode
               AND TRIM(dm.tenant_code) = TRIM(r.tenant_code)
               AND dm.deleted = false
         WHERE r.request_id = @request_id AND r.tenant_code = @tenant_code AND r.isdeleted = false";
 
-            return await db.QueryFirstOrDefaultAsync<OtSurgeryRequestListModel>(
+            var item = await db.QueryFirstOrDefaultAsync<OtSurgeryRequestListModel>(
                 sql, new { request_id, tenant_code });
+            if (item == null) return null;
+
+            long? cid = (long?)item.custid;
+            if (cid.HasValue && cid.Value > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var cust = await custDb.QueryFirstOrDefaultAsync<(string? patient_name, string? mobile, string? gender, int? ageyears, bool? isvip)>(@"
+                    SELECT c.name AS patient_name, c.mobile, c.gender, c.ageyears, c.isvip
+                    FROM customer_master c
+                    WHERE c.custid = @custid AND COALESCE(c.deleted, false) = false
+                    LIMIT 1",
+                    new { custid = cid.Value });
+                item.patient_name = cust.patient_name;
+                item.mobile = cust.mobile;
+                item.gender = cust.gender;
+                item.ageyears = cust.ageyears;
+                item.isvip = cust.isvip;
+            }
+
+            return item;
         }
 
         public async Task<List<OtSurgeryRequestListModel>> GetSurgeryRequestList(
-            string tenant_code, string? status = null, decimal? custid = null)
+            string tenant_code, string? status = null, decimal? custid = null,
+            DateTime? fromdate = null, DateTime? todate = null)
         {
             using IDbConnection db = GetConnection();
+
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtEnd = todate?.Date.AddDays(1);
 
             string sql = @"
         SELECT
             r.*,
-            c.name         AS patient_name,
-            c.mobile,
-            c.gender,
-            c.ageyears,
-            c.isvip,
             dm.name        AS doctor_name,
             dm.qualification AS doctor_qualification,
             dm.spcode      AS doctor_spcode
         FROM ot_surgery_request r
-        LEFT JOIN customerdb.customer_master c
-               ON c.custid::numeric = r.custid::numeric
-              AND c.deleted = false
         LEFT JOIN doctor_master dm
                ON dm.dcode = r.dcode
               AND TRIM(dm.tenant_code) = TRIM(r.tenant_code)
@@ -395,11 +406,49 @@ namespace medico_backend.Class
 
             if (!string.IsNullOrWhiteSpace(status)) sql += " AND r.status = @status";
             if (custid.HasValue) sql += " AND r.custid = @custid";
+            if (fromDt.HasValue) sql += " AND r.created_at >= @fromdate::timestamp";
+            if (toDtEnd.HasValue) sql += " AND r.created_at < @todate::timestamp";
             sql += " ORDER BY r.created_at DESC";
 
-            var res = await db.QueryAsync<OtSurgeryRequestListModel>(sql,
-                new { tenant_code, status = status?.ToUpper(), custid });
-            return res.ToList();
+            var res = (await db.QueryAsync<OtSurgeryRequestListModel>(sql,
+                new
+                {
+                    tenant_code,
+                    status = status?.ToUpper(),
+                    custid,
+                    fromdate = fromDt,
+                    todate = toDtEnd
+                })).ToList();
+
+            if (res.Count > 0)
+            {
+                var custIds = res.Select(r => (long?)r.custid).Where(x => x.HasValue && x.Value > 0).Select(x => x!.Value).Distinct().ToArray();
+                if (custIds.Length > 0)
+                {
+                    using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                    var custRows = await custDb.QueryAsync<(long custid, string? patient_name, string? mobile, string? gender, int? ageyears, bool? isvip)>(@"
+                        SELECT c.custid::bigint, c.name AS patient_name, c.mobile, c.gender, c.ageyears, c.isvip
+                        FROM customer_master c
+                        WHERE c.custid = ANY(@custIds) AND COALESCE(c.deleted, false) = false",
+                        new { custIds });
+
+                    var custMap = custRows.ToDictionary(x => x.custid);
+                    foreach (var r in res)
+                    {
+                        long? cid = (long?)r.custid;
+                        if (cid.HasValue && custMap.TryGetValue(cid.Value, out var c))
+                        {
+                            r.patient_name = c.patient_name;
+                            r.mobile = c.mobile;
+                            r.gender = c.gender;
+                            r.ageyears = c.ageyears;
+                            r.isvip = c.isvip;
+                        }
+                    }
+                }
+            }
+
+            return res;
         }
 
         // FIXED: now also clears any pending OT_PROCEDURE / OT_CONSUMABLE / OT_IMPLANT

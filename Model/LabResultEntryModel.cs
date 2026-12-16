@@ -229,7 +229,7 @@ namespace medico_backend.Model
     public class ViewResultSearch
     {
         public int requestsno { get; set; }
-        public DateTimeOffset requestdatetime { get; set; }
+        public DateTimeOffset? requestdatetime { get; set; }
         public string? custcode { get; set; }
         public string? name { get; set; }
         public string? doctor { get; set; }

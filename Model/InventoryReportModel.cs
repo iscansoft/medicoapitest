@@ -52,7 +52,9 @@ namespace medico_backend.Model
         public string? consultant { get; set; }
         public decimal grossamount { get; set; }
         public decimal discountamount { get; set; }
+        public string? taxpercentage { get; set; }
         public decimal taxamount { get; set; }
+        public decimal roundoff { get; set; }
         public decimal netamount { get; set; }
         public decimal paidamount { get; set; }
         public decimal balanceamount { get; set; }
@@ -104,7 +106,9 @@ namespace medico_backend.Model
         public int invoicecount { get; set; }
         public decimal grossamount { get; set; }
         public decimal discountamount { get; set; }
+        public string? taxpercentage { get; set; }
         public decimal taxamount { get; set; }
+        public decimal roundoff { get; set; }
         public decimal netamount { get; set; }
 
         // Profitability
@@ -311,5 +315,39 @@ namespace medico_backend.Model
         public bool detailed { get; set; }
         public string? datefiltertype { get; set; }
         public string? tenant_code { get; set; }
+    }
+
+    public class ConsolidatedSalesDateRowDto
+    {
+        public DateTime date { get; set; }
+        public string date_label { get; set; } = string.Empty;
+        public string bill_from { get; set; } = string.Empty;
+        public string bill_to { get; set; } = string.Empty;
+        public int bill_count { get; set; }
+        public decimal gross_amount { get; set; }
+        public decimal discount_amount { get; set; }
+        public string tax_percents { get; set; } = string.Empty;
+        public decimal tax_amount { get; set; }
+        public decimal net_amount { get; set; }
+        public decimal collected_amount { get; set; }
+        public Dictionary<string, decimal> paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public decimal balance_amount { get; set; }
+    }
+
+    public class ConsolidatedSalesReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public string? warehouse_name { get; set; }
+        public List<string> paymode_columns { get; set; } = new();
+        public List<ConsolidatedSalesDateRowDto> rows { get; set; } = new();
+        public int total_bill_count { get; set; }
+        public decimal total_gross { get; set; }
+        public decimal total_discount { get; set; }
+        public decimal total_tax { get; set; }
+        public decimal total_net { get; set; }
+        public decimal total_collected { get; set; }
+        public Dictionary<string, decimal> total_paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public decimal total_balance { get; set; }
     }
 }

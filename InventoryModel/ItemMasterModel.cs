@@ -75,6 +75,7 @@ namespace medico_backend.InventoryModel
 
         public string tenantcode { get; set; }
         public string? schedule { get; set; }
+        public long? scheduleid { get; set; }
 
         public bool isnarcoticdrug { get; set; } = false;
     }
@@ -789,6 +790,7 @@ namespace medico_backend.InventoryModel
         public string gstnumber { get; set; }
 
         public decimal rate { get; set; }
+        public decimal taxpercentage { get; set; }
         public decimal receivedqty { get; set; }
         public decimal returnedqty { get; set; }
         public decimal availableqty { get; set; }   // receivedqty - returnedqty
@@ -840,6 +842,8 @@ namespace medico_backend.InventoryModel
         public decimal totalqty { get; set; }   // returnqty * packsize
         public decimal rate { get; set; }
         public decimal amount { get; set; }     // totalqty * rate
+        public decimal taxpercentage { get; set; }   // from the purchase line
+        public decimal taxamount { get; set; }       // amount * taxpercentage / 100
 
         public long? warehousecode { get; set; }
         public string? remarks { get; set; }
@@ -969,6 +973,15 @@ public long? customercode { get; set; }
         public long? usercode { get; set; }
 
         public string? tenantcode { get; set; }
+
+        [Write(false)] public string? billno { get; set; }
+        [Write(false)] public DateTime? billdate { get; set; }
+        [Write(false)] public string? salestype { get; set; }
+        [Write(false)] public string? patientid { get; set; }
+        [Write(false)] public string? patientname { get; set; }
+        [Write(false)] public string? mobileno { get; set; }
+        [Write(false)] public string? address { get; set; }
+        [Write(false)] public string? consultant { get; set; }
     }
 
      public class stock_adjustment_log
@@ -1612,6 +1625,22 @@ public long? customercode { get; set; }
         // Financials
         public decimal rate { get; set; }
         public decimal total_amount { get; set; }
+
+        // Store / Warehouse
+        public string? warehouse_code { get; set; }
+        public string? warehouse_name { get; set; }
+    }
+    public class ItemSalesStoreSectionDto
+    {
+        public string warehouse_code { get; set; } = string.Empty;
+        public string warehouse_name { get; set; } = "Main Store";
+        public decimal opening_balance { get; set; }
+        public decimal total_received { get; set; }
+        public decimal total_issued { get; set; }
+        public decimal closing_balance { get; set; }
+        public decimal total_sales_amount { get; set; }
+        public decimal current_stock { get; set; }
+        public List<ItemSalesReportRowDto> transactions { get; set; } = new();
     }
     public class ItemSalesReportSummary
     {
@@ -1626,6 +1655,7 @@ public long? customercode { get; set; }
         public ItemSalesReportItemHeader Item { get; set; } = new();
         public ItemSalesReportSummary Summary { get; set; } = new();
         public List<ItemSalesReportRowDto> Transactions { get; set; } = new();
+        public List<ItemSalesStoreSectionDto> StoreWise { get; set; } = new();
     }
 
     public class ItemSalesReportHeaderInfo
@@ -1682,6 +1712,21 @@ public long? customercode { get; set; }
         public decimal BalanceQty { get; set; }
         public decimal Rate { get; set; }
         public decimal TotalAmount { get; set; }
+        public string? WarehouseCode { get; set; }
+        public string? WarehouseName { get; set; }
+    }
+
+    public class ItemSalesStoreSectionInfo
+    {
+        public string WarehouseCode { get; set; } = string.Empty;
+        public string WarehouseName { get; set; } = "Main Store";
+        public decimal OpeningBalance { get; set; }
+        public decimal TotalReceived { get; set; }
+        public decimal TotalIssued { get; set; }
+        public decimal ClosingBalance { get; set; }
+        public decimal TotalSalesAmount { get; set; }
+        public decimal CurrentStock { get; set; }
+        public List<ItemSalesReportRowInfo> Transactions { get; set; } = new();
     }
 
     public class ItemSalesReportSummaryInfo
@@ -1698,6 +1743,7 @@ public long? customercode { get; set; }
         public ItemSalesReportHeaderInfo Header { get; set; } = new();
         public ItemSalesReportSummaryInfo Summary { get; set; } = new();
         public List<ItemSalesReportRowInfo> Transactions { get; set; } = new();
+        public List<ItemSalesStoreSectionInfo> StoreWise { get; set; } = new();
     }
     public class UnbillCancelQueueRequest
     {
@@ -1777,5 +1823,17 @@ public long? customercode { get; set; }
         public DateTime? last_used_date { get; set; }
         public string? tenantcode { get; set; }
         public string? snoprint { get; set; }
+    }
+    public class schedule_master
+    {
+        public long scheduleid { get; set; }
+        public string schedulename { get; set; } = string.Empty;
+        public string? schedulecode { get; set; }
+        public string? description { get; set; }
+        public bool isdeleted { get; set; } = false;
+        public int? usercode { get; set; }
+        public string? tenantcode { get; set; }
+        public DateTime entereddate { get; set; }
+        public DateTime ibsdate { get; set; }
     }
 }

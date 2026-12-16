@@ -8,6 +8,7 @@ namespace Medico_Backend.Class
     public class DepartmentMasterClass
     {
         private readonly string db_conn;
+        private readonly string _cust_conn;
 
         private static readonly TimeZoneInfo Tz = GetIndianTimeZone();
 
@@ -23,6 +24,8 @@ namespace Medico_Backend.Class
         public DepartmentMasterClass(IConfiguration configuration)
         {
             db_conn = configuration.GetConnectionString("conn");
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
         }
 
         // ───────── INSERT (tenant-wise, auto-increment key) ─────────
@@ -178,10 +181,14 @@ bill_lines AS (
            lrm.requestdatetime   AS bill_date,
            lrm.name              AS patient_name,
            lrm.mobileno,
+           lrm.custid,
+           lrm.dcode,
+           lrm.usercode,
            lrm.concessionreason  AS reason,
+           (COALESCE(lrm.discountamount,0)+COALESCE(lrm.specialdiscount,0)+COALESCE(lrm.ourdiscount,0))::float8 AS bill_discount,
            COALESCE(lrm.totalamount,0)::float8 AS bill_total,
-           LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0))::float8 AS bill_paid,
-           LEAST(COALESCE(lrm.advanceamount,0), COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0))::float8 AS bill_adv,
+           GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid)::float8 AS bill_paid,
+           LEAST(GREATEST(GREATEST(0, COALESCE(lrm.advanceamount,0) - fp.future_adv), fp.period_adv), GREATEST(0, LEAST(COALESCE(lrm.paidamount,0), COALESCE(lrm.totalamount,0)) - fp.future_paid))::float8 AS bill_adv,
            COALESCE(dm.dptcode,0)::numeric AS dptcode,
            COALESCE(dm.name,'OTHER SERVICES') AS department_name,
            COALESCE(gm.gcode,0)::numeric AS gcode,
@@ -198,6 +205,20 @@ bill_lines AS (
      CROSS JOIN LATERAL (SELECT GREATEST(COALESCE(lrd.testamount,0),
                                          COALESCE(lrd.newamount,0)+COALESCE(lrd.discount,0),
                                          COALESCE(lrd.testrate,0)*COALESCE(lrd.qty,1))::float8 AS line_gross) g
+      LEFT JOIN LATERAL (
+          SELECT COALESCE(SUM(CASE WHEN COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS future_paid,
+                 COALESCE(SUM(CASE WHEN COALESCE(bcb.collected_date, bcb.entereddate) >= @toUtc
+                                    AND UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED')
+                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS future_adv,
+                 COALESCE(SUM(CASE WHEN COALESCE(bcb.collected_date, bcb.entereddate) < @toUtc
+                                    AND UPPER(COALESCE(bcb.collection_type,'')) IN ('ADVANCE','ADVANCE ADJUSTED')
+                                   THEN bcb.collectedamount ELSE 0 END), 0)::float8 AS period_adv
+            FROM balancecollectionby bcb
+           WHERE bcb.request_guid = lrm.requestguid::text
+             AND bcb.tenant_code = lrm.tenant_code
+             AND COALESCE(bcb.deleted,false) = false
+      ) fp ON true
       LEFT JOIN test_master tm
         ON tm.tcode = lrd.tcode AND tm.tenant_code = lrm.tenant_code AND COALESCE(tm.deleted,false)=false
       LEFT JOIN group_master gm
@@ -263,16 +284,28 @@ bill_lines AS (
 
             // 2) Real money collected in the period, by paymode. OLD_DUE = bill dated before from_date.
             string paySql = $@"
-                WITH coll AS (
+                WITH coll_base AS (
                     SELECT bcb.request_guid,
                            CASE WHEN lrm.requestdatetime < @fromUtc THEN 'OLD_DUE' ELSE 'BILL' END AS source,
-                           UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) AS paymode,
-                           SUM(bcb.collectedamount)::float8 AS amount
+                           UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(bcb.collection_type),''), 'CASH')) AS raw_paymode,
+                           bcb.collectedamount::float8 AS collectedamount,
+                           COALESCE(lrm.pmc1_amount, 0)::float8 AS pmc1_amt,
+                           COALESCE(lrm.pmc2_amount, 0)::float8 AS pmc2_amt,
+                           COALESCE(lrm.pmc3_amount, 0)::float8 AS pmc3_amt,
+                           UPPER(COALESCE(NULLIF(TRIM(pm1.name),''), 'CASH')) AS pmc1_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm2.name),''), 'CARD')) AS pmc2_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm3.name),''), 'UPI'))  AS pmc3_name
                       FROM balancecollectionby bcb
                       JOIN lab_request_master lrm
                         ON lrm.requestguid::text = bcb.request_guid AND lrm.tenant_code = bcb.tenant_code
                       LEFT JOIN paymode_master pm
                         ON pm.pmcode = bcb.pmcode AND pm.tenant_code = bcb.tenant_code AND COALESCE(pm.deleted,false)=false
+                      LEFT JOIN paymode_master pm1
+                        ON pm1.pmcode = lrm.pmc1 AND (pm1.tenant_code = lrm.tenant_code OR pm1.tenant_code IS NULL OR pm1.tenant_code IN ('0','')) AND COALESCE(pm1.deleted,false)=false
+                      LEFT JOIN paymode_master pm2
+                        ON pm2.pmcode = lrm.pmc2 AND (pm2.tenant_code = lrm.tenant_code OR pm2.tenant_code IS NULL OR pm2.tenant_code IN ('0','')) AND COALESCE(pm2.deleted,false)=false
+                      LEFT JOIN paymode_master pm3
+                        ON pm3.pmcode = lrm.pmc3 AND (pm3.tenant_code = lrm.tenant_code OR pm3.tenant_code IS NULL OR pm3.tenant_code IN ('0','')) AND COALESCE(pm3.deleted,false)=false
                      WHERE bcb.tenant_code = @t
                        AND COALESCE(bcb.deleted,false) = false
                        AND COALESCE(bcb.collectedamount,0) > 0.004
@@ -283,6 +316,30 @@ bill_lines AS (
                        AND (@cnt IS NULL OR bcb.cntcode = @cnt)
                        AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS','IP'))
                        {Live}
+                ),
+                coll AS (
+                    SELECT cb.request_guid,
+                           cb.source,
+                           split.paymode,
+                           SUM(split.amt)::float8 AS amount
+                      FROM coll_base cb
+                      CROSS JOIN LATERAL (
+                          SELECT cb.pmc1_name AS paymode, cb.collectedamount * (cb.pmc1_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                           WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc1_amt > 0.004
+                          UNION ALL
+                          SELECT cb.pmc2_name AS paymode, cb.collectedamount * (cb.pmc2_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                           WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc2_amt > 0.004
+                          UNION ALL
+                          SELECT cb.pmc3_name AS paymode, cb.collectedamount * (cb.pmc3_amt / (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt)) AS amt
+                           WHERE (cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004 AND cb.pmc3_amt > 0.004
+                          UNION ALL
+                          SELECT cb.raw_paymode AS paymode, cb.collectedamount AS amt
+                           WHERE NOT ((cb.raw_paymode = 'MIXED' OR ((cb.pmc1_amt > 0.004)::int + (cb.pmc2_amt > 0.004)::int + (cb.pmc3_amt > 0.004)::int) > 1)
+                             AND (cb.pmc1_amt + cb.pmc2_amt + cb.pmc3_amt) > 0.004)
+                      ) split
                      GROUP BY 1, 2, 3
                 ),
                 {LinesCte(Live + " AND lrm.requestguid::text IN (SELECT request_guid FROM coll)", false)},
@@ -300,10 +357,11 @@ bill_lines AS (
 
             // 3) Overall outstanding up to to_date
             string dueSql = $@"
-                WITH {LinesCte(Live + " AND lrm.requestdatetime < @toUtc AND (COALESCE(lrm.totalamount,0)-COALESCE(lrm.paidamount,0)) > 0.05" + BranchCnt, false)}
+                WITH {LinesCte(Live + " AND lrm.requestdatetime < @toUtc" + BranchCnt, false)}
                 SELECT dptcode, department_name, SUM((bill_total - bill_paid) * share)::float8 AS due
                   FROM bill_lines
                  WHERE dptcode > 0 AND (@dpt IS NULL OR dptcode = @dpt)
+                   AND (bill_total - bill_paid) > 0.05
                  GROUP BY dptcode, department_name";
 
             // 4) Cancelled bills in the period (their lines are flagged isdeleted, so no line filter)
@@ -363,15 +421,12 @@ bill_lines AS (
                        rm.receiptsnoprint   AS receipt_no,
                        rm.receiptdate       AS receipt_date,
                        rm.custid::numeric   AS custid,
-                       COALESCE(NULLIF(TRIM(CONCAT(cm.initial,' ',cm.name)),''), NULLIF(cm.name,''), '') AS patient_name,
-                       COALESCE(NULLIF(cm.mobile,''), NULLIF(cm.phone,''), '') AS mobileno,
                        UPPER(COALESCE(NULLIF(TRIM(pm.name),''), 'CASH')) AS paymode,
                        rm.paymentreference  AS reference_no,
                        COALESCE(rm.amountpaid,0)::float8 AS amount
                   FROM receipt_master rm
                   LEFT JOIN paymode_master pm
                     ON pm.pmcode = rm.pmcode AND pm.tenant_code = rm.tenant_code AND COALESCE(pm.deleted,false)=false
-                  LEFT JOIN customerdb.customer_master cm ON cm.custid = rm.custid
                  WHERE rm.tenant_code = @t
                    AND rm.receipttype IN ('ADVANCE','ADVANCE_REFUND')
                    AND COALESCE(rm.isdeleted,false)=false AND COALESCE(rm.deleted,false)=false
@@ -411,6 +466,30 @@ bill_lines AS (
                 }
             }
 
+            string billsSql = $@"
+                WITH {LinesCte(Live + InPeriod + BranchCnt, false)}
+                SELECT bl.dptcode,
+                       bl.department_name,
+                       COALESCE(NULLIF(TRIM(bl.bill_no),''), bl.requestguid) AS bill_no,
+                       bl.bill_date,
+                       bl.custid::numeric AS custid,
+                       COALESCE(NULLIF(TRIM(bl.patient_name),''), '') AS patient_name,
+                       COALESCE(bl.custid::text, '') AS uhid,
+                       COALESCE(NULLIF(TRIM(bl.mobileno),''), '') AS mobileno,
+                       COALESCE(NULLIF(TRIM(dm.doctorfullname),''), NULLIF(TRIM(dm.name),''), '') AS ref_by,
+                       SUM(bl.bill_discount * bl.share)::float8 AS discount_amount,
+                       SUM(bl.bill_total * bl.share)::float8 AS net_amount,
+                       SUM(bl.bill_paid * bl.share)::float8 AS paid_amount,
+                       SUM((bl.bill_total - bl.bill_paid) * bl.share)::float8 AS balance_amount,
+                       COALESCE(NULLIF(TRIM(um.name),''), '') AS user_name
+                  FROM bill_lines bl
+                  LEFT JOIN doctor_master dm ON dm.dcode = bl.dcode AND dm.tenant_code = @t
+                  LEFT JOIN mastertenant.user_master um ON um.user_code = bl.usercode
+                 WHERE bl.dptcode > 0 AND (@dpt IS NULL OR bl.dptcode = @dpt)
+                 GROUP BY bl.dptcode, bl.department_name, bl.requestguid, bl.bill_no, bl.bill_date, bl.patient_name,
+                          bl.custid, bl.mobileno, dm.doctorfullname, dm.name, um.name
+                 ORDER BY bl.dptcode, bl.bill_date DESC";
+
             var tLines     = Run<LineRow>(linesSql);
             var tPay       = Run<PayRow>(paySql);
             var tDue       = Run<DueRow>(dueSql);
@@ -418,7 +497,47 @@ bill_lines AS (
             var tAdv       = Run<AdvRow>(advSql);
             var tAdvDet    = Run<AdvDetailRow>(advDetailSql);
             var tDocAdvice = RunDocAdvice(docAdviceSql);
-            await Task.WhenAll(tLines, tPay, tDue, tCancel, tAdv, tAdvDet, tDocAdvice);
+            var tBills     = Run<BillRow>(billsSql);
+            await Task.WhenAll(tLines, tPay, tDue, tCancel, tAdv, tAdvDet, tDocAdvice, tBills);
+
+            var allCustIds = tAdvDet.Result.Where(x => x.custid.HasValue).Select(x => (long)x.custid!.Value)
+                .Concat(tBills.Result.Where(x => x.custid.HasValue).Select(x => (long)x.custid!.Value))
+                .Distinct().ToArray();
+            if (allCustIds.Length > 0)
+            {
+                using var custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<(long custid, string? patient_name, string? mobileno, string? uhid)>(@"
+                    SELECT cm.custid::bigint,
+                           COALESCE(NULLIF(TRIM(CONCAT(cm.initial,' ',cm.name)),''), NULLIF(cm.name,''), '') AS patient_name,
+                           COALESCE(NULLIF(cm.mobile,''), NULLIF(cm.phone,''), '') AS mobileno,
+                           COALESCE(NULLIF(TRIM(cm.custcode),''), NULLIF(TRIM(cm.bhcustcode),''), '') AS uhid
+                    FROM customer_master cm
+                    WHERE cm.custid = ANY(@allCustIds)",
+                    new { allCustIds });
+                var custMap = custRows.ToDictionary(x => x.custid);
+
+                foreach (var a in tAdvDet.Result)
+                {
+                    if (a.custid.HasValue && custMap.TryGetValue((long)a.custid.Value, out var c))
+                    {
+                        a.patient_name = c.patient_name;
+                        a.mobileno = c.mobileno;
+                    }
+                    else
+                    {
+                        a.patient_name ??= "";
+                        a.mobileno ??= "";
+                    }
+                }
+
+                foreach (var b in tBills.Result)
+                {
+                    if (b.custid.HasValue && custMap.TryGetValue((long)b.custid.Value, out var c) && !string.IsNullOrWhiteSpace(c.uhid))
+                    {
+                        b.uhid = c.uhid;
+                    }
+                }
+            }
 
             // ── assemble ──
             var depts = new Dictionary<decimal, DepartmentCollectionItem>();
@@ -504,6 +623,31 @@ bill_lines AS (
                 }).ToList();
                 d.cancelled_count = grp.Select(c => c.requestguid).Distinct().Count();
                 d.cancelled_amount = d.cancelled_bills.Sum(c => c.amount);
+            }
+
+            foreach (var grp in tBills.Result.GroupBy(b => b.dptcode))
+            {
+                var d = D(grp.Key, grp.First().department_name);
+                d.bills = grp.Select((b, idx) =>
+                {
+                    decimal netAmt = M(b.net_amount);
+                    return new DepartmentBillItem
+                    {
+                        sno = idx + 1,
+                        bill_no = b.bill_no,
+                        bill_date = b.bill_date,
+                        patient_name = b.patient_name,
+                        uhid = b.uhid,
+                        mobileno = b.mobileno,
+                        ref_by = b.ref_by,
+                        discount_amount = M(b.discount_amount),
+                        net_amount = netAmt,
+                        amount = netAmt,
+                        paid_amount = M(b.paid_amount),
+                        balance_amount = M(b.balance_amount),
+                        user_name = b.user_name
+                    };
+                }).ToList();
             }
 
             foreach (var d in depts.Values)
@@ -637,6 +781,23 @@ bill_lines AS (
             public decimal dptcode { get; set; }
             public string department_name { get; set; } = "";
             public double due { get; set; }
+        }
+        private class BillRow
+        {
+            public decimal dptcode { get; set; }
+            public string department_name { get; set; } = "";
+            public string bill_no { get; set; } = "";
+            public DateTime? bill_date { get; set; }
+            public decimal? custid { get; set; }
+            public string patient_name { get; set; } = "";
+            public string uhid { get; set; } = "";
+            public string mobileno { get; set; } = "";
+            public string ref_by { get; set; } = "";
+            public double discount_amount { get; set; }
+            public double net_amount { get; set; }
+            public double paid_amount { get; set; }
+            public double balance_amount { get; set; }
+            public string user_name { get; set; } = "";
         }
         private class CancelRow
         {

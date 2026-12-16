@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Medico_Backend.Class;
 using Medico_Backend.Model;
 
@@ -16,10 +16,11 @@ namespace Medico_Backend.Controllers
         }
 
         [HttpGet("get-all")]
-        public async Task<IActionResult> GetAll()
+        public async Task<IActionResult> GetAll(
+            DateOnly? from_date = null, DateOnly? to_date = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
-            var data = await cls.GetAll(tenant);
+            var data = await cls.GetAll(tenant, from_date, to_date);
             return Ok(data);
         }
 

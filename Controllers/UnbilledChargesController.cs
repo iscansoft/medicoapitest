@@ -1,4 +1,4 @@
-﻿using medico_backend.Class;
+using medico_backend.Class;
 using medico_backend.Model;
 using Microsoft.AspNetCore.Mvc;
 
@@ -99,13 +99,16 @@ namespace medico_backend.Controllers
         // GET api/UnbilledCharges/get-all?ip_id=...
         [HttpGet("get-all")]
         public async Task<IActionResult> GetAll(
-            [FromQuery] string? op_id, [FromQuery] Guid? ip_id)
+            [FromQuery] string? op_id,
+            [FromQuery] Guid? ip_id,
+            [FromQuery] DateOnly? from_date = null,
+            [FromQuery] DateOnly? to_date = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
             if (string.IsNullOrWhiteSpace(tenant))
                 return BadRequest("tenant_code header is required");
 
-            var data = await cls.GetAllUnbilled(tenant, op_id, ip_id);
+            var data = await cls.GetAllUnbilled(tenant, op_id, ip_id, from_date, to_date);
             return Ok(data);
         }
         // POST api/UnbilledCharges/update

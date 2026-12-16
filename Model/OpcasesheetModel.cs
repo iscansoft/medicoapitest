@@ -158,11 +158,14 @@ namespace medico_backend.Model
         public string? afternoon_dose { get; set; }
         public string? evening_dose { get; set; }
         public string? night_dose { get; set; }
-        public string? dose_unit { get; set; }
+        public string? dose_unit { get; set; } //unit master of pharmacy
         public bool before_food { get; set; } = false;
         public bool after_food { get; set; } = false;
         public int? days { get; set; }
         public string? frequency { get; set; }   // Daily / Weekly twice / Alternate days ...
+        public string? category { get; set; } //tab,syr
+        public string? dosage { get; set; } //mg,ml,gm
+        public string? time { get; set; }  //5min,10min
         public decimal? qty { get; set; }
         public string? route { get; set; }   // ORAL / IV / IM / TOPICAL
 
@@ -231,6 +234,8 @@ namespace medico_backend.Model
         public decimal quantity { get; set; } = 1;
         public decimal? rate { get; set; }
         public decimal? amount { get; set; }
+        public decimal? discount { get; set; }
+        public string? notes { get; set; }
 
 
         // Result tracking
@@ -363,6 +368,9 @@ namespace medico_backend.Model
         public bool after_food { get; set; } = false;
         public int? days { get; set; }
         public string? frequency { get; set; }   // Daily / Weekly twice / Alternate days ...
+        public string? category { get; set; }
+        public string? dosage { get; set; }
+        public string? time { get; set; }
         public decimal? qty { get; set; }
         public string? route { get; set; }
         public decimal? rate { get; set; }
@@ -398,6 +406,8 @@ namespace medico_backend.Model
         public decimal quantity { get; set; } = 1;
         public decimal? rate { get; set; }
         public decimal? amount { get; set; }
+        public decimal? discount { get; set; }
+        public string? notes { get; set; }
     }
 
 
@@ -656,5 +666,35 @@ namespace medico_backend.Model
         public int dcode { get; set; }
         public string? doctor_name { get; set; }
         public List<CaseSheetPrescriptionViewModel> prescription_list { get; set; } = new();
+    }
+
+    [Table("op_casesheet_doctor_notes")]
+    public class OpCaseSheetDoctorNoteModel
+    {
+        [ExplicitKey]
+        public Guid note_id { get; set; } = Guid.NewGuid();
+        public Guid? op_id { get; set; }
+        public Guid? ip_id { get; set; }
+        public decimal custid { get; set; }
+        public int dcode { get; set; }
+        public string? notes { get; set; }
+        public DateTime entereddate { get; set; } = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Utc);
+        public DateTime updateddate { get; set; } = DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Utc);
+        public string? tenant_code { get; set; }
+        public int? usercode { get; set; }
+        public bool isdeleted { get; set; } = false;
+        [Write(false)]
+        public string? doctor_name { get; set; }
+    }
+
+    public class SaveDoctorNoteRequest
+    {
+        public string? note_id { get; set; }   // null = create, value = update
+        public string? op_id { get; set; }
+        public string? ip_id { get; set; }
+        public decimal custid { get; set; }
+        public int dcode { get; set; }
+        public string? notes { get; set; }
+        public int? usercode { get; set; }
     }
 }

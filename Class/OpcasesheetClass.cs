@@ -12,12 +12,15 @@ namespace medico_backend.Class
     public class NewOPCaseSheetClass
     {
         private readonly string _db_conn;
+        private readonly string _cust_conn;
         private readonly UnbilledChargesClass _unbilledCls;
         private readonly ItemMasterClass _itemMasterCls;
 
         public NewOPCaseSheetClass(IConfiguration configuration, UnbilledChargesClass unbilledCls, ItemMasterClass itemMasterCls)
         {
             _db_conn = configuration.GetConnectionString("conn")!;
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
             _unbilledCls = unbilledCls;
             _itemMasterCls = itemMasterCls;
         }
@@ -106,7 +109,10 @@ namespace medico_backend.Class
                             ADD COLUMN IF NOT EXISTS batch_expiry_date date,
                             ADD COLUMN IF NOT EXISTS stockcode         bigint,
                             ADD COLUMN IF NOT EXISTS warehousecode     bigint,
-                            ADD COLUMN IF NOT EXISTS frequency         varchar(100);
+                            ADD COLUMN IF NOT EXISTS frequency         varchar(100),
+                            ADD COLUMN IF NOT EXISTS category          varchar(255),
+                            ADD COLUMN IF NOT EXISTS dosage            varchar(255),
+                            ADD COLUMN IF NOT EXISTS time              varchar(255);
 
                         ALTER TABLE op_prescription_template_detail
                             ADD COLUMN IF NOT EXISTS frequency varchar(100);");
@@ -450,6 +456,7 @@ namespace medico_backend.Class
                morning, afternoon, evening, night,
                morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
                before_food, after_food, days, frequency, qty, route,
+               category, dosage, time,
                rate, mrp,
                batch_no, batch_expiry_date, stockcode, warehousecode,
                is_billed, notes,
@@ -460,6 +467,7 @@ namespace medico_backend.Class
                @morning, @afternoon, @evening, @night,
                @morning_dose, @afternoon_dose, @evening_dose, @night_dose, @dose_unit,
                @before_food, @after_food, @days, @frequency, @qty, @route,
+               @category, @dosage, @time,
                @rate, @mrp,
                @batch_no, @batch_expiry_date, @stockcode, @warehousecode,
                false, @notes,
@@ -490,6 +498,9 @@ namespace medico_backend.Class
                         frequency = string.IsNullOrWhiteSpace(item.frequency) ? null : item.frequency.Trim(),
                         item.qty,
                         item.route,
+                        item.category,
+                        item.dosage,
+                        item.time,
                         item.rate,
                         item.mrp,
                         batch_no = string.IsNullOrWhiteSpace(item.batch_no) ? null : item.batch_no.Trim(),
@@ -644,7 +655,7 @@ namespace medico_backend.Class
                         @"UPDATE op_investigation_detail
               SET sno=@sno, diag_id=@diag_id, test_name=@test_name, test_code=@test_code,
                   test_category=@test_category, quantity=@quantity, rate=@rate,
-                  amount=@amount, updated_at=NOW()
+                  amount=@amount, discount=@discount, notes=@notes, updated_at=NOW()
               WHERE inv_det_id=@inv_det_id",
                         new
                         {
@@ -656,14 +667,16 @@ namespace medico_backend.Class
                             test.test_category,
                             test.quantity,
                             test.rate,
-                            test.amount
+                            test.amount,
+                            test.discount,
+                            test.notes
                         }, tx);
 
                     await _unbilledCls.AddInvestigationChargeRow(
                         db, tx, op_id,
                         string.IsNullOrWhiteSpace(ip_id) ? (Guid?)null : Guid.Parse(ip_id),
                         custid, tenant_code,
-                        match.inv_det_id.ToString(), test.test_code, test.quantity, test.rate, test.amount);
+                        match.inv_det_id.ToString(), test.test_code, test.quantity, test.rate, test.amount, test.discount);
                     continue;
                 }
 
@@ -672,10 +685,10 @@ namespace medico_backend.Class
                 await db.ExecuteAsync(
                     @"INSERT INTO op_investigation_detail
           (inv_det_id, inv_id, diag_id, sno, test_name, test_code, test_category,
-           quantity, rate, amount, result_status, is_billed, tenant_code, isdeleted, created_at, updated_at)
+           quantity, rate, amount, discount, notes, result_status, is_billed, tenant_code, isdeleted, created_at, updated_at)
           VALUES
           (@inv_det_id, @inv_id, @diag_id, @sno, @test_name, @test_code, @test_category,
-           @quantity, @rate, @amount, 'PENDING', false, @tenant_code, false, NOW(), NOW())",
+           @quantity, @rate, @amount, @discount, @notes, 'PENDING', false, @tenant_code, false, NOW(), NOW())",
                     new
                     {
                         inv_det_id = invDetId,
@@ -688,6 +701,8 @@ namespace medico_backend.Class
                         test.quantity,
                         test.rate,
                         test.amount,
+                        test.discount,
+                        test.notes,
                         tenant_code
                     }, tx);
 
@@ -695,7 +710,7 @@ namespace medico_backend.Class
                     db, tx, op_id,
                     string.IsNullOrWhiteSpace(ip_id) ? (Guid?)null : Guid.Parse(ip_id),
                     custid, tenant_code,
-                    invDetId.ToString(), test.test_code, test.quantity, test.rate, test.amount);
+                    invDetId.ToString(), test.test_code, test.quantity, test.rate, test.amount, test.discount);
             }
 
             // 3. Remove tests the doctor deleted from the list — but never a billed one
@@ -960,6 +975,7 @@ namespace medico_backend.Class
          morning, afternoon, evening, night,
          morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
          before_food, after_food, days, frequency, qty, route,
+         category, dosage, time,
          rate, mrp, is_billed,
          batch_no,
          batch_expiry_date::timestamp AS batch_expiry_date,
@@ -1159,11 +1175,8 @@ namespace medico_backend.Class
                 s.referred_to_visiting_doctor,
                 s.referred_to_operation, 
                 s.tenant_code, s.isdeleted, s.created_at, s.updated_at,
-                c.name AS patient_name,
-                c.mobile,
                 d.name AS doctor_name
             FROM   op_case_sheet s
-            LEFT JOIN customerdb.customer_master c ON c.custid = s.custid
             LEFT JOIN doctor_master d ON d.dcode = s.dcode AND d.tenant_code = s.tenant_code
             WHERE  s.custid      = @custid
             AND    s.tenant_code = @tenant_code
@@ -1343,6 +1356,22 @@ namespace medico_backend.Class
             {
                 using IDbConnection db = new NpgsqlConnection(_db_conn);
 
+                long[] matchedCustIds = Array.Empty<long>();
+                bool hasSearch = !string.IsNullOrWhiteSpace(search);
+                if (hasSearch)
+                {
+                    using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                    matchedCustIds = (await custDb.QueryAsync<long>(@"
+                        SELECT DISTINCT cm.custid::bigint
+                        FROM customer_master cm
+                        LEFT JOIN customer_registration_master crm
+                            ON crm.custid = cm.custid AND crm.tenant_code = @tenant_code
+                        WHERE cm.name ILIKE @like
+                           OR cm.mobile ILIKE @like
+                           OR crm.custcode ILIKE @like",
+                        new { tenant_code, like = $"%{search}%" })).ToArray();
+                }
+
                 string sql = @"
         SELECT
     im.inv_id,
@@ -1352,9 +1381,6 @@ namespace medico_backend.Class
     cs.sheet_status,
 
     im.custid,
-    cm.name AS patient_name,
-    cm.mobile,
-    crm.custcode,
 
     im.dcode,
     dm.name,
@@ -1369,13 +1395,6 @@ FROM op_investigation_master im
 INNER JOIN op_case_sheet cs
     ON cs.sheet_id = im.sheet_id
 
-INNER JOIN customerdb.customer_master cm
-    ON cm.custid = im.custid
-
-LEFT JOIN customerdb.customer_registration_master crm
-    ON crm.custid = cm.custid
-   AND crm.tenant_code = im.tenant_code
-
 LEFT JOIN doctor_master dm
     ON dm.dcode = im.dcode
    AND dm.tenant_code = im.tenant_code
@@ -1388,9 +1407,7 @@ WHERE im.tenant_code = @tenant_code
   AND im.isdeleted = false
   AND (
         @search = ''
-        OR cm.name ILIKE @like
-        OR cm.mobile ILIKE @like
-        OR crm.custcode ILIKE @like
+        OR im.custid = ANY(@matchedCustIds)
         OR dm.name ILIKE @like
         OR im.inv_code ILIKE @like
       )
@@ -1402,9 +1419,6 @@ GROUP BY
     im.status,
     cs.sheet_status,
     im.custid,
-    cm.name,
-    cm.mobile,
-    crm.custcode,
     im.dcode,
     dm.name,
     im.op_id,
@@ -1412,12 +1426,51 @@ GROUP BY
 
 ORDER BY im.created_at DESC;";
 
-                return await db.QueryAsync(sql, new
+                var rows = (await db.QueryAsync(sql, new
                 {
                     tenant_code,
                     search = search ?? "",
-                    like = $"%{search}%"
-                });
+                    like = $"%{search}%",
+                    matchedCustIds
+                })).ToList();
+
+                if (rows.Count == 0) return rows;
+
+                var custIds = rows.Select(r => (long?)r.custid).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray();
+                var custMap = new Dictionary<long, (string? patient_name, string? mobile, string? custcode)>();
+                if (custIds.Length > 0)
+                {
+                    using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                    var custRows = await custDb.QueryAsync<(long custid, string? patient_name, string? mobile, string? custcode)>(@"
+                        SELECT cm.custid::bigint, cm.name AS patient_name, cm.mobile, crm.custcode
+                        FROM customer_master cm
+                        LEFT JOIN LATERAL (
+                            SELECT r.custcode
+                            FROM customer_registration_master r
+                            WHERE r.custid = cm.custid AND r.tenant_code = @tenant_code
+                            ORDER BY r.regid LIMIT 1
+                        ) crm ON true
+                        WHERE cm.custid = ANY(@custIds)",
+                        new { custIds, tenant_code });
+                    foreach (var c in custRows)
+                        custMap[c.custid] = (c.patient_name, c.mobile, c.custcode);
+                }
+
+                var result = new List<dynamic>();
+                foreach (var r in rows)
+                {
+                    var dict = (IDictionary<string, object?>)r;
+                    long? cid = dict.TryGetValue("custid", out var v) && v != null ? Convert.ToInt64(v) : null;
+                    if (cid.HasValue && custMap.TryGetValue(cid.Value, out var c))
+                    {
+                        dict["patient_name"] = c.patient_name;
+                        dict["mobile"] = c.mobile;
+                        dict["custcode"] = c.custcode;
+                        result.Add(r);
+                    }
+                }
+
+                return result;
             }
             catch (Exception ex)
             {
@@ -1492,6 +1545,7 @@ ORDER BY im.created_at DESC;";
          morning, afternoon, evening, night,
          morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
          before_food, after_food, days, frequency, qty, route,
+         category, dosage, time,
          rate, mrp, is_billed,
          batch_no,
          batch_expiry_date::timestamp AS batch_expiry_date,
@@ -1786,8 +1840,8 @@ ORDER BY im.created_at DESC;";
                  MAX(p.visit_date)::timestamp AS visit_date,
                  MAX(p.dcode)                 AS dcode,
                  MAX(d.name)                  AS doctor_name,
-                 MAX(r.opno::text)            AS op_number,
-                 MAX(ir.ipno::text)           AS ip_number
+                 MAX(r.op_no::text)            AS op_number,
+                 MAX(ir.ip_no::text)           AS ip_number
           FROM   op_prescription_master p
           LEFT JOIN doctor_master d
                  ON d.dcode = p.dcode AND d.tenant_code = p.tenant_code
@@ -1832,6 +1886,161 @@ ORDER BY im.created_at DESC;";
             }
 
             return result;
+        }
+
+        // ─────────────────────────────────────────────────────────
+        // DOCTOR NOTES CRUD (op_casesheet_doctor_notes)
+        // ─────────────────────────────────────────────────────────
+        public async Task<(bool success, string message, Guid? note_id)> SaveDoctorNote(
+            SaveDoctorNoteRequest req, string tenant_code)
+        {
+            try
+            {
+                using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+                Guid? opGuid = string.IsNullOrWhiteSpace(req.op_id) ? null : Guid.Parse(req.op_id);
+                Guid? ipGuid = string.IsNullOrWhiteSpace(req.ip_id) ? null : Guid.Parse(req.ip_id);
+
+                if (string.IsNullOrWhiteSpace(req.note_id))
+                {
+                    Guid noteId = Guid.NewGuid();
+                    await db.ExecuteAsync(
+                        @"INSERT INTO op_casesheet_doctor_notes
+                          (note_id, op_id, ip_id, custid, dcode, notes,
+                           entereddate, updateddate, tenant_code, usercode, isdeleted)
+                          VALUES
+                          (@note_id, @op_id, @ip_id, @custid, @dcode, @notes,
+                           NOW(), NOW(), @tenant_code, @usercode, false)",
+                        new
+                        {
+                            note_id = noteId,
+                            op_id = opGuid,
+                            ip_id = ipGuid,
+                            req.custid,
+                            req.dcode,
+                            req.notes,
+                            tenant_code,
+                            req.usercode
+                        });
+
+                    return (true, "Doctor note saved", noteId);
+                }
+                else
+                {
+                    Guid noteId = Guid.Parse(req.note_id);
+                    int affected = await db.ExecuteAsync(
+                        @"UPDATE op_casesheet_doctor_notes
+                          SET    op_id       = COALESCE(@op_id, op_id),
+                                 ip_id       = COALESCE(@ip_id, ip_id),
+                                 custid      = CASE WHEN @custid > 0 THEN @custid ELSE custid END,
+                                 dcode       = CASE WHEN @dcode > 0 THEN @dcode ELSE dcode END,
+                                 notes       = @notes,
+                                 usercode    = COALESCE(@usercode, usercode),
+                                 updateddate = NOW()
+                          WHERE  note_id     = @note_id
+                          AND    tenant_code = @tenant_code
+                          AND    isdeleted   = false",
+                        new
+                        {
+                            note_id = noteId,
+                            op_id = opGuid,
+                            ip_id = ipGuid,
+                            req.custid,
+                            req.dcode,
+                            req.notes,
+                            req.usercode,
+                            tenant_code
+                        });
+
+                    if (affected == 0) return (false, "Doctor note not found", null);
+                    return (true, "Doctor note updated", noteId);
+                }
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message, null);
+            }
+        }
+
+        public async Task<List<OpCaseSheetDoctorNoteModel>> GetDoctorNotes(
+            string tenant_code,
+            string? op_id = null,
+            string? ip_id = null,
+            decimal? custid = null,
+            int? dcode = null)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            Guid? opGuid = string.IsNullOrWhiteSpace(op_id) ? null : Guid.Parse(op_id);
+            Guid? ipGuid = string.IsNullOrWhiteSpace(ip_id) ? null : Guid.Parse(ip_id);
+
+            var where = new List<string>
+            {
+                "n.tenant_code = @tenant_code",
+                "n.isdeleted = false"
+            };
+            if (opGuid.HasValue) where.Add("n.op_id = @op_id");
+            if (ipGuid.HasValue) where.Add("n.ip_id = @ip_id");
+            if (custid.HasValue && custid.Value > 0) where.Add("n.custid = @custid");
+            if (dcode.HasValue && dcode.Value > 0) where.Add("n.dcode = @dcode");
+
+            string sql = $@"
+                SELECT n.note_id, n.op_id, n.ip_id, n.custid, n.dcode, n.notes,
+                       n.entereddate::timestamp AS entereddate,
+                       n.updateddate::timestamp AS updateddate,
+                       n.tenant_code, n.usercode, n.isdeleted,
+                       d.name AS doctor_name
+                FROM   op_casesheet_doctor_notes n
+                LEFT JOIN doctor_master d
+                       ON d.dcode = n.dcode AND d.tenant_code = n.tenant_code AND d.deleted = false
+                WHERE  {string.Join(" AND ", where)}
+                ORDER  BY n.entereddate DESC";
+
+            var rows = await db.QueryAsync<OpCaseSheetDoctorNoteModel>(sql, new
+            {
+                tenant_code,
+                op_id = opGuid,
+                ip_id = ipGuid,
+                custid,
+                dcode
+            });
+            return rows.ToList();
+        }
+
+        public async Task<OpCaseSheetDoctorNoteModel?> GetDoctorNoteById(Guid note_id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            string sql = @"
+                SELECT n.note_id, n.op_id, n.ip_id, n.custid, n.dcode, n.notes,
+                       n.entereddate::timestamp AS entereddate,
+                       n.updateddate::timestamp AS updateddate,
+                       n.tenant_code, n.usercode, n.isdeleted,
+                       d.name AS doctor_name
+                FROM   op_casesheet_doctor_notes n
+                LEFT JOIN doctor_master d
+                       ON d.dcode = n.dcode AND d.tenant_code = n.tenant_code AND d.deleted = false
+                WHERE  n.note_id     = @note_id
+                AND    n.tenant_code = @tenant_code
+                AND    n.isdeleted   = false
+                LIMIT 1";
+
+            return await db.QueryFirstOrDefaultAsync<OpCaseSheetDoctorNoteModel>(sql, new { note_id, tenant_code });
+        }
+
+        public async Task<string> DeleteDoctorNote(Guid note_id, string tenant_code, int? usercode = null)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            int rows = await db.ExecuteAsync(
+                @"UPDATE op_casesheet_doctor_notes
+                  SET    isdeleted   = true,
+                         usercode    = COALESCE(@usercode, usercode),
+                         updateddate = NOW()
+                  WHERE  note_id     = @note_id
+                  AND    tenant_code = @tenant_code
+                  AND    isdeleted   = false",
+                new { note_id, tenant_code, usercode });
+
+            return rows > 0 ? "Success" : "Doctor note not found";
         }
 
     }

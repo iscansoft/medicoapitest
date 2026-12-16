@@ -304,7 +304,9 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getallpurchases")]
-        public async Task<IActionResult> GetAllPurchases()
+        public async Task<IActionResult> GetAllPurchases(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
@@ -312,7 +314,7 @@ namespace medico_backend.InventoryController
                 if (string.IsNullOrEmpty(tenantcode))
                     return MissingTenantCode();
 
-                var result = await itemclass.GetAllPurchases(tenantcode);
+                var result = await itemclass.GetAllPurchases(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -569,14 +571,16 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getallindents")]
-        public async Task<IActionResult> GetAllIndents()
+        public async Task<IActionResult> GetAllIndents(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllIndents(tenantcode);
+                var result = await itemclass.GetAllIndents(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -1401,13 +1405,15 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getsales")]
-        public async Task<IActionResult> GetSales()
+        public async Task<IActionResult> GetSales(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             var tenantcode = GetTenantCode();
             if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-            var data = await itemclass.GetSales(tenantcode);
-            return Ok(new { status = "Success", data = data });
+            var (data, summary) = await itemclass.GetSalesWithSummary(tenantcode, fromdate, todate);
+            return Ok(new { status = "Success", data = data, summary = summary });
         }
 
         [HttpGet("deletesales")]
@@ -2078,7 +2084,9 @@ namespace medico_backend.InventoryController
 
 
         [HttpGet("getallstocktransfer")]
-        public async Task<IActionResult> GetAllStockTransfer()
+        public async Task<IActionResult> GetAllStockTransfer(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
@@ -2096,7 +2104,7 @@ namespace medico_backend.InventoryController
                     });
                 }
 
-                var result = await itemclass.GetStockTransferList(tenantcode);
+                var result = await itemclass.GetStockTransferList(tenantcode, fromdate, todate);
 
                 return Ok(new
                 {
@@ -2496,14 +2504,16 @@ namespace medico_backend.InventoryController
 
         // ─── GET ALL — SALES RETURN ────────────────────────────────────────────────────
         [HttpGet("getallsalesreturn")]
-        public async Task<IActionResult> GetAllSalesReturns()
+        public async Task<IActionResult> GetAllSalesReturns(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllSalesReturns(tenantcode);
+                var result = await itemclass.GetAllSalesReturns(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -2514,14 +2524,16 @@ namespace medico_backend.InventoryController
 
         // ─── GET ALL — PURCHASE RETURN ─────────────────────────────────────────────────
         [HttpGet("getallpurchasereturn")]
-        public async Task<IActionResult> GetAllPurchaseReturns()
+        public async Task<IActionResult> GetAllPurchaseReturns(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllPurchaseReturns(tenantcode);
+                var result = await itemclass.GetAllPurchaseReturns(tenantcode, fromdate, todate);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -3427,6 +3439,293 @@ namespace medico_backend.InventoryController
                     Message = "Sales return receive details updated successfully",
                     Data = result
                 });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+        // ─── INVENTORY BILL NO CONFIG (branch / counter / store wise) ────────────────
+
+        [HttpPost("createinvbillnoconfig")]
+        public async Task<IActionResult> CreateInvBillNoConfig([FromBody] InvBillNoMaster req)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+                if (req == null) return BadRequest(new { Status = "Failed", Message = "Request is required." });
+
+                var (status, data) = await itemclass.CreateInvBillNoConfig(req, tenantcode);
+                return status == "SUCCESS"
+                    ? Ok(new { Status = "Success", Message = "Bill no configuration created", Data = data })
+                    : BadRequest(new { Status = "Failed", Message = status });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpPost("updateinvbillnoconfig")]
+        public async Task<IActionResult> UpdateInvBillNoConfig([FromBody] InvBillNoMaster req)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+                if (req == null || req.bncode <= 0)
+                    return BadRequest(new { Status = "Failed", Message = "Valid bncode is required." });
+
+                var (status, data) = await itemclass.UpdateInvBillNoConfig(req, tenantcode);
+                return status == "SUCCESS"
+                    ? Ok(new { Status = "Success", Message = "Bill no configuration updated", Data = data })
+                    : BadRequest(new { Status = "Failed", Message = status });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        // GET /api/ItemMaster/getinvbillnoconfigs?bhcode=1&cntcode=2&warehousecode=37
+        [HttpGet("getinvbillnoconfigs")]
+        public async Task<IActionResult> GetInvBillNoConfigs(int? bhcode = null, int? cntcode = null, long? warehousecode = null)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.GetInvBillNoConfigs(tenantcode, bhcode, cntcode, warehousecode);
+                return Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("getinvbillnoconfigbycode")]
+        public async Task<IActionResult> GetInvBillNoConfigByCode(long bncode)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.GetInvBillNoConfigByCode(bncode, tenantcode);
+                return result == null
+                    ? NotFound(new { Status = "Failed", Message = "Configuration not found" })
+                    : Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("deleteinvbillnoconfig")]
+        public async Task<IActionResult> DeleteInvBillNoConfig(long bncode)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var res = await itemclass.DeleteInvBillNoConfig(bncode, tenantcode);
+                return res == "SUCCESS"
+                    ? Ok(new { Status = "Success", Message = "Configuration deleted" })
+                    : NotFound(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        // ─── INVENTORY BILL NO SEQUENCE (running number) ─────────────────────────────
+
+        [HttpGet("getinvbillnosequences")]
+        public async Task<IActionResult> GetInvBillNoSequences(long? bncode = null)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.GetInvBillNoSequences(tenantcode, bncode);
+                return Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        public class SetInvSeqRequest { public long seq_id { get; set; } public int orderno { get; set; } }
+
+        [HttpPost("setinvbillnosequence")]
+        public async Task<IActionResult> SetInvBillNoSequence([FromBody] SetInvSeqRequest req)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var res = await itemclass.SetInvBillNoSequence(req.seq_id, req.orderno, tenantcode);
+                return res == "SUCCESS"
+                    ? Ok(new { Status = "Success", Message = "Sequence updated. Next bill = " + (req.orderno + 1) })
+                    : BadRequest(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("resetinvbillnosequence")]
+        public async Task<IActionResult> ResetInvBillNoSequence(long seq_id)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var res = await itemclass.ResetInvBillNoSequence(seq_id, tenantcode);
+                return res == "SUCCESS"
+                    ? Ok(new { Status = "Success", Message = "Sequence reset" })
+                    : BadRequest(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("deleteinvbillnosequence")]
+        public async Task<IActionResult> DeleteInvBillNoSequence(long seq_id)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var res = await itemclass.DeleteInvBillNoSequence(seq_id, tenantcode);
+                return res == "SUCCESS"
+                    ? Ok(new { Status = "Success", Message = "Sequence deleted" })
+                    : NotFound(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        // ─── OLD / NEW switch ────────────────────────────────────────────────────────
+
+        [HttpGet("getinvbillseqsetting")]
+        public async Task<IActionResult> GetInvBillSeqSetting(int? bhcode = null)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var (useNew, mode) = await itemclass.GetInvBillSeqSettingPublic(tenantcode, bhcode);
+                return Ok(new { Status = "Success", UseNewSequence = useNew, Mode = mode });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        // GET /api/ItemMaster/setinvbillseqsetting?usenew=true&bhcode=1
+        [HttpGet("setinvbillseqsetting")]
+        public async Task<IActionResult> SetInvBillSeqSetting(bool usenew, int? bhcode = null)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var res = await itemclass.SetInvBillSeqSetting(tenantcode, bhcode, usenew);
+                return res == "SUCCESS"
+                    ? Ok(new { Status = "Success", Message = usenew ? "Now using configured sequence" : "Now using OLD year sequence" })
+                    : BadRequest(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+        // ─── SCHEDULE MASTER ─────────────────────────────────────────────────────────
+
+        [HttpPost("insertschedule")]
+        public async Task<IActionResult> InsertSchedule([FromBody] schedule_master model)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                model.tenantcode = tenantcode;
+                var id = await itemclass.InsertSchedule(model);
+                return Ok(new { Status = "Success", Message = "Schedule inserted successfully", ScheduleId = id });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpPost("updateschedule")]
+        public async Task<IActionResult> UpdateSchedule([FromBody] schedule_master model)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                model.tenantcode = tenantcode;
+                var res = await itemclass.UpdateSchedule(model);
+                return res == "Success"
+                    ? Ok(new { Status = "Success", Message = "Schedule updated successfully" })
+                    : BadRequest(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("deleteschedule")]
+        public async Task<IActionResult> DeleteSchedule(long scheduleid)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var res = await itemclass.DeleteSchedule(scheduleid, tenantcode);
+                return res == "Success"
+                    ? Ok(new { Status = "Success", Message = "Schedule deleted successfully" })
+                    : BadRequest(new { Status = "Failed", Message = res });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("getallschedule")]
+        public async Task<IActionResult> GetAllSchedules()
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.GetSchedules(tenantcode);
+                return Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("getschedulebyid")]
+        public async Task<IActionResult> GetScheduleById(long scheduleid)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.GetScheduleById(scheduleid, tenantcode);
+                return result == null
+                    ? NotFound(new { Status = "Failed", Message = "Schedule not found" })
+                    : Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex) { return BadRequest(new { Status = "Failed", Message = ex.Message }); }
+        }
+
+        [HttpGet("getpharmacysummary")]
+        [HttpGet("pharmacy-account-summary")]
+        public async Task<IActionResult> GetPharmacyAccountSummary(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] int? bhcode = null,
+            [FromQuery] decimal? cntcode = null,
+            [FromQuery] long? warehousecode = null)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                DateTime from = (fromdate ?? DateTime.Today).Date;
+                DateTime to = (todate ?? DateTime.Today).Date;
+
+                var result = await itemclass.GetPharmacyAccountSummary(tenantcode, from, to, bhcode, cntcode, warehousecode);
+                return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
             {

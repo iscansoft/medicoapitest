@@ -21,11 +21,16 @@ var builder = WebApplication.CreateBuilder(args);
 
 var env = builder.Configuration["Environment"] ?? "live";
 var envConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:conn"];
+var envInventoryConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:inventory_conn"];
 var envReportServer = builder.Configuration[$"Environments:{env}:ConnectionStrings:reportserver"];
 var inventory=builder.Configuration[$"Environments:{env}:ConnectionStrings:inventory_conn"];
 if (!string.IsNullOrWhiteSpace(envConn))
 {
     builder.Configuration["ConnectionStrings:conn"] = envConn;
+}
+if (!string.IsNullOrWhiteSpace(envInventoryConn))
+{
+    builder.Configuration["ConnectionStrings:inventory_conn"] = envInventoryConn;
 }
 if (!string.IsNullOrWhiteSpace(envReportServer))
 {
@@ -235,6 +240,10 @@ builder.Services.AddScoped<DoctorCashAdviceClass>();
 builder.Services.AddScoped<DoctorCashAdviceController>();
 builder.Services.AddScoped<DoctorScheduleClass>();
 builder.Services.AddScoped<DoctorScheduleController>();
+builder.Services.AddScoped<OpCaseSheetMasterClass>();
+builder.Services.AddScoped<OpCaseSheetMasterController>();
+builder.Services.AddScoped<CustomVitalsClass>();
+builder.Services.AddScoped<CustomVitalsController>();
 
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {

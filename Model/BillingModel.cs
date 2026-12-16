@@ -114,6 +114,7 @@ namespace medico_backend.Model
         public double? testrate { get; set; }
         public double? standardprice { get; set; }
         public double? discount { get; set; }
+        public double? discountper { get; set; }
         public double? specialdiscount { get; set; }
         public double? newamount { get; set; }
         public double? gstper { get; set; }
@@ -372,6 +373,7 @@ namespace medico_backend.Model
         public double? amount { get; set; }
         public double qty { get; set; } = 1;
         public double? discount { get; set; }
+        public double? discount_per { get; set; }
         public double? gst_per { get; set; }
         public int? ttid { get; set; } = 1;
     }
@@ -486,6 +488,7 @@ namespace medico_backend.Model
         public double? unit_rate { get; set; }
         public double? amount { get; set; }
         public double? discount { get; set; }
+        public double? discount_per { get; set; }
         public double? final_amount { get; set; }
         public double? qty { get; set; }
         public double? gst_per { get; set; }

@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -228,8 +228,8 @@ namespace Medico_Backend.Class
                 using IDbConnection db = new NpgsqlConnection(db_conn);
                 const string sql = @"
             SELECT cm.*, crm.custcode AS tenantcustcode
-            FROM customerdb.customer_master cm
-            LEFT JOIN customerdb.customer_registration_master crm
+            FROM customer_master cm
+            LEFT JOIN customer_registration_master crm
                 ON crm.custid = cm.custid AND crm.tenant_code = @tenant_code
             WHERE crm.custcode = @custcode 
               AND cm.deleted = false

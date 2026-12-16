@@ -1,4 +1,4 @@
-﻿using medico_backend.Model;
+using medico_backend.Model;
 using Medico_Backend.Class;
 using Medico_Backend.Model;
 using Microsoft.AspNetCore.Mvc;
@@ -32,13 +32,15 @@ namespace Medico_Backend.Controllers
 
         // GET api/DoctorCashAdvice/get
         [HttpGet("get")]
-        public async Task<IActionResult> Get()
+        public async Task<IActionResult> Get(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             var tenant_code = GetTenantCode();
             if (string.IsNullOrEmpty(tenant_code))
                 return BadRequest("tenant_code header is required");
 
-            var result = await cls.Get(tenant_code);
+            var result = await cls.Get(tenant_code, fromdate, todate);
             return result.Success ? Ok(result) : StatusCode(500, result);
         }
 

@@ -75,13 +75,13 @@ namespace medico_backend.Controllers
         }
 
         // GET api/OpRegistration/all
-        // Query params: dcode, from_date (yyyy-MM-dd), to_date, visit_status
+        // Query params: dcode, from_date (yyyy-MM-dd), to_date, visit_status (single or comma-separated), visit_statuses (repeated)
         [HttpGet("all")]
         public async Task<IActionResult> GetAllOpList(
-            int? dcode, DateOnly? from_date, DateOnly? to_date, string? visit_status)
+            int? dcode, DateOnly? from_date, DateOnly? to_date, string? visit_status, [FromQuery] string[]? visit_statuses = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
-            var data = await cls.GetAllOpList(tenant, dcode, from_date, to_date, visit_status);
+            var data = await cls.GetAllOpList(tenant, dcode, from_date, to_date, visit_status, visit_statuses);
             return Ok(data);
         }
 
@@ -155,13 +155,14 @@ namespace medico_backend.Controllers
         }
         // GET api/OpRegistration/customers-with-op
         [HttpGet("customers-with-op")]
-        public async Task<IActionResult> GetAllCustomersWithOp()
+        public async Task<IActionResult> GetAllCustomersWithOp(
+            DateOnly? from_date = null, DateOnly? to_date = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
             if (string.IsNullOrEmpty(tenant))
                 return BadRequest(new { message = "Tenant code required" });
 
-            var data = await cls.GetAllCustomersWithOp(tenant);
+            var data = await cls.GetAllCustomersWithOp(tenant, from_date, to_date);
             return Ok(data);
         }
         // POST api/OpRegistration/dressing

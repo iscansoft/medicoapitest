@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -9,6 +9,7 @@ namespace Medico_Backend.Class
     public class OgQueueClass
     {
         private readonly string db_conn;
+        private readonly string _cust_conn;
 
         // Matches any of the 5 investigation slots (in1..in5), case-insensitive —
         // same rule VitalsClass.HasInvestigation uses for "lab" / "scan" / "doctor"
@@ -46,6 +47,69 @@ namespace Medico_Backend.Class
         public OgQueueClass(IConfiguration configuration)
         {
             db_conn = configuration.GetConnectionString("conn");
+            var env = configuration["Environment"] ?? "live";
+            _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
+        }
+
+        private async Task<string[]> FindCustcodesByNameAsync(string tenant_code, string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return Array.Empty<string>();
+            using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+            return (await custDb.QueryAsync<string>(@"
+                SELECT DISTINCT r.custcode
+                FROM customer_registration_master r
+                INNER JOIN customer_master c ON c.custid = r.custid
+                WHERE r.tenant_code = @tenant_code
+                  AND c.name ILIKE '%' || @name || '%'",
+                new { tenant_code, name })).ToArray();
+        }
+
+        private async Task EnrichPatientsByCustCodeAsync(List<dynamic> rows, string tenant_code, bool includeMobile, bool reservedLabel)
+        {
+            if (rows.Count == 0) return;
+            var custcodes = rows
+                .Select(r => ((IDictionary<string, object?>)r).TryGetValue("custcode", out var v) ? v?.ToString() : null)
+                .Where(c => !string.IsNullOrWhiteSpace(c) && !string.Equals(c, "RESERVED", StringComparison.Ordinal))
+                .Distinct()
+                .ToArray();
+
+            var custMap = new Dictionary<string, (string? patient_name, string? mobile)>();
+            if (custcodes.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<(string custcode, string? patient_name, string? mobile)>(@"
+                    SELECT r.custcode, c.name AS patient_name, c.mobile
+                    FROM customer_registration_master r
+                    LEFT JOIN customer_master c ON c.custid = r.custid
+                    WHERE r.custcode = ANY(@custcodes) AND r.tenant_code = @tenant_code",
+                    new { custcodes, tenant_code });
+                foreach (var cr in custRows)
+                {
+                    if (!custMap.ContainsKey(cr.custcode))
+                        custMap[cr.custcode] = (cr.patient_name, cr.mobile);
+                }
+            }
+
+            foreach (var r in rows)
+            {
+                var dict = (IDictionary<string, object?>)r;
+                string? cc = dict.TryGetValue("custcode", out var v) ? v?.ToString() : null;
+                if (reservedLabel && string.Equals(cc, "RESERVED", StringComparison.Ordinal))
+                {
+                    dict["patient_name"] = "Reserved";
+                    if (includeMobile) dict["mobile"] = null;
+                }
+                else if (!string.IsNullOrEmpty(cc) && custMap.TryGetValue(cc, out var c))
+                {
+                    dict["patient_name"] = c.patient_name;
+                    if (includeMobile) dict["mobile"] = c.mobile;
+                }
+                else
+                {
+                    dict["patient_name"] = null;
+                    if (includeMobile) dict["mobile"] = null;
+                }
+            }
         }
 
         // ─────────────────────────────────────────
@@ -142,6 +206,7 @@ namespace Medico_Backend.Class
         public async Task<IEnumerable<dynamic>> GetLabScanList(string tenant_code, string? name, DateTime? date, string? status)
         {
             using IDbConnection db = new NpgsqlConnection(db_conn);
+            var matchedCustcodes = await FindCustcodesByNameAsync(tenant_code, name);
 
             string sql = $@"
         SELECT
@@ -149,8 +214,6 @@ namespace Medico_Backend.Class
             o.ogentryid,
             v.token_no,
             v.custcode,
-            c.name AS patient_name,
-            c.mobile,
             v.dcode,
             d.name AS doctor_name,
             v.in1, v.in2, v.in3, v.in4, v.in5,
@@ -177,10 +240,6 @@ END AS vitals_status,
             v.entered_date,
             v.arrival_time
         FROM vitals_entry v
-        LEFT JOIN customerdb.customer_registration_master r
-            ON r.custcode = v.custcode AND r.tenant_code = v.tenant_code
-        LEFT JOIN customerdb.customer_master c
-            ON c.custid = r.custid
         LEFT JOIN doctor_master d ON d.dcode = v.dcode AND d.tenant_code = v.tenant_code
         LEFT JOIN doctor_group_master g ON g.group_id = v.group_id AND g.tenant_code = v.tenant_code AND g.is_deleted = false
         LEFT JOIN og_queue o ON o.tenant_code = v.tenant_code
@@ -191,7 +250,7 @@ END AS vitals_status,
         WHERE v.tenant_code = @tenant_code
         AND {PendingLabScanFilter}
         AND v.deleted = false
-        AND (@name IS NULL OR c.name ILIKE '%' || @name || '%')
+        AND (@name IS NULL OR v.custcode = ANY(@matchedCustcodes))
         AND (@date IS NULL OR v.entered_date::date = @date)
         AND (@status IS NULL OR
      CASE
@@ -203,13 +262,17 @@ END AS vitals_status,
      END = @status)
         ORDER BY v.token_no::int ASC";
 
-            return await db.QueryAsync(sql, new
+            var rows = (await db.QueryAsync(sql, new
             {
                 tenant_code,
-                name,
+                name = string.IsNullOrWhiteSpace(name) ? null : name,
+                matchedCustcodes,
                 date = date.HasValue ? date.Value.Date : (DateTime?)null,
                 status
-            });
+            })).ToList();
+
+            await EnrichPatientsByCustCodeAsync(rows, tenant_code, includeMobile: true, reservedLabel: false);
+            return rows;
         }
 
         // ─────────────────────────────────────────
@@ -227,14 +290,14 @@ END AS vitals_status,
                 (isGroupScope, scopeGroupId) = await ResolveDoctorScope(db, dcode.Value, tenant_code);
             }
 
+            var matchedCustcodes = await FindCustcodesByNameAsync(tenant_code, name);
+
             string sql = $@"
         SELECT
             v.vitalentryid,
             o.ogentryid,
             v.token_no,
             v.custcode,
-            CASE WHEN v.custcode = 'RESERVED' THEN 'Reserved' ELSE c.name END AS patient_name,
-            c.mobile,
             v.dcode,
             d.name AS doctor_name,
             v.in1, v.in2, v.in3, v.in4, v.in5,
@@ -255,10 +318,6 @@ END AS vitals_status,
             v.entered_date,
             v.arrival_time
         FROM vitals_entry v
-        LEFT JOIN customerdb.customer_registration_master r
-            ON r.custcode = v.custcode AND r.tenant_code = v.tenant_code
-        LEFT JOIN customerdb.customer_master c
-            ON c.custid = r.custid
         LEFT JOIN doctor_master d ON d.dcode = v.dcode AND d.tenant_code = v.tenant_code
         LEFT JOIN doctor_group_master g ON g.group_id = v.group_id AND g.tenant_code = v.tenant_code AND g.is_deleted = false
         LEFT JOIN og_queue o ON o.tenant_code = v.tenant_code
@@ -270,7 +329,7 @@ END AS vitals_status,
         WHERE v.tenant_code = @tenant_code
         AND {DoctorFilter}
         AND v.deleted = false
-        AND (@name IS NULL OR c.name ILIKE '%' || @name || '%' OR v.custcode = 'RESERVED')
+        AND (@name IS NULL OR v.custcode = ANY(@matchedCustcodes) OR v.custcode = 'RESERVED')
         AND (@date IS NULL OR v.entered_date::date = @date)
         AND (
               @dcode IS NULL
@@ -288,16 +347,20 @@ END AS vitals_status,
              END = @status)
         ORDER BY v.token_no::int ASC";
 
-            return await db.QueryAsync(sql, new
+            var rows = (await db.QueryAsync(sql, new
             {
                 tenant_code,
-                name,
+                name = string.IsNullOrWhiteSpace(name) ? null : name,
+                matchedCustcodes,
                 date = date.HasValue ? date.Value.Date : (DateTime?)null,
                 status,
                 dcode,
                 isGroupScope,
                 scopeGroupId
-            });
+            })).ToList();
+
+            await EnrichPatientsByCustCodeAsync(rows, tenant_code, includeMobile: true, reservedLabel: true);
+            return rows;
         }
 
         // ─────────────────────────────────────────
@@ -550,12 +613,12 @@ END AS vitals_status,
             using IDbConnection db = new NpgsqlConnection(db_conn);
 
             var filterDate = (date ?? DateTime.Now).Date;
+            var matchedCustcodes = await FindCustcodesByNameAsync(tenant_code, name);
 
             string sql = $@"
 SELECT
     'lab_scan' AS list_type,
     o.custcode,
-    c.name AS patient_name,
     v.dcode,
     d.name AS doctor_name,
     d.qualification AS doctor_qualification,
@@ -569,10 +632,6 @@ SELECT
     o.status as queue_status,
     COALESCE(o.og_token_no, v.token_no)::int AS token_sort
 FROM vitals_entry v
-LEFT JOIN customerdb.customer_registration_master r
-    ON r.custcode = v.custcode AND r.tenant_code = v.tenant_code
-LEFT JOIN customerdb.customer_master c
-    ON c.custid = r.custid
 LEFT JOIN doctor_master d ON d.dcode = v.dcode AND d.tenant_code = v.tenant_code
 LEFT JOIN doctor_specialty_master sp ON sp.spcode = d.spcode AND sp.tenant_code = d.tenant_code AND sp.deleted = false
 LEFT JOIN doctor_group_master g ON g.group_id = v.group_id AND g.tenant_code = v.tenant_code AND g.is_deleted = false
@@ -586,7 +645,7 @@ WHERE v.tenant_code = @tenant_code
 AND {PendingLabScanFilter}
 AND v.deleted = false
 AND v.status != 'reserved'
-AND (@name IS NULL OR c.name ILIKE '%' || @name || '%')
+AND (@name IS NULL OR v.custcode = ANY(@matchedCustcodes))
 AND v.entered_date::date = @filterDate
 AND (@list_type IS NULL OR @list_type = 'lab_scan')
 AND (@status IS NULL OR o.status = @status)
@@ -596,7 +655,6 @@ UNION ALL
 SELECT
     'consultation' AS list_type,
     v.custcode,
-    CASE WHEN v.custcode = 'RESERVED' THEN 'Reserved' ELSE c.name END AS patient_name,
     v.dcode,
     d.name AS doctor_name,
     d.qualification AS doctor_qualification,
@@ -610,10 +668,6 @@ SELECT
     o.status as queue_status,
     COALESCE(o.og_token_no, v.token_no)::int AS token_sort
 FROM vitals_entry v
-LEFT JOIN customerdb.customer_registration_master r
-    ON r.custcode = v.custcode AND r.tenant_code = v.tenant_code
-LEFT JOIN customerdb.customer_master c
-    ON c.custid = r.custid
 LEFT JOIN doctor_master d ON d.dcode = v.dcode AND d.tenant_code = v.tenant_code
 LEFT JOIN doctor_specialty_master sp ON sp.spcode = d.spcode AND sp.tenant_code = d.tenant_code AND sp.deleted = false
 LEFT JOIN doctor_group_master g ON g.group_id = v.group_id AND g.tenant_code = v.tenant_code AND g.is_deleted = false
@@ -626,21 +680,25 @@ LEFT JOIN og_queue o ON o.tenant_code = v.tenant_code
 WHERE v.tenant_code = @tenant_code
 AND {DoctorFilter}
 AND v.deleted = false
-AND (@name IS NULL OR c.name ILIKE '%' || @name || '%' OR v.custcode = 'RESERVED')
+AND (@name IS NULL OR v.custcode = ANY(@matchedCustcodes) OR v.custcode = 'RESERVED')
 AND v.entered_date::date = @filterDate
 AND (@list_type IS NULL OR @list_type = 'consultation')
 AND (@status IS NULL OR o.status = @status)
 
 ORDER BY token_sort ASC";
 
-            return await db.QueryAsync(sql, new
+            var rows = (await db.QueryAsync(sql, new
             {
                 tenant_code,
-                name,
+                name = string.IsNullOrWhiteSpace(name) ? null : name,
+                matchedCustcodes,
                 filterDate,
                 status,
                 list_type
-            });
+            })).ToList();
+
+            await EnrichPatientsByCustCodeAsync(rows, tenant_code, includeMobile: false, reservedLabel: true);
+            return rows;
         }
         // ─────────────────────────────────────────
         // Adds a RESERVED/dummy token to the OG queue so it has a real ogentryid

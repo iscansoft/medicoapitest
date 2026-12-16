@@ -408,5 +408,58 @@ namespace medico_backend.Controllers
 
             return Ok(await cls.GetPrescriptionVisitHistory(custid, tenant, pageNo, pageSize, exclude_op_id, exclude_ip_id));
         }
+
+        // ─────────────────────────────────────────────────────────
+        // DOCTOR NOTES CRUD (op_casesheet_doctor_notes)
+        // ─────────────────────────────────────────────────────────
+
+        // POST api/CaseSheet/doctor-notes/save
+        [HttpPost("doctor-notes/save")]
+        public async Task<IActionResult> SaveDoctorNote([FromBody] SaveDoctorNoteRequest req)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var (success, message, noteId) = await cls.SaveDoctorNote(req, tenant);
+            if (!success) return BadRequest(new { status = "Failed", message });
+            return Ok(new { status = "Success", message, note_id = noteId });
+        }
+
+        // GET api/CaseSheet/doctor-notes/list?op_id=...&ip_id=...&custid=...&dcode=...
+        [HttpGet("doctor-notes/list")]
+        public async Task<IActionResult> GetDoctorNotes(
+            [FromQuery] string? op_id = null,
+            [FromQuery] string? ip_id = null,
+            [FromQuery] decimal? custid = null,
+            [FromQuery] int? dcode = null)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            return Ok(await cls.GetDoctorNotes(tenant, op_id, ip_id, custid, dcode));
+        }
+
+        // GET api/CaseSheet/doctor-notes/{note_id}
+        [HttpGet("doctor-notes/{note_id:guid}")]
+        public async Task<IActionResult> GetDoctorNoteById(Guid note_id)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var data = await cls.GetDoctorNoteById(note_id, tenant);
+            return data == null ? NotFound("Doctor note not found") : Ok(data);
+        }
+
+        // POST api/CaseSheet/doctor-notes/delete?note_id=...&usercode=...
+        [HttpPost("doctor-notes/delete")]
+        [HttpDelete("doctor-notes/{note_id:guid}")]
+        public async Task<IActionResult> DeleteDoctorNote(Guid note_id, [FromQuery] int? usercode = null)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var res = await cls.DeleteDoctorNote(note_id, tenant, usercode);
+            return res == "Success" ? Ok(new { status = "Success", message = res }) : NotFound(new { status = "Failed", message = res });
+        }
     }
 }

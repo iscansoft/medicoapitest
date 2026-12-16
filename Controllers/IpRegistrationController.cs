@@ -1,4 +1,4 @@
-﻿using medico_backend.Class;
+using medico_backend.Class;
 using Microsoft.AspNetCore.Mvc;
 using static medico_backend.Model.IPRegistrationModel;
 
@@ -38,10 +38,11 @@ namespace medico_backend.Controllers
         // That endpoint updates ip_registration's bed/room fields AND bed_status in one transaction.
 
         [HttpGet("get")]
-        public async Task<IActionResult> GetAll(string? ip_status, int? dcode)
+        public async Task<IActionResult> GetAll(
+            string? ip_status, int? dcode, DateTime? from_date = null, DateTime? to_date = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
-            var res = await cls.GetAll(tenant, ip_status, dcode);
+            var res = await cls.GetAll(tenant, ip_status, dcode, from_date, to_date);
             return Ok(res);
         }
 
@@ -75,6 +76,24 @@ namespace medico_backend.Controllers
         {
             var tenant = Request.Headers["tenant_code"].ToString();
             var res = await cls.CancelAdmission(req, tenant);
+            return Ok(res);
+        }
+        // Admitted patients: patient + bed details + unbilled amount + advance balance
+        [HttpGet("admitted-summary")]
+        public async Task<IActionResult> GetAdmittedSummary()
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            var res = await cls.GetAdmittedPatientsSummary(tenant);
+            return Ok(res);
+        }
+
+        // Discharged patients: bill amount, unbilled, advance used, refunded
+        [HttpGet("discharged-summary")]
+        public async Task<IActionResult> GetDischargedSummary(
+            DateTime? from_date, DateTime? to_date, string? search, int page = 1, int pagesize = 20)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            var res = await cls.GetDischargedPatientsSummary(tenant, from_date, to_date, search, page, pagesize);
             return Ok(res);
         }
     }

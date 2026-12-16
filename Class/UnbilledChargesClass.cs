@@ -10,8 +10,14 @@ namespace medico_backend.Class
     public class UnbilledChargesClass
     {
         private readonly string _conn;
-        public UnbilledChargesClass(IConfiguration cfg) =>
+        private readonly string _cust_conn;
+        public UnbilledChargesClass(IConfiguration cfg)
+        {
             _conn = cfg.GetConnectionString("conn")!;
+            var env = cfg["Environment"] ?? "live";
+            _cust_conn = cfg[$"Environments:{env}:ConnectionStrings:cust_conn"]
+                         ?? cfg.GetConnectionString("cust_conn")!;
+        }
 
         private IDbConnection GetConnection() => new NpgsqlConnection(_conn);
 
@@ -74,7 +80,7 @@ namespace medico_backend.Class
         // ── Add investigation test charges (called from case sheet save, same tx) ──
         public async Task AddInvestigationChargeRow(
     IDbConnection db, IDbTransaction tx, string? op_id, Guid? ip_id, decimal custid, string tenant_code,
-    string entryId, int? testCode, decimal quantity, decimal? rate, decimal? amount)
+    string entryId, int? testCode, decimal quantity, decimal? rate, decimal? amount, decimal? discount = null)
         {
             var row = new UnbilledChargeRow
             {
@@ -89,7 +95,7 @@ namespace medico_backend.Class
                 quantity = (double?)quantity,
                 rate = (double?)rate,
                 amount = (double?)amount,
-                discount = 0,
+                discount = (double)(discount ?? 0),
                 charityamount = 0,
                 billedstatus = false,
                 tenant_code = tenant_code
@@ -182,12 +188,13 @@ namespace medico_backend.Class
 
         // ── Get all unbilled charges for a tenant, optionally narrowed by op_id or ip_id ──
         public async Task<List<UnbilledChargeRow>> GetAllUnbilled(
-            string tenant_code, string? op_id = null, Guid? ip_id = null)
+            string tenant_code, string? op_id = null, Guid? ip_id = null,
+            DateOnly? from_date = null, DateOnly? to_date = null)
         {
             using var db = GetConnection();
             db.Open();
 
-            var rows = await db.QueryAsync<UnbilledChargeRow>(
+            var rows = (await db.QueryAsync<UnbilledChargeRow>(
                 @"SELECT
               u.*,
               CASE
@@ -206,11 +213,78 @@ namespace medico_backend.Class
           WHERE u.tenant_code = @tenant_code
           AND (@op_id IS NULL OR u.opvisitid = @op_id)
           AND (@ip_id IS NULL OR u.ip_id = @ip_id)
+          AND (@from_date IS NULL OR u.chargedate >= @from_date)
+          AND (@to_date   IS NULL OR u.chargedate <  @to_date + INTERVAL '1 day')
           ORDER BY u.chargedate",
-                new { tenant_code, op_id, ip_id },
+                new
+                {
+                    tenant_code,
+                    op_id,
+                    ip_id,
+                    from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                    to_date = to_date.HasValue ? to_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null
+                },
                 commandTimeout: 60
-            );
-            return rows.ToList();
+            )).ToList();
+
+            if (rows.Count == 0) return rows;
+
+            var custIds = rows
+                .Where(x => x.custid.HasValue && x.custid.Value > 0)
+                .Select(x => (long)x.custid!.Value)
+                .Distinct()
+                .ToArray();
+
+            if (custIds.Length > 0)
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var custRows = await custDb.QueryAsync<dynamic>(@"
+                    SELECT
+                        c.custid,
+                        c.name AS patient_name,
+                        c.mobile,
+                        c.isvip,
+                        c.gender,
+                        c.ageyears,
+                        c.agemonths,
+                        c.agedays,
+                        c.dateofbirth,
+                        crm.custcode
+                    FROM customer_master c
+                    LEFT JOIN LATERAL (
+                        SELECT r.custcode
+                        FROM customer_registration_master r
+                        WHERE r.custid = c.custid
+                          AND r.tenant_code = @tenant_code
+                        ORDER BY r.regid
+                        LIMIT 1
+                    ) crm ON true
+                    WHERE c.custid = ANY(@custIds)
+                      AND c.deleted = false;",
+                    new { custIds, tenant_code });
+
+                var custMap = custRows
+                    .GroupBy(c => (long)c.custid)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                foreach (var item in rows)
+                {
+                    if (item.custid.HasValue && custMap.TryGetValue((long)item.custid.Value, out var c))
+                    {
+                        item.patient_name = (string?)c.patient_name;
+                        item.mobile = (string?)c.mobile;
+                        item.isvip = (bool?)c.isvip;
+                        item.gender = (string?)c.gender;
+                        item.ageyears = (int?)c.ageyears;
+                        item.agemonths = (int?)c.agemonths;
+                        item.agedays = (int?)c.agedays;
+                        item.dateofbirth = (DateTime?)c.dateofbirth;
+                        item.custcode = (string?)c.custcode;
+                    }
+                }
+            }
+
+            return rows;
         }
         public async Task AddInvestigationChargeRow(
     IDbConnection db, string? op_id, Guid? ip_id, decimal custid, string tenant_code,

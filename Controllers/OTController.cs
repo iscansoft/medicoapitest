@@ -1,4 +1,4 @@
-﻿using medico_backend.Class;
+using medico_backend.Class;
 using medico_backend.Model;
 using Microsoft.AspNetCore.Mvc;
 
@@ -132,12 +132,15 @@ namespace medico_backend.Controllers
 
         [HttpGet("surgery-request/list")]
         public async Task<IActionResult> GetSurgeryRequestList(
-            [FromQuery] string? status, [FromQuery] decimal? custid)
+            [FromQuery] string? status,
+            [FromQuery] decimal? custid,
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             var tenant = GetTenantCode();
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
-            return Ok(await cls.GetSurgeryRequestList(tenant, status, custid));
+            return Ok(await cls.GetSurgeryRequestList(tenant, status, custid, fromdate, todate));
         }
 
         [HttpGet("surgery-request/cancel")]

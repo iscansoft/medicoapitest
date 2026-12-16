@@ -15,7 +15,7 @@ namespace Medico_Backend.Class
         private const string Columns = @"advise_id, dcode, amount, pmc1, pmc2, pmc3,
                                          pmc1_amount, pmc2_amount, pmc3_amount,
                                          deleted, tenant_code, usercode,
-                                         entereddate, ibsdate";
+                                         entereddate, ibsdate, notes";
 
         public DoctorCashAdviceClass(IConfiguration configuration, ILogger<DoctorCashAdviceClass> logger)
         {
@@ -42,14 +42,14 @@ namespace Medico_Backend.Class
                         dcode, amount, pmc1, pmc2, pmc3,
                         pmc1_amount, pmc2_amount, pmc3_amount,
                         deleted, tenant_code, usercode,
-                        entereddate, ibsdate
+                        entereddate, ibsdate, notes
                     )
                     VALUES
                     (
                         @dcode, @amount, @pmc1, @pmc2, @pmc3,
                         @pmc1_amount, @pmc2_amount, @pmc3_amount,
                         @deleted, @tenant_code, @usercode,
-                        @entereddate, @ibsdate
+                        @entereddate, @ibsdate, @notes
                     )
                     RETURNING advise_id;";
 
@@ -97,7 +97,8 @@ namespace Medico_Backend.Class
                         pmc2_amount  = @pmc2_amount,
                         pmc3_amount  = @pmc3_amount,
                         usercode     = @usercode,
-                        ibsdate      = @ibsdate
+                        ibsdate      = @ibsdate,
+                        notes        = @notes
                     WHERE advise_id   = @advise_id
                       AND tenant_code = @tenant_code
                       AND deleted     = false;";
@@ -157,19 +158,30 @@ namespace Medico_Backend.Class
         // ─────────────────────────────────────────
         // GET ALL (tenant + global)
         // ─────────────────────────────────────────
-        public async Task<ApiResult<List<DoctorCashAdviceModel>>> Get(string tenant_code)
+        public async Task<ApiResult<List<DoctorCashAdviceModel>>> Get(
+            string tenant_code, DateTime? fromdate = null, DateTime? todate = null)
         {
             try
             {
+                DateTime? fromDt = fromdate?.Date;
+                DateTime? toDtEnd = todate?.Date.AddDays(1);
+
                 string sql = $@"
                     SELECT {Columns}
                     FROM doctor_cash_advice
                     WHERE deleted = false
                       AND (tenant_code = @tenant_code OR tenant_code IS NULL)
+                      AND (@fromdate::timestamp IS NULL OR entereddate >= @fromdate::timestamp)
+                      AND (@todate::timestamp   IS NULL OR entereddate <  @todate::timestamp)
                     ORDER BY advise_id;";
 
                 using IDbConnection db = new NpgsqlConnection(db_conn);
-                var result = await db.QueryAsync<DoctorCashAdviceModel>(sql, new { tenant_code });
+                var result = await db.QueryAsync<DoctorCashAdviceModel>(sql, new
+                {
+                    tenant_code,
+                    fromdate = fromDt,
+                    todate = toDtEnd
+                });
 
                 return ApiResult<List<DoctorCashAdviceModel>>.Ok(result.ToList());
             }

@@ -148,7 +148,25 @@ namespace Medico_Backend.Model
         public decimal cancelled_amount { get; set; }
         public List<DepartmentPaymodeSummary> paymodes { get; set; } = new();
         public List<DepartmentCancelledBill> cancelled_bills { get; set; } = new();
+        public List<DepartmentBillItem> bills { get; set; } = new();
         public List<DepartmentGroupBreakdown> groups { get; set; } = new();
+    }
+
+    public class DepartmentBillItem
+    {
+        public int sno { get; set; }
+        public string bill_no { get; set; } = string.Empty;
+        public DateTime? bill_date { get; set; }
+        public string patient_name { get; set; } = string.Empty;
+        public string uhid { get; set; } = string.Empty;
+        public string mobileno { get; set; } = string.Empty;
+        public string ref_by { get; set; } = string.Empty;
+        public decimal discount_amount { get; set; }
+        public decimal net_amount { get; set; }
+        public decimal amount { get; set; }
+        public decimal paid_amount { get; set; }
+        public decimal balance_amount { get; set; }
+        public string user_name { get; set; } = string.Empty;
     }
 
     public class DepartmentPaymodeSummary
