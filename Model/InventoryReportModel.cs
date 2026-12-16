@@ -350,4 +350,50 @@ namespace medico_backend.Model
         public Dictionary<string, decimal> total_paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public decimal total_balance { get; set; }
     }
+
+    public class ItemStockMovementRowDto
+    {
+        public string warehouse_code { get; set; } = string.Empty;
+        public string warehouse_name { get; set; } = "Main Store";
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public decimal opening_stock { get; set; }
+        public decimal purchase_qty { get; set; }
+        public decimal purchase_return_qty { get; set; }
+        public decimal sales_qty { get; set; }
+        public decimal sales_return_qty { get; set; }
+        public decimal closing_stock { get; set; }
+        public decimal unit_cost { get; set; }
+        public decimal stock_value { get; set; }
+    }
+
+    public class ItemStockMovementStoreGroupDto
+    {
+        public string warehouse_code { get; set; } = string.Empty;
+        public string warehouse_name { get; set; } = "Main Store";
+        public List<ItemStockMovementRowDto> items { get; set; } = new();
+        public decimal total_opening { get; set; }
+        public decimal total_purchase { get; set; }
+        public decimal total_purchase_return { get; set; }
+        public decimal total_sales { get; set; }
+        public decimal total_sales_return { get; set; }
+        public decimal total_closing { get; set; }
+        public decimal total_stock_value { get; set; }
+    }
+
+    public class ItemStockMovementReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public List<ItemStockMovementStoreGroupDto> stores { get; set; } = new();
+        public int total_items { get; set; }
+        public decimal total_opening { get; set; }
+        public decimal total_purchase { get; set; }
+        public decimal total_purchase_return { get; set; }
+        public decimal total_sales { get; set; }
+        public decimal total_sales_return { get; set; }
+        public decimal total_closing { get; set; }
+        public decimal total_stock_value { get; set; }
+    }
 }

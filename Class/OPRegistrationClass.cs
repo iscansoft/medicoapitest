@@ -2823,7 +2823,8 @@ AND b.tenant_code = @tenant_code
                 {
                     var (billStatus, billData) = await _billingCls.AutoBillOpVisit(
                         data.op_id.ToString(), data.custid, data.dcode,
-                        req.enteredbhcode, req.cntcode, tenant_code);
+                        req.enteredbhcode, req.cntcode, tenant_code,
+                        usercode: req.usercode);
 
                     autoBillTag = billStatus.StartsWith("SUCCESS", StringComparison.OrdinalIgnoreCase)
                         ? $"|AutoBilled:true|BillNo:{billData?.bill_no}|BillGuid:{billData?.requestguid}|Balance:{billData?.balance_amount}"
@@ -3009,7 +3010,8 @@ AND b.tenant_code = @tenant_code
                     var (billStatus, billData) = await _billingCls.AutoBillOpVisit(
                         op.op_id.ToString(), op.custid, op.dcode,
                         req.enteredbhcode, req.cntcode, tenant_code,
-                        onlyChargeIds: newIds);
+                        onlyChargeIds: newIds,
+                        usercode: req.usercode);
 
                     autoBillTag = billStatus.StartsWith("SUCCESS", StringComparison.OrdinalIgnoreCase)
                         ? $"|AutoBilled:true|BillNo:{billData?.bill_no}|BillGuid:{billData?.requestguid}|Balance:{billData?.balance_amount}"
@@ -3040,7 +3042,8 @@ AND b.tenant_code = @tenant_code
                     await _billingCls.AutoBillOpVisit(
                         op.op_id.ToString(), op.custid, op.dcode,
                         req.enteredbhcode, req.cntcode, tenant_code,
-                        onlyChargeIds: onlyChargeIds);
+                        onlyChargeIds: onlyChargeIds,
+                        usercode: req.usercode);
             }
             catch (Exception ex)
             {

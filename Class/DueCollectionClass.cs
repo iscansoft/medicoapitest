@@ -184,22 +184,28 @@ namespace medico_backend.Class
                 double advanceBalance = await GetPatientAdvanceBalance(db, bill.custid, tenantCode, tx);
                 double advanceToUse = Math.Round(req.advance_to_use, 2);
                 double cashCollected = Math.Round(req.cash_collected, 2);
+                double discountAmt = Math.Round(Math.Max(req.discount_amount > 0 ? req.discount_amount : (req.discount ?? req.concession ?? 0), 0), 2);
+
+                if (discountAmt > currentDue + 0.01)
+                    return ($"Concession ({discountAmt:F2}) exceeds current due ({currentDue:F2}).", null);
+
+                double dueAfterDiscount = Math.Round(Math.Max(currentDue - discountAmt, 0), 2);
 
                 if (advanceToUse > advanceBalance + 0.01)
                     return ($"Advance requested ({advanceToUse:F2}) exceeds " +
                             $"available advance ({advanceBalance:F2}).", null);
-                if (advanceToUse > currentDue + 0.01)
+                if (advanceToUse > dueAfterDiscount + 0.01)
                     return ($"Advance requested ({advanceToUse:F2}) exceeds " +
-                            $"current due ({currentDue:F2}).", null);
+                            $"remaining due after concession ({dueAfterDiscount:F2}).", null);
 
-                double dueAfterAdvance = Math.Round(Math.Max(currentDue - advanceToUse, 0), 2);
+                double dueAfterAdvance = Math.Round(Math.Max(dueAfterDiscount - advanceToUse, 0), 2);
 
                 if (cashCollected > dueAfterAdvance + 0.01)
                     return ($"Payment ({cashCollected:F2}) exceeds remaining due " +
-                            $"after advance adjustment ({dueAfterAdvance:F2}).", null);
+                            $"after advance and concession ({dueAfterAdvance:F2}).", null);
 
                 double totalSettled = Math.Round(advanceToUse + cashCollected, 2);
-                double dueAfter = Math.Round(Math.Max(currentDue - totalSettled, 0), 2);
+                double dueAfter = Math.Round(Math.Max(currentDue - totalSettled - discountAmt, 0), 2);
 
                 // Validate open counter shift
                 var shift = await db.QueryFirstOrDefaultAsync<HmsCounterTiming>(
@@ -226,8 +232,8 @@ namespace medico_backend.Class
                 string? advReceiptGuid = null;
                 HmsNumberResult? seqInfo = null;
 
-                // ── A. CASH / CARD / UPI / CHEQUE / BANK receipt ──────────────
-                if (cashCollected > 0.01)
+                // ── A. CASH / CARD / UPI / CHEQUE / BANK / CONCESSION receipt ──────────────
+                if (cashCollected > 0.01 || discountAmt > 0.01)
                 {
                     seqInfo = await GetNextReceiptSequence(
                         db, tx, receiptCfg, req.enteredbhcode ?? 0, req.cntcode ?? 0, tenantCode);
@@ -279,7 +285,7 @@ namespace medico_backend.Class
                         receiptguid = receiptGuid,
                         requestguid = req.requestguid,
                         receiptamount = cashCollected,
-                        discount_amount = 0,
+                        discount_amount = discountAmt,
                         refund_amount = 0,
                         deleted = false,
                         usercode = req.usercode,
@@ -296,17 +302,20 @@ namespace medico_backend.Class
                     };
                     await db.InsertAsync(detail, tx);
 
-                    await InsertBalanceCollectionRow(
-                        db, tx,
-                        bhcode: req.enteredbhcode,
-                        collectionType: req.collection_type.ToUpper(),
-                        receiptGuid: receiptGuid,
-                        requestGuid: req.requestguid,
-                        amount: cashCollected,
-                        shift: shift,
-                        req: req,
-                        bill: bill,
-                        tenantCode: tenantCode);
+                    if (cashCollected > 0.01)
+                    {
+                        await InsertBalanceCollectionRow(
+                            db, tx,
+                            bhcode: req.enteredbhcode,
+                            collectionType: req.collection_type.ToUpper(),
+                            receiptGuid: receiptGuid,
+                            requestGuid: req.requestguid,
+                            amount: cashCollected,
+                            shift: shift,
+                            req: req,
+                            bill: bill,
+                            tenantCode: tenantCode);
+                    }
                 }
 
                 // ── B. ADVANCE ADJUSTMENT (FIFO) ─────────────────────────────
@@ -396,13 +405,20 @@ namespace medico_backend.Class
                 // ── C. Update lab_request_master ──────────────────────────────
                 await db.ExecuteAsync(
                     @"UPDATE lab_request_master
-                 SET paidamount     = COALESCE(paidamount,     0) + @total,
-                     paidviareceipt = COALESCE(paidviareceipt, 0) + @cash
+                 SET discountamount = COALESCE(discountamount, 0) + @discount,
+                     totalamount    = GREATEST(0, COALESCE(totalamount, 0) - @discount),
+                     paidamount     = COALESCE(paidamount,     0) + @total,
+                     paidviareceipt = COALESCE(paidviareceipt, 0) + @cash,
+                     concessionreason = CASE WHEN @discount > 0.004 AND NULLIF(TRIM(COALESCE(@remarks, '')), '') IS NOT NULL
+                                             THEN CONCAT_WS(' | ', NULLIF(TRIM(concessionreason), ''), TRIM(@remarks))
+                                             ELSE concessionreason END
                WHERE requestguid = @rg AND tenant_code = @t",
                     new
                     {
+                        discount = discountAmt,
                         total = totalSettled,
                         cash = cashCollected,
+                        remarks = req.remarks,
                         rg = req.requestguid,
                         t = tenantCode
                     }, tx);
@@ -427,18 +443,20 @@ namespace medico_backend.Class
 
                 return ("SUCCESS", new HmsDueCollectionResponse
                 {
-                    receipt_guid = cashCollected > 0.01 ? receiptGuid : null,
-                    receipt_no = cashCollected > 0.01 ? seqInfo?.snoprint : null,
-                    receipt_barcode = cashCollected > 0.01 ? seqInfo?.barcode : null,
+                    receipt_guid = (cashCollected > 0.01 || discountAmt > 0.01) ? receiptGuid : null,
+                    receipt_no = (cashCollected > 0.01 || discountAmt > 0.01) ? seqInfo?.snoprint : null,
+                    receipt_barcode = (cashCollected > 0.01 || discountAmt > 0.01) ? seqInfo?.barcode : null,
                     advance_receipt_guid = advReceiptGuid,
                     requestguid = req.requestguid,
                     bill_no = bill.requestsnoprint,
                     patient_name = bill.name,
                     mobileno = bill.mobileno,
-                    total_bill_amount = totalBill,
+                    total_bill_amount = Math.Round(Math.Max(totalBill - discountAmt, 0), 2),
                     due_before = currentDue,
                     advance_used = advanceToUse,
                     cash_collected = cashCollected,
+                    discount_amount = discountAmt,
+                    discount = discountAmt,
                     total_settled = totalSettled,
                     due_after = dueAfter,
                     is_fully_settled = dueAfter <= 0.05,
@@ -710,13 +728,21 @@ namespace medico_backend.Class
                                 itemAdvanceToUse = Math.Round(currentDue, 2);
                         }
 
-                        double dueAfterAdvance = Math.Round(Math.Max(currentDue - itemAdvanceToUse, 0), 2);
+                        double itemDiscount = Math.Round(Math.Max(item.discount_amount > 0 ? item.discount_amount : (item.discount ?? item.concession ?? 0), 0), 2);
+                        if (itemDiscount > currentDue)
+                            itemDiscount = Math.Round(currentDue, 2);
+
+                        double dueAfterDiscount = Math.Round(Math.Max(currentDue - itemDiscount, 0), 2);
+                        if (itemAdvanceToUse > dueAfterDiscount)
+                            itemAdvanceToUse = Math.Round(dueAfterDiscount, 2);
+
+                        double dueAfterAdvance = Math.Round(Math.Max(dueAfterDiscount - itemAdvanceToUse, 0), 2);
 
                         if (itemCashCollected > dueAfterAdvance + 0.01)
                             itemCashCollected = Math.Round(dueAfterAdvance, 2);
 
                         double itemTotalSettled = Math.Round(itemAdvanceToUse + itemCashCollected, 2);
-                        double itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled, 0), 2);
+                        double itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled - itemDiscount, 0), 2);
 
                         // receipt_details â€” link this bill to the patient's receipt, carry per-item attribution
                         await db.InsertAsync(new HmsDueReceiptDetail
@@ -725,7 +751,7 @@ namespace medico_backend.Class
                             receiptguid = patientReceiptGuid,
                             requestguid = item.requestguid,
                             receiptamount = itemCashCollected,
-                            discount_amount = 0,
+                            discount_amount = itemDiscount,
                             refund_amount = 0,
                             deleted = false,
                             usercode = req.usercode,
@@ -889,19 +915,26 @@ namespace medico_backend.Class
 
                             itemAdvanceToUse = Math.Round(itemAdvanceToUse - remaining, 2);
                             itemTotalSettled = Math.Round(itemAdvanceToUse + itemCashCollected, 2);
-                            itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled, 0), 2);
+                            itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled - itemDiscount, 0), 2);
                         }
 
                         // Update lab_request_master
                         await db.ExecuteAsync(
                             @"UPDATE lab_request_master
-                         SET paidamount     = COALESCE(paidamount,     0) + @total,
-                             paidviareceipt = COALESCE(paidviareceipt, 0) + @cash
+                         SET discountamount = COALESCE(discountamount, 0) + @discount,
+                             totalamount    = GREATEST(0, COALESCE(totalamount, 0) - @discount),
+                             paidamount     = COALESCE(paidamount,     0) + @total,
+                             paidviareceipt = COALESCE(paidviareceipt, 0) + @cash,
+                             concessionreason = CASE WHEN @discount > 0.004 AND NULLIF(TRIM(COALESCE(@remarks, '')), '') IS NOT NULL
+                                                     THEN CONCAT_WS(' | ', NULLIF(TRIM(concessionreason), ''), TRIM(@remarks))
+                                                     ELSE concessionreason END
                        WHERE requestguid = @rg AND tenant_code = @t",
                             new
                             {
+                                discount = itemDiscount,
                                 total = itemTotalSettled,
                                 cash = itemCashCollected,
+                                remarks = itemRemarks,
                                 rg = item.requestguid,
                                 t = tenantCode
                             }, tx);

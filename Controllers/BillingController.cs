@@ -115,6 +115,23 @@ namespace medico_backend.Controller
             return Ok(new { message = "Billing matrix and relative receipting lines successfully voided." });
         }
 
+        [HttpGet("cancelled-bills")]
+        public async Task<IActionResult> GetCancelledBillsList(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] DateTime? from_date = null,
+            [FromQuery] DateTime? to_date = null,
+            [FromQuery] int? bhcode = null,
+            [FromQuery] int? cntcode = null,
+            [FromQuery] string? search = null)
+        {
+            string tenantToken = GetTenantCode();
+            var from = fromdate ?? from_date;
+            var to = todate ?? to_date;
+            var data = await _billingService.GetCancelledBillsList(tenantToken, from, to, bhcode, cntcode, search);
+            return Ok(new { status = "Success", count = data.Count, data });
+        }
+
         [HttpPost("counter/open-shift")]
         [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(HmsCounterTimingDto))]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]

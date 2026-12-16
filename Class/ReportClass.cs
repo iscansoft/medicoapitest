@@ -2757,6 +2757,8 @@ namespace medico_backend.Class
 
                     return null;
 
+                receiptData.ReceiptDate = AppTimeZoneHelper.ToLocalTimeSafe(receiptData.ReceiptDate);
+
 
 
                 var payload = new ReceiptRequest
@@ -2975,6 +2977,8 @@ namespace medico_backend.Class
                 if (receiptData == null)
 
                     return null;
+
+                receiptData.ReceiptDate = AppTimeZoneHelper.ToLocalTimeSafe(receiptData.ReceiptDate);
 
 
 
@@ -17315,6 +17319,399 @@ WHERE lrd.requestguid::text = @requestguid::text
 			total_balance = data.total_balance
 		};
 		return await PostReportToServerAsync("/api/ConsolidatedSalesReport/getconsolidatedsalesreport", payload);
+	}
+
+	public async Task<ItemStockMovementReportResponse> GetItemStockMovementDataAsync(
+		DateTime? fromdate,
+		DateTime? todate,
+		string tenant_code,
+		string? warehousecode = null,
+		long? categorycode = null,
+		long? itemcode = null,
+		string? search = null)
+	{
+		string inventoryConn = _config.GetConnectionString("inventory_conn");
+		DateTime effectiveFrom = (fromdate ?? DateTime.Today).Date;
+		DateTime effectiveTo = (todate ?? fromdate ?? DateTime.Today).Date.AddDays(1).AddSeconds(-1);
+		string? whFilter = string.IsNullOrWhiteSpace(warehousecode)
+			|| warehousecode.Equals("null", StringComparison.OrdinalIgnoreCase)
+			|| warehousecode.Equals("undefined", StringComparison.OrdinalIgnoreCase)
+			|| warehousecode.Equals("all", StringComparison.OrdinalIgnoreCase)
+			? null
+			: warehousecode.Trim();
+		string? searchPattern = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim().ToLower()}%";
+
+		using IDbConnection dbInv = new NpgsqlConnection(inventoryConn);
+
+		string sql = @"
+			WITH stock_base AS (
+				SELECT
+					COALESCE(NULLIF(sm.warehousecode::text, ''), '0') AS warehouse_code,
+					COALESCE(NULLIF(wm.warehousename, ''), 'Main Store') AS warehouse_name,
+					sm.itemcode,
+					im.itemname,
+					COALESCE(NULLIF(cm.categoryname, ''), 'General') AS categoryname,
+					COALESCE(SUM(sm.closingstock), 0)::numeric AS live_closing,
+					MAX(COALESCE(
+						NULLIF(sm.unitcost, 0),
+						CASE
+							WHEN COALESCE(im.packsize, 0) > 1 THEN COALESCE(im.purchaserate, 0) / im.packsize
+							ELSE COALESCE(im.purchaserate, 0)
+						END,
+						0
+					))::numeric AS unit_cost
+				FROM public.stock_master sm
+				JOIN public.item_master im
+				  ON im.itemcode = sm.itemcode
+				 AND im.tenantcode = sm.tenantcode
+				 AND COALESCE(im.deleted, false) = false
+				LEFT JOIN public.category_master cm
+				       ON cm.categorycode = im.categorycode
+				      AND (cm.tenantcode = im.tenantcode OR cm.tenantcode IS NULL)
+				LEFT JOIN public.warehouse_master wm
+				       ON wm.warehousecode::text = sm.warehousecode::text
+				      AND wm.tenantcode = sm.tenantcode
+				      AND COALESCE(wm.isdeleted, false) = false
+				WHERE COALESCE(sm.deleted, false) = false
+				  AND sm.tenantcode = @tenant_code
+				  AND (@whFilter::text IS NULL OR sm.warehousecode::text = @whFilter::text)
+				  AND (@categorycode::bigint IS NULL OR im.categorycode = @categorycode::bigint)
+				  AND (@itemcode::bigint IS NULL OR sm.itemcode = @itemcode::bigint)
+				  AND (@searchPattern::text IS NULL OR LOWER(im.itemname) LIKE @searchPattern::text)
+				GROUP BY COALESCE(NULLIF(sm.warehousecode::text, ''), '0'),
+				         COALESCE(NULLIF(wm.warehousename, ''), 'Main Store'),
+				         sm.itemcode, im.itemname, COALESCE(NULLIF(cm.categoryname, ''), 'General')
+			),
+			purch_agg AS (
+				SELECT
+					COALESCE(NULLIF(pd.warehousecode::text, ''), '0') AS warehouse_code,
+					pd.itemcode,
+					SUM(CASE
+						WHEN COALESCE(pm.billdate, pm.invoicedate, pm.createddate) >= @effectiveFrom
+						 AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) <= @effectiveTo
+						THEN COALESCE(NULLIF(pd.packg, 0), (COALESCE(pd.quantity, 0) + COALESCE(pd.freequantity, 0)) * COALESCE(NULLIF(pd.packsize, 0), 1))
+						ELSE 0
+					END)::numeric AS period_purch,
+					SUM(CASE
+						WHEN COALESCE(pm.billdate, pm.invoicedate, pm.createddate) > @effectiveTo
+						THEN COALESCE(NULLIF(pd.packg, 0), (COALESCE(pd.quantity, 0) + COALESCE(pd.freequantity, 0)) * COALESCE(NULLIF(pd.packsize, 0), 1))
+						ELSE 0
+					END)::numeric AS post_purch
+				FROM public.purchase_detail pd
+				JOIN public.purchase_master pm ON pm.purchasecode = pd.purchasecode AND pm.tenantcode = pd.tenantcode
+				WHERE pd.tenantcode = @tenant_code
+				  AND COALESCE(pm.deleted, false) = false
+				  AND (@whFilter::text IS NULL OR pd.warehousecode::text = @whFilter::text)
+				  AND (@itemcode::bigint IS NULL OR pd.itemcode = @itemcode::bigint)
+				  AND COALESCE(pm.billdate, pm.invoicedate, pm.createddate) >= @effectiveFrom
+				GROUP BY 1, 2
+			),
+			purch_ret_agg AS (
+				SELECT
+					COALESCE(NULLIF(prm.warehousecode::text, ''), '0') AS warehouse_code,
+					prm.itemcode,
+					SUM(CASE WHEN prm.createddate >= @effectiveFrom AND prm.createddate <= @effectiveTo
+						THEN COALESCE(prm.totalqty, prm.returnqty, 0) ELSE 0 END)::numeric AS period_purch_ret,
+					SUM(CASE WHEN prm.createddate > @effectiveTo
+						THEN COALESCE(prm.totalqty, prm.returnqty, 0) ELSE 0 END)::numeric AS post_purch_ret
+				FROM public.purchase_return_master prm
+				WHERE prm.tenantcode = @tenant_code
+				  AND COALESCE(prm.deleted, false) = false
+				  AND (@whFilter::text IS NULL OR prm.warehousecode::text = @whFilter::text)
+				  AND (@itemcode::bigint IS NULL OR prm.itemcode = @itemcode::bigint)
+				  AND prm.createddate >= @effectiveFrom
+				GROUP BY 1, 2
+			),
+			sales_agg AS (
+				SELECT
+					COALESCE(NULLIF(sd.warehousecode::text, ''), NULLIF(sm_sal.warehousecode::text, ''), '0') AS warehouse_code,
+					sd.itemcode,
+					SUM(CASE
+						WHEN COALESCE(sm_sal.billdate, sm_sal.invoicedate, sm_sal.createddate) >= @effectiveFrom
+						 AND COALESCE(sm_sal.billdate, sm_sal.invoicedate, sm_sal.createddate) <= @effectiveTo
+						THEN COALESCE(sd.quantity, 0) ELSE 0
+					END)::numeric AS period_sales,
+					SUM(CASE
+						WHEN COALESCE(sm_sal.billdate, sm_sal.invoicedate, sm_sal.createddate) > @effectiveTo
+						THEN COALESCE(sd.quantity, 0) ELSE 0
+					END)::numeric AS post_sales
+				FROM public.sales_detail sd
+				JOIN public.sales_master sm_sal ON sm_sal.salescode = sd.salescode AND sm_sal.tenantcode = sd.tenantcode
+				WHERE sd.tenantcode = @tenant_code
+				  AND COALESCE(sm_sal.deleted, false) = false
+				  AND (@whFilter::text IS NULL OR COALESCE(sd.warehousecode::text, sm_sal.warehousecode::text) = @whFilter::text)
+				  AND (@itemcode::bigint IS NULL OR sd.itemcode = @itemcode::bigint)
+				  AND COALESCE(sm_sal.billdate, sm_sal.invoicedate, sm_sal.createddate) >= @effectiveFrom
+				GROUP BY 1, 2
+			),
+			sales_ret_agg AS (
+				SELECT
+					COALESCE(NULLIF(srm.warehousecode::text, ''), NULLIF(sm_sal.warehousecode::text, ''), '0') AS warehouse_code,
+					srm.itemcode,
+					SUM(CASE
+						WHEN COALESCE(srm.createddate, sm_sal.billdate) >= @effectiveFrom
+						 AND COALESCE(srm.createddate, sm_sal.billdate) <= @effectiveTo
+						THEN COALESCE(srm.totalqty, srm.returnqty, 0) ELSE 0
+					END)::numeric AS period_sales_ret,
+					SUM(CASE
+						WHEN COALESCE(srm.createddate, sm_sal.billdate) > @effectiveTo
+						THEN COALESCE(srm.totalqty, srm.returnqty, 0) ELSE 0
+					END)::numeric AS post_sales_ret
+				FROM public.sales_return_master srm
+				LEFT JOIN public.sales_master sm_sal ON sm_sal.salescode = srm.salescode AND sm_sal.tenantcode = srm.tenantcode
+				WHERE srm.tenantcode = @tenant_code
+				  AND COALESCE(srm.deleted, false) = false
+				  AND (@whFilter::text IS NULL OR COALESCE(srm.warehousecode::text, sm_sal.warehousecode::text) = @whFilter::text)
+				  AND (@itemcode::bigint IS NULL OR srm.itemcode = @itemcode::bigint)
+				  AND COALESCE(srm.createddate, sm_sal.billdate) >= @effectiveFrom
+				GROUP BY 1, 2
+			),
+			adj_agg AS (
+				SELECT
+					COALESCE(NULLIF(sal.warehousecode::text, ''), '0') AS warehouse_code,
+					sal.itemcode,
+					SUM(CASE
+						WHEN COALESCE(sal.adjustmentdate, sal.createddate) >= @effectiveFrom
+						 AND COALESCE(sal.adjustmentdate, sal.createddate) <= @effectiveTo
+						THEN (COALESCE(sal.afterqty, 0) - COALESCE(sal.beforeqty, 0)) ELSE 0
+					END)::numeric AS period_adj,
+					SUM(CASE
+						WHEN COALESCE(sal.adjustmentdate, sal.createddate) > @effectiveTo
+						THEN (COALESCE(sal.afterqty, 0) - COALESCE(sal.beforeqty, 0)) ELSE 0
+					END)::numeric AS post_adj
+				FROM public.stock_adjustment_log sal
+				WHERE sal.tenantcode = @tenant_code
+				  AND COALESCE(sal.deleted, false) = false
+				  AND (@whFilter::text IS NULL OR sal.warehousecode::text = @whFilter::text)
+				  AND (@itemcode::bigint IS NULL OR sal.itemcode = @itemcode::bigint)
+				  AND COALESCE(sal.adjustmentdate, sal.createddate) >= @effectiveFrom
+				GROUP BY 1, 2
+			),
+			trf_out_agg AS (
+				SELECT
+					COALESCE(NULLIF(stm.fromwarehousecode::text, ''), '0') AS warehouse_code,
+					std.itemcode,
+					SUM(CASE
+						WHEN COALESCE(stm.transferdate, stm.createddate) >= @effectiveFrom
+						 AND COALESCE(stm.transferdate, stm.createddate) <= @effectiveTo
+						THEN COALESCE(std.transferqty, 0) ELSE 0
+					END)::numeric AS period_trf_out,
+					SUM(CASE
+						WHEN COALESCE(stm.transferdate, stm.createddate) > @effectiveTo
+						THEN COALESCE(std.transferqty, 0) ELSE 0
+					END)::numeric AS post_trf_out
+				FROM public.stock_transfer_detail std
+				JOIN public.stock_transfer_master stm ON stm.transfercode = std.transfercode AND stm.tenantcode = std.tenantcode
+				WHERE std.tenantcode = @tenant_code
+				  AND UPPER(COALESCE(stm.status, '')) IN ('IN_TRANSIT', 'RECEIVED', 'COMPLETED', 'DISPATCHED', 'APPROVED')
+				  AND (@whFilter::text IS NULL OR stm.fromwarehousecode::text = @whFilter::text)
+				  AND (@itemcode::bigint IS NULL OR std.itemcode = @itemcode::bigint)
+				  AND COALESCE(stm.transferdate, stm.createddate) >= @effectiveFrom
+				GROUP BY 1, 2
+			),
+			trf_in_agg AS (
+				SELECT
+					COALESCE(NULLIF(stm.towarehousecode::text, ''), '0') AS warehouse_code,
+					std.itemcode,
+					SUM(CASE
+						WHEN COALESCE(stm.transferdate, stm.createddate) >= @effectiveFrom
+						 AND COALESCE(stm.transferdate, stm.createddate) <= @effectiveTo
+						THEN COALESCE(std.transferqty, 0) ELSE 0
+					END)::numeric AS period_trf_in,
+					SUM(CASE
+						WHEN COALESCE(stm.transferdate, stm.createddate) > @effectiveTo
+						THEN COALESCE(std.transferqty, 0) ELSE 0
+					END)::numeric AS post_trf_in
+				FROM public.stock_transfer_detail std
+				JOIN public.stock_transfer_master stm ON stm.transfercode = std.transfercode AND stm.tenantcode = std.tenantcode
+				WHERE std.tenantcode = @tenant_code
+				  AND UPPER(COALESCE(stm.status, '')) IN ('RECEIVED', 'COMPLETED')
+				  AND (@whFilter::text IS NULL OR stm.towarehousecode::text = @whFilter::text)
+				  AND (@itemcode::bigint IS NULL OR std.itemcode = @itemcode::bigint)
+				  AND COALESCE(stm.transferdate, stm.createddate) >= @effectiveFrom
+				GROUP BY 1, 2
+			),
+			computed AS (
+				SELECT
+					sb.warehouse_code,
+					sb.warehouse_name,
+					sb.itemcode,
+					sb.itemname,
+					sb.categoryname,
+					(
+						(
+							sb.live_closing
+							- COALESCE(pa.post_purch, 0)
+							+ COALESCE(pra.post_purch_ret, 0)
+							+ COALESCE(sa.post_sales, 0)
+							- COALESCE(sra.post_sales_ret, 0)
+							- COALESCE(aa.post_adj, 0)
+							+ COALESCE(toa.post_trf_out, 0)
+							- COALESCE(tia.post_trf_in, 0)
+						)
+						- COALESCE(pa.period_purch, 0)
+						+ COALESCE(pra.period_purch_ret, 0)
+						+ COALESCE(sa.period_sales, 0)
+						- COALESCE(sra.period_sales_ret, 0)
+						- COALESCE(aa.period_adj, 0)
+						+ COALESCE(toa.period_trf_out, 0)
+						- COALESCE(tia.period_trf_in, 0)
+					) AS opening_stock,
+					COALESCE(pa.period_purch, 0) AS purchase_qty,
+					COALESCE(pra.period_purch_ret, 0) AS purchase_return_qty,
+					COALESCE(sa.period_sales, 0) AS sales_qty,
+					COALESCE(sra.period_sales_ret, 0) AS sales_return_qty,
+					(
+						sb.live_closing
+						- COALESCE(pa.post_purch, 0)
+						+ COALESCE(pra.post_purch_ret, 0)
+						+ COALESCE(sa.post_sales, 0)
+						- COALESCE(sra.post_sales_ret, 0)
+						- COALESCE(aa.post_adj, 0)
+						+ COALESCE(toa.post_trf_out, 0)
+						- COALESCE(tia.post_trf_in, 0)
+					) AS closing_stock,
+					sb.unit_cost
+				FROM stock_base sb
+				LEFT JOIN purch_agg pa ON pa.warehouse_code = sb.warehouse_code AND pa.itemcode = sb.itemcode
+				LEFT JOIN purch_ret_agg pra ON pra.warehouse_code = sb.warehouse_code AND pra.itemcode = sb.itemcode
+				LEFT JOIN sales_agg sa ON sa.warehouse_code = sb.warehouse_code AND sa.itemcode = sb.itemcode
+				LEFT JOIN sales_ret_agg sra ON sra.warehouse_code = sb.warehouse_code AND sra.itemcode = sb.itemcode
+				LEFT JOIN adj_agg aa ON aa.warehouse_code = sb.warehouse_code AND aa.itemcode = sb.itemcode
+				LEFT JOIN trf_out_agg toa ON toa.warehouse_code = sb.warehouse_code AND toa.itemcode = sb.itemcode
+				LEFT JOIN trf_in_agg tia ON tia.warehouse_code = sb.warehouse_code AND tia.itemcode = sb.itemcode
+			)
+			SELECT
+				warehouse_code,
+				warehouse_name,
+				itemcode,
+				itemname,
+				categoryname,
+				opening_stock,
+				purchase_qty,
+				purchase_return_qty,
+				sales_qty,
+				sales_return_qty,
+				closing_stock,
+				unit_cost,
+				(closing_stock * unit_cost) AS stock_value
+			FROM computed
+			WHERE purchase_qty <> 0
+			   OR purchase_return_qty <> 0
+			   OR sales_qty <> 0
+			   OR sales_return_qty <> 0
+			ORDER BY warehouse_name, categoryname, itemname;";
+
+		var allRows = (await dbInv.QueryAsync<ItemStockMovementRowDto>(sql, new
+		{
+			tenant_code,
+			whFilter,
+			categorycode,
+			itemcode,
+			searchPattern,
+			effectiveFrom,
+			effectiveTo
+		})).ToList();
+
+		var stores = allRows
+			.GroupBy(r => new { r.warehouse_code, r.warehouse_name })
+			.OrderBy(g => g.Key.warehouse_name)
+			.Select(g =>
+			{
+				var list = g.ToList();
+				return new ItemStockMovementStoreGroupDto
+				{
+					warehouse_code = g.Key.warehouse_code,
+					warehouse_name = g.Key.warehouse_name,
+					items = list,
+					total_opening = list.Sum(x => x.opening_stock),
+					total_purchase = list.Sum(x => x.purchase_qty),
+					total_purchase_return = list.Sum(x => x.purchase_return_qty),
+					total_sales = list.Sum(x => x.sales_qty),
+					total_sales_return = list.Sum(x => x.sales_return_qty),
+					total_closing = list.Sum(x => x.closing_stock),
+					total_stock_value = list.Sum(x => x.stock_value)
+				};
+			})
+			.ToList();
+
+		return new ItemStockMovementReportResponse
+		{
+			fromdate = effectiveFrom,
+			todate = effectiveTo.Date,
+			stores = stores,
+			total_items = allRows.Count,
+			total_opening = allRows.Sum(x => x.opening_stock),
+			total_purchase = allRows.Sum(x => x.purchase_qty),
+			total_purchase_return = allRows.Sum(x => x.purchase_return_qty),
+			total_sales = allRows.Sum(x => x.sales_qty),
+			total_sales_return = allRows.Sum(x => x.sales_return_qty),
+			total_closing = allRows.Sum(x => x.closing_stock),
+			total_stock_value = allRows.Sum(x => x.stock_value)
+		};
+	}
+
+	public async Task<string?> ItemStockMovementReportPDF(
+		DateTime? fromdate,
+		DateTime? todate,
+		string tenant_code,
+		string? warehousecode = null,
+		long? categorycode = null,
+		long? itemcode = null,
+		string? search = null)
+	{
+		var data = await GetItemStockMovementDataAsync(fromdate, todate, tenant_code, warehousecode, categorycode, itemcode, search);
+		var (companyInfo, logoImage) = await GetTenantCompanyAndLogoAsync(tenant_code);
+
+		string? fullAddress = (string?)((dynamic?)companyInfo)?.address_line1;
+		using (IDbConnection dbAddr = new NpgsqlConnection(_conn))
+		{
+			var addrRow = await dbAddr.QueryFirstOrDefaultAsync<dynamic>(@"
+				SELECT address_line1, address_line2, city, state, pincode
+				FROM mastertenant.tenants
+				WHERE tenant_code = @tenant_code
+				LIMIT 1;", new { tenant_code });
+			if (addrRow != null)
+			{
+				var line1Parts = new[] { (string?)addrRow.address_line1, (string?)addrRow.address_line2 }
+					.Where(s => !string.IsNullOrWhiteSpace(s))
+					.Select(s => s!.Trim().TrimEnd(','));
+				var line2Parts = new[] { (string?)addrRow.city, (string?)addrRow.state, (string?)addrRow.pincode }
+					.Where(s => !string.IsNullOrWhiteSpace(s))
+					.Select(s => s!.Trim().TrimEnd(','));
+				var lines = new List<string>();
+				string l1 = string.Join(", ", line1Parts);
+				string l2 = string.Join(", ", line2Parts);
+				if (!string.IsNullOrWhiteSpace(l1)) lines.Add(l1);
+				if (!string.IsNullOrWhiteSpace(l2)) lines.Add(l2);
+				if (lines.Count > 0)
+					fullAddress = string.Join("\n", lines);
+			}
+		}
+
+		var payload = new
+		{
+			LogoImage = logoImage,
+			CompanyName = (string?)((dynamic?)companyInfo)?.legal_name,
+			BranchName = (string?)null,
+			CompanyAddress = fullAddress,
+			CompanyContactNo = (string?)((dynamic?)companyInfo)?.contact_number,
+			CompanyEmail = (string?)((dynamic?)companyInfo)?.contact_email,
+			tenant_code = tenant_code,
+			data.fromdate,
+			data.todate,
+			data.stores,
+			data.total_items,
+			data.total_opening,
+			data.total_purchase,
+			data.total_purchase_return,
+			data.total_sales,
+			data.total_sales_return,
+			data.total_closing,
+			data.total_stock_value
+		};
+
+		return await PostReportToServerAsync("/api/ItemStockMovementReport/getitemstockmovementreport", payload);
 	}
 }
 }

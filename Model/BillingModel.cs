@@ -848,6 +848,7 @@ namespace medico_backend.Model
         public string op_id { get; set; } = string.Empty;   // op_registration.op_id (GUID text)
         public int? enteredbhcode { get; set; }              // branch of the cash counter
         public int? cntcode { get; set; }                    // cash counter code (must have an open shift)
+        public int? usercode { get; set; }                   // user creating the bill
     }
     public class HmsPayModeSourceRow
     {

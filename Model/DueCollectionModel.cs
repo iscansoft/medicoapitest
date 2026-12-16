@@ -174,6 +174,9 @@ namespace medico_backend.Model
         public string requestguid { get; set; } = string.Empty;
         public double advance_to_use { get; set; } = 0;
         public double cash_collected { get; set; } = 0;
+        public double discount_amount { get; set; } = 0;
+        public double? discount { get; set; }
+        public double? concession { get; set; }
         public string collection_type { get; set; } = "CASH";
         public string? reference_no { get; set; }
         public string? bank_name { get; set; }
@@ -212,6 +215,9 @@ namespace medico_backend.Model
         public string requestguid { get; set; } = string.Empty;
         public double advance_to_use { get; set; } = 0;
         public double cash_collected { get; set; } = 0;
+        public double discount_amount { get; set; } = 0;
+        public double? discount { get; set; }
+        public double? concession { get; set; }
         public string? collection_type { get; set; }
         public string? reference_no { get; set; }
         public string? bank_name { get; set; }
@@ -359,6 +365,8 @@ namespace medico_backend.Model
         public double due_before { get; set; }
         public double advance_used { get; set; }
         public double cash_collected { get; set; }
+        public double discount_amount { get; set; }
+        public double discount { get; set; }
         public double total_settled { get; set; }
         public double due_after { get; set; }
         public bool is_fully_settled { get; set; }
@@ -377,6 +385,8 @@ namespace medico_backend.Model
         public string? patient_name { get; set; }
         public double advance_used { get; set; }
         public double cash_collected { get; set; }
+        public double discount_amount { get; set; }
+        public double discount { get; set; }
         public double total_settled { get; set; }
         public double due_before { get; set; }
         public double due_after { get; set; }

@@ -1463,6 +1463,15 @@ namespace medico_backend.Class
 
                 await db.UpdateAsync(masterBill, tx);
 
+                if (req.usercode.HasValue && req.usercode.Value > 0)
+                    masterBill.usercode = req.usercode.Value;
+                if (req.enteredbhcode.HasValue && req.enteredbhcode.Value > 0)
+                    masterBill.enteredbhcode = req.enteredbhcode.Value;
+                if (req.cntcode.HasValue && req.cntcode.Value > 0)
+                    masterBill.cntcode = req.cntcode.Value;
+                if (req.computercode.HasValue && req.computercode.Value > 0)
+                    masterBill.computercode = req.computercode.Value;
+
                 string? paymentRef = !string.IsNullOrWhiteSpace(req.client_request_id) ? req.client_request_id : req.reference_no;
                 await GenerateReceiptLog(db, tx, masterBill, req.amount, effectiveCollectionType, tenantCode, paymentRef, req.bank_name, incomingAllocations);
 
@@ -1567,6 +1576,112 @@ namespace medico_backend.Class
                 _logger.LogError(ex, "Structural operational state execution context rollback occurred handling cancellations.");
                 return $"Structural cancellation action framework context failure mapping: {ex.Message}";
             }
+        }
+
+        public async Task<List<dynamic>> GetCancelledBillsList(
+            string tenantCode,
+            DateTime? fromdate = null,
+            DateTime? todate = null,
+            int? bhcode = null,
+            int? cntcode = null,
+            string? search = null)
+        {
+            await using var db = new NpgsqlConnection(_conn);
+
+            bool hasCancelReasonCol = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'lab_request_master' AND column_name = 'cancel_reason'
+                )");
+
+            string cancelReasonExpr = hasCancelReasonCol
+                ? "COALESCE(NULLIF(TRIM(lrm.cancel_reason), ''), NULLIF(TRIM(lrm.concessionreason), ''), '')"
+                : "COALESCE(NULLIF(TRIM(lrm.concessionreason), ''), '')";
+
+            DateTime? fromUtc = fromdate.HasValue
+                ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(fromdate.Value.Date, DateTimeKind.Unspecified), Tz)
+                : null;
+            DateTime? toUtc = todate.HasValue
+                ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(todate.Value.Date.AddDays(1), DateTimeKind.Unspecified), Tz)
+                : null;
+
+            var where = new List<string>
+            {
+                "lrm.tenant_code = @tenantCode",
+                "(COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)",
+                "(lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))"
+            };
+
+            if (fromUtc.HasValue)
+                where.Add("COALESCE(lrm.requestdatetime, lrm.entereddate) >= @fromUtc");
+            if (toUtc.HasValue)
+                where.Add("COALESCE(lrm.requestdatetime, lrm.entereddate) < @toUtc");
+            if (bhcode.HasValue && bhcode.Value > 0)
+                where.Add("lrm.enteredbhcode = @bhcode");
+            if (cntcode.HasValue && cntcode.Value > 0)
+                where.Add("lrm.cntcode = @cntcode");
+            if (!string.IsNullOrWhiteSpace(search))
+                where.Add("(lrm.requestsnoprint ILIKE @like OR lrm.name ILIKE @like OR lrm.mobileno ILIKE @like)");
+
+            string sql = $@"
+                SELECT lrm.requestguid::text AS requestguid,
+                       lrm.requestsnoprint AS bill_no,
+                       COALESCE(lrm.requestdatetime, lrm.entereddate) AS bill_date,
+                       lrm.custid,
+                       COALESCE(lrm.name, '') AS patient_name,
+                       COALESCE(lrm.mobileno, '') AS mobileno,
+                       COALESCE(lrm.requestamount, 0)::float8 AS gross_amount,
+                       (COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0))::float8 AS discount_amount,
+                       COALESCE(lrm.totalamount, 0)::float8 AS net_amount,
+                       COALESCE(lrm.paidamount, 0)::float8 AS paid_amount,
+                       {cancelReasonExpr} AS cancel_reason,
+                       lrm.enteredbhcode,
+                       lrm.cntcode,
+                       lrm.usercode,
+                       COALESCE(lrm.bill_category, 'HMS') AS bill_category
+                  FROM lab_request_master lrm
+                 WHERE {string.Join(" AND ", where)}
+                 ORDER BY COALESCE(lrm.requestdatetime, lrm.entereddate) DESC
+                 LIMIT 500";
+
+            var rows = (await db.QueryAsync<dynamic>(sql, new
+            {
+                tenantCode,
+                fromUtc,
+                toUtc,
+                bhcode,
+                cntcode,
+                like = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim()}%"
+            })).ToList();
+
+            if (rows.Count == 0) return rows;
+
+            var userMap = new Dictionary<int, string>();
+            try
+            {
+                var users = await db.QueryAsync<(int user_code, string name)>(@"
+                    SELECT user_code::int AS user_code, TRIM(name) AS name
+                      FROM mastertenant.user_master
+                     WHERE tenant_code = @tenantCode
+                       AND COALESCE(deleted, false) = false
+                       AND NULLIF(TRIM(name), '') IS NOT NULL",
+                    new { tenantCode });
+                foreach (var u in users)
+                {
+                    if (!userMap.ContainsKey(u.user_code))
+                        userMap[u.user_code] = u.name;
+                }
+            }
+            catch { }
+
+            foreach (var r in rows)
+            {
+                var dict = (IDictionary<string, object?>)r;
+                int uc = dict.TryGetValue("usercode", out var uv) && uv != null ? Convert.ToInt32(uv) : 0;
+                dict["user_name"] = uc > 0 && userMap.TryGetValue(uc, out var uname) ? uname : (uc == 0 ? "Unknown" : $"User #{uc}");
+            }
+
+            return rows;
         }
 
         // ════════════════════════════════════════════════════════════════════════
@@ -2668,7 +2783,7 @@ namespace medico_backend.Class
         public async Task<(string status, HmsBillResponse? data)> AutoBillOpVisit(
     string op_id, decimal custid, int dcode,
     int? enteredbhcode, int? cntcode, string tenantCode,
-    List<string>? onlyChargeIds = null)
+    List<string>? onlyChargeIds = null, int? usercode = null)
         {
             try
             {
@@ -2729,6 +2844,7 @@ namespace medico_backend.Class
                     dcode = dcode,
                     enteredbhcode = enteredbhcode,
                     cntcode = cntcode,
+                    usercode = usercode,
                     iscashbill = true,
                     iscreditbill = false,
                     collection_type = "CASH",
@@ -2804,7 +2920,8 @@ namespace medico_backend.Class
                     (int)op.dcode,
                     req.enteredbhcode,
                     req.cntcode,
-                    tenantCode);
+                    tenantCode,
+                    usercode: req.usercode);
             }
             catch (Exception ex)
             {

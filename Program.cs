@@ -115,6 +115,7 @@ builder.Services.AddScoped<GroupMasterClass>();
 builder.Services.AddScoped<GroupMasterController>();
 builder.Services.AddScoped<DepartmentMasterClass>();
 builder.Services.AddScoped<DepartmentMasterController>();
+builder.Services.AddScoped<UserCollectionSummaryClass>();
 builder.Services.AddScoped<SampleMasterClass>();
 builder.Services.AddScoped<SampleMasterController>();
 builder.Services.AddScoped<TestTypeMasterClass>();
