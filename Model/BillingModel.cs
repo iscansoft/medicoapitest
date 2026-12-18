@@ -1362,6 +1362,8 @@ namespace medico_backend.Model
         public double advance_refunded { get; set; }        // advance refunded in this period
         public double sales_return { get; set; }
         public double due_amount { get; set; }              // still unpaid on bills of this period
+        public int unbilled_count { get; set; }
+        public double unbilled_amount { get; set; }
         public double outstanding_due_overall { get; set; } // all dates
         public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();  // includes ADVANCE row
         public List<HmsOpPaymodeAmount> advance_deposited_paymodes { get; set; } = new();

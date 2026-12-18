@@ -75,12 +75,79 @@ namespace medico_backend.InventoryClass
         }
         // ─── ITEM MASTER ──────────────────────────────────────────────────────────────
 
+        private static void ValidatePhoneNumber(string? phone, string fieldLabel)
+        {
+            if (string.IsNullOrWhiteSpace(phone))
+                return;
+
+            string trimmed = phone.Trim();
+            string digitsOnly = new string(trimmed.Where(char.IsDigit).ToArray());
+            bool validChars = System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^\+?[0-9\s\-()]+$");
+            if (!validChars || digitsOnly.Length < 7 || digitsOnly.Length > 15)
+                throw new InvalidOperationException($"Invalid {fieldLabel}. Enter 7 to 15 digits (optional leading +).");
+        }
+
+        private static async Task EnsureNoDuplicateMasterAsync(
+            IDbConnection db,
+            string table,
+            string idCol,
+            string nameCol,
+            string? shortCol,
+            string tenantCol,
+            string deletedCol,
+            string? nameVal,
+            string? shortVal,
+            string? tenantCode,
+            long? excludeId,
+            string displayLabel)
+        {
+            string? cleanName = string.IsNullOrWhiteSpace(nameVal) ? null : nameVal.Trim();
+            string? cleanShort = string.IsNullOrWhiteSpace(shortVal) ? null : shortVal.Trim();
+
+            if (cleanName != null)
+            {
+                bool nameExists = await db.ExecuteScalarAsync<bool>(
+                    $@"SELECT EXISTS (
+                        SELECT 1 FROM public.{table}
+                        WHERE {tenantCol} = @tenantCode
+                          AND COALESCE({deletedCol}, false) = false
+                          AND (@excludeId IS NULL OR {idCol} <> @excludeId)
+                          AND LOWER(TRIM({nameCol})) = LOWER(@cleanName)
+                    )",
+                    new { tenantCode, excludeId, cleanName });
+
+                if (nameExists)
+                    throw new InvalidOperationException($"{displayLabel} Name already exists");
+            }
+
+            if (shortCol != null && cleanShort != null)
+            {
+                bool shortExists = await db.ExecuteScalarAsync<bool>(
+                    $@"SELECT EXISTS (
+                        SELECT 1 FROM public.{table}
+                        WHERE {tenantCol} = @tenantCode
+                          AND COALESCE({deletedCol}, false) = false
+                          AND (@excludeId IS NULL OR {idCol} <> @excludeId)
+                          AND {shortCol} IS NOT NULL AND TRIM({shortCol}) <> ''
+                          AND LOWER(TRIM({shortCol})) = LOWER(@cleanShort)
+                    )",
+                    new { tenantCode, excludeId, cleanShort });
+
+                if (shortExists)
+                    throw new InvalidOperationException("Short Name already exists");
+            }
+        }
+
         public async Task<string> InsertItem(item_master item)
         {
             try
             {
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "item_master", "itemcode", "itemname", "shortname", "tenantcode", "deleted",
+                        item.itemname, item.shortname, item.tenantcode, null, "Item");
+
                     await db.InsertAsync(item);
 
                     return "Item Inserted Successfully";
@@ -101,6 +168,10 @@ namespace medico_backend.InventoryClass
             {
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "item_master", "itemcode", "itemname", "shortname", "tenantcode", "deleted",
+                        item.itemname, item.shortname, item.tenantcode, item.itemcode, "Item");
+
                     bool result = await db.UpdateAsync(item);
 
                     return result
@@ -175,9 +246,17 @@ namespace medico_backend.InventoryClass
         {
             try
             {
+                ValidatePhoneNumber(vendor.phonenumber, "Phone Number");
+                ValidatePhoneNumber(vendor.alternatephonenumber, "Alternate Phone Number");
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
                     db.Open();
+
+                    long? excludeId = vendor.vendorcode == 0 ? null : vendor.vendorcode;
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "vendor_master", "vendorcode", "vendorname", "shortname", "tenantcode", "deleted",
+                        vendor.vendorname, vendor.shortname, vendor.tenantcode, excludeId, "Vendor");
 
                     if (vendor.vendorcode == 0)
                     {
@@ -197,6 +276,10 @@ namespace medico_backend.InventoryClass
                     }
                 }
             }
+            catch (InvalidOperationException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 throw new Exception("Vendor upsert failed: " + ex.Message);
@@ -207,9 +290,16 @@ namespace medico_backend.InventoryClass
         {
             try
             {
+                ValidatePhoneNumber(vendor.phonenumber, "Phone Number");
+                ValidatePhoneNumber(vendor.alternatephonenumber, "Alternate Phone Number");
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
                     db.Open();
+
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "vendor_master", "vendorcode", "vendorname", "shortname", "tenantcode", "deleted",
+                        vendor.vendorname, vendor.shortname, vendor.tenantcode, vendor.vendorcode, "Vendor");
 
                     string query = @"
                         UPDATE public.vendor_master
@@ -2244,6 +2334,10 @@ string tenantcode)
                 {
                     db.Open();
 
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "category_master", "categorycode", "categoryname", "shortname", "tenantcode", "deleted",
+                        category.categoryname, category.shortname, category.tenantcode, null, "Category");
+
                     long categorycode = await db.ExecuteScalarAsync<long>(
                         "SELECT COALESCE(MAX(categorycode),0)+1 FROM category_master");
 
@@ -2281,6 +2375,10 @@ string tenantcode)
 
                     return categorycode;
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2347,6 +2445,10 @@ string tenantcode)
             {
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "category_master", "categorycode", "categoryname", "shortname", "tenantcode", "deleted",
+                        category.categoryname, category.shortname, category.tenantcode, category.categorycode, "Category");
+
                     string query = @"
                     UPDATE category_master
                     SET
@@ -2621,6 +2723,10 @@ string tenantcode)
         {
             using (IDbConnection db = new NpgsqlConnection(con))
             {
+                await EnsureNoDuplicateMasterAsync(
+                    db, "parent_category_master", "parentcategorycode", "parentcategoryname", "shortname", "tenantcode", "deleted",
+                    model.parentcategoryname, model.shortname, model.tenantcode, null, "Parent Category");
+
                 string query = @"
         INSERT INTO parent_category_master
         (
@@ -2670,6 +2776,10 @@ string tenantcode)
         {
             using (IDbConnection db = new NpgsqlConnection(con))
             {
+                await EnsureNoDuplicateMasterAsync(
+                    db, "parent_category_master", "parentcategorycode", "parentcategoryname", "shortname", "tenantcode", "deleted",
+                    model.parentcategoryname, model.shortname, model.tenantcode, model.parentcategorycode, "Parent Category");
+
                 string query = @"
         UPDATE parent_category_master
         SET
@@ -2707,6 +2817,10 @@ string tenantcode)
         {
             using (IDbConnection db = new NpgsqlConnection(con))
             {
+                await EnsureNoDuplicateMasterAsync(
+                    db, "ledger_master", "ledgercode", "ledgername", "lcode", "tenantcode", "deleted",
+                    model.ledgername, model.lcode, model.tenantcode, null, "Ledger");
+
                 string query = @"
             INSERT INTO ledger_master
             (
@@ -2751,6 +2865,10 @@ string tenantcode)
             {
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "ledger_master", "ledgercode", "ledgername", "lcode", "tenantcode", "deleted",
+                        model.ledgername, model.lcode, model.tenantcode, model.ledgercode, "Ledger");
+
                     string query = @"
                 UPDATE ledger_master
                 SET
@@ -2801,6 +2919,10 @@ string tenantcode)
             try
             {
                 using IDbConnection db = new NpgsqlConnection(con);
+                await EnsureNoDuplicateMasterAsync(
+                    db, "ledger_type_master", "ledgertypecode", "ledgertypename", "shortname", "tenantcode", "deleted",
+                    ledger.ledgertypename, ledger.shortname, ledger.tenantcode, null, "Ledger Type");
+
                 ledger.ledgertypecode = null;
                 ledger.createddate = DateTime.UtcNow;
                 ledger.deleted = false;
@@ -2808,6 +2930,10 @@ string tenantcode)
 
                 await db.InsertAsync(ledger);
                 return "Inserted Successfully";
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2823,6 +2949,10 @@ string tenantcode)
             using (var conn = new NpgsqlConnection(con))
             {
                 await conn.OpenAsync();
+
+                await EnsureNoDuplicateMasterAsync(
+                    conn, "ledger_type_master", "ledgertypecode", "ledgertypename", "shortname", "tenantcode", "deleted",
+                    ledger.ledgertypename, ledger.shortname, ledger.tenantcode, ledger.ledgertypecode, "Ledger Type");
 
                 string query = @"
         UPDATE ledger_type_master
@@ -2904,11 +3034,19 @@ string tenantcode)
                 using (var conn = new NpgsqlConnection(con))
                 {
                     await conn.OpenAsync();
+                    await EnsureNoDuplicateMasterAsync(
+                        conn, "ledger_group_master", "ledgergroupcode", "ledgergroupname", "shortname", "tenantcode", "deleted",
+                        ledger.ledgergroupname, ledger.shortname, ledger.tenantcode, null, "Ledger Group");
+
                     ledger.ledgergroupcode = null;
                     await conn.InsertAsync(ledger);
 
                     return "Inserted Successfully";
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2924,6 +3062,10 @@ string tenantcode)
             using (var conn = new NpgsqlConnection(con))
             {
                 await conn.OpenAsync();
+
+                await EnsureNoDuplicateMasterAsync(
+                    conn, "ledger_group_master", "ledgergroupcode", "ledgergroupname", "shortname", "tenantcode", "deleted",
+                    ledger.ledgergroupname, ledger.shortname, ledger.tenantcode, ledger.ledgergroupcode, "Ledger Group");
 
                 string query = @"
         UPDATE ledger_group_master
@@ -11742,8 +11884,8 @@ AND COALESCE(billed_status, false) = false",
         SELECT EXISTS (
             SELECT 1 FROM public.schedule_master
             WHERE tenantcode = @tenantcode AND COALESCE(isdeleted, false) = false
-              AND (LOWER(TRIM(schedulename)) = LOWER(@schedulename)
-                   OR (@schedulecode::text IS NOT NULL AND schedulecode IS NOT NULL AND TRIM(schedulecode) <> '' AND LOWER(TRIM(schedulecode)) = LOWER(@schedulecode::text))));",
+              AND (TRIM(schedulename) = @schedulename
+                   OR (@schedulecode::text IS NOT NULL AND schedulecode IS NOT NULL AND TRIM(schedulecode) <> '' AND TRIM(schedulecode) = @schedulecode::text)));",
                 new { model.tenantcode, schedulename = schedName, schedulecode = schedCode });
 
             if (exists)
@@ -11787,8 +11929,8 @@ AND COALESCE(billed_status, false) = false",
             SELECT 1 FROM public.schedule_master
             WHERE tenantcode = @tenantcode AND COALESCE(isdeleted, false) = false
               AND scheduleid <> @scheduleid
-              AND (LOWER(TRIM(schedulename)) = LOWER(@schedulename)
-                   OR (@schedulecode::text IS NOT NULL AND schedulecode IS NOT NULL AND TRIM(schedulecode) <> '' AND LOWER(TRIM(schedulecode)) = LOWER(@schedulecode::text))));",
+              AND (TRIM(schedulename) = @schedulename
+                   OR (@schedulecode::text IS NOT NULL AND schedulecode IS NOT NULL AND TRIM(schedulecode) <> '' AND TRIM(schedulecode) = @schedulecode::text)));",
                 new { model.tenantcode, model.scheduleid, schedulename = schedName, schedulecode = schedCode });
 
             if (duplicate) return "Schedule name or code already exists.";

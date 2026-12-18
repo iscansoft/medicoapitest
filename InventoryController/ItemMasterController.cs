@@ -1202,26 +1202,33 @@ namespace medico_backend.InventoryController
         [HttpPost("updateledgertype")]
         public async Task<IActionResult> UpdateLedgerType([FromBody] ledger_type_master ledger)
         {
-            var tenantcode = GetTenantCode();
-
-            if (string.IsNullOrEmpty(tenantcode))
+            try
             {
-                return BadRequest(new
+                var tenantcode = GetTenantCode();
+
+                if (string.IsNullOrEmpty(tenantcode))
                 {
-                    Status = "Failed",
-                    Message = "Tenant code missing"
+                    return BadRequest(new
+                    {
+                        Status = "Failed",
+                        Message = "Tenant code missing"
+                    });
+                }
+
+                ledger.tenantcode = tenantcode;
+
+                var result = await itemclass.UpdateLedgerType(ledger);
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    Message = result
                 });
             }
-
-            ledger.tenantcode = tenantcode;
-
-            var result = await itemclass.UpdateLedgerType(ledger);
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Status = "Success",
-                Message = result
-            });
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
 
 
@@ -1263,26 +1270,33 @@ namespace medico_backend.InventoryController
         [HttpPost("insertledgergroup")]
         public async Task<IActionResult> InsertLedgerGroup([FromBody] ledger_group_master ledger)
         {
-            var tenantcode = GetTenantCode();
-
-            if (string.IsNullOrEmpty(tenantcode))
+            try
             {
-                return BadRequest(new
+                var tenantcode = GetTenantCode();
+
+                if (string.IsNullOrEmpty(tenantcode))
                 {
-                    Status = "Failed",
-                    Message = "Tenant code missing"
+                    return BadRequest(new
+                    {
+                        Status = "Failed",
+                        Message = "Tenant code missing"
+                    });
+                }
+
+                ledger.tenantcode = tenantcode;
+
+                var result = await itemclass.InsertLedgerGroup(ledger);
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    Message = result
                 });
             }
-
-            ledger.tenantcode = tenantcode;
-
-            var result = await itemclass.InsertLedgerGroup(ledger);
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Status = "Success",
-                Message = result
-            });
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
 
 
@@ -1290,26 +1304,33 @@ namespace medico_backend.InventoryController
         [HttpPost("updateledgergroup")]
         public async Task<IActionResult> UpdateLedgerGroup([FromBody] ledger_group_master ledger)
         {
-            var tenantcode = GetTenantCode();
-
-            if (string.IsNullOrEmpty(tenantcode))
+            try
             {
-                return BadRequest(new
+                var tenantcode = GetTenantCode();
+
+                if (string.IsNullOrEmpty(tenantcode))
                 {
-                    Status = "Failed",
-                    Message = "Tenant code missing"
+                    return BadRequest(new
+                    {
+                        Status = "Failed",
+                        Message = "Tenant code missing"
+                    });
+                }
+
+                ledger.tenantcode = tenantcode;
+
+                var result = await itemclass.UpdateLedgerGroup(ledger);
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    Message = result
                 });
             }
-
-            ledger.tenantcode = tenantcode;
-
-            var result = await itemclass.UpdateLedgerGroup(ledger);
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Status = "Success",
-                Message = result
-            });
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
 
 

@@ -3118,7 +3118,7 @@ namespace medico_backend.Class
 
                 var patient = await db.QueryFirstOrDefaultAsync<dynamic>(
 
-                    @"SELECT custid, custcode, name, ageyears, gender, mobile, 
+                    @"SELECT custid, custcode, TRIM(CONCAT_WS(' ', NULLIF(TRIM(name), ''), NULLIF(TRIM(initial), ''))) AS name, ageyears, gender, mobile, 
 
                              CONCAT_WS(', ', NULLIF(street, ''), NULLIF(area, ''), NULLIF(city, ''), NULLIF(state, '')) AS address
 
@@ -3446,7 +3446,7 @@ namespace medico_backend.Class
 
                 var patient = await db.QueryFirstOrDefaultAsync<dynamic>(
 
-                    @"SELECT custid, custcode, name, ageyears, gender, mobile, 
+                    @"SELECT custid, custcode, TRIM(CONCAT_WS(' ', NULLIF(TRIM(name), ''), NULLIF(TRIM(initial), ''))) AS name, ageyears, gender, mobile, 
 
                              CONCAT_WS(', ', NULLIF(street, ''), NULLIF(area, ''), NULLIF(city, ''), NULLIF(state, '')) AS address
 
@@ -11441,43 +11441,46 @@ WHERE lrd.requestguid::text = @requestguid::text
                     tenant_code = (string)header.TenantCode ?? "";
                 }
 
-                // Fallback direct check on customer_master if Age or PatientAddress is missing
+                // Fetch full name with initial and fallback Age / PatientAddress from customer_master
                 if (header.CustId.HasValue && header.CustId.Value > 0)
                 {
-                    if (string.IsNullOrWhiteSpace(header.Age) || string.IsNullOrWhiteSpace(header.PatientAddress))
+                    var custExtra = await db.QueryFirstOrDefaultAsync<dynamic>(
+                        @"SELECT TRIM(CONCAT_WS(' ', NULLIF(TRIM(name), ''), NULLIF(TRIM(initial), ''))) AS full_name,
+                                 ageyears, agemonths, agedays, dateofbirth,
+                                 CONCAT_WS(', ', NULLIF(street, ''), NULLIF(area, ''), NULLIF(city, ''), NULLIF(state, ''), NULLIF(zipcode, '')) AS address
+                          FROM customerdb.customer_master 
+                          WHERE custid = @c LIMIT 1",
+                        new { c = (int)header.CustId.Value });
+
+                    if (custExtra != null)
                     {
-                        var custExtra = await db.QueryFirstOrDefaultAsync<dynamic>(
-                            @"SELECT ageyears, agemonths, agedays, dateofbirth,
-                                     CONCAT_WS(', ', NULLIF(street, ''), NULLIF(area, ''), NULLIF(city, ''), NULLIF(state, ''), NULLIF(zipcode, '')) AS address
-                              FROM customerdb.customer_master 
-                              WHERE custid = @c LIMIT 1",
-                            new { c = (int)header.CustId.Value });
-
-                        if (custExtra != null)
+                        if (!string.IsNullOrWhiteSpace((string?)custExtra.full_name))
                         {
-                            if (string.IsNullOrWhiteSpace(header.PatientAddress) && !string.IsNullOrWhiteSpace((string)custExtra.address))
+                            header.PatientName = ((string)custExtra.full_name).Trim();
+                        }
+
+                        if (string.IsNullOrWhiteSpace(header.PatientAddress) && !string.IsNullOrWhiteSpace((string?)custExtra.address))
+                        {
+                            header.PatientAddress = (string)custExtra.address;
+                        }
+
+                        if (string.IsNullOrWhiteSpace(header.Age))
+                        {
+                            int y = custExtra.ageyears != null ? Convert.ToInt32(custExtra.ageyears) : 0;
+                            int m = custExtra.agemonths != null ? Convert.ToInt32(custExtra.agemonths) : 0;
+                            int d = custExtra.agedays != null ? Convert.ToInt32(custExtra.agedays) : 0;
+                            if (y == 0 && custExtra.dateofbirth != null)
                             {
-                                header.PatientAddress = (string)custExtra.address;
+                                DateTime dob = Convert.ToDateTime(custExtra.dateofbirth);
+                                y = DateTime.Now.Year - dob.Year;
+                                if (DateTime.Now.DayOfYear < dob.DayOfYear) y--;
                             }
 
-                            if (string.IsNullOrWhiteSpace(header.Age))
-                            {
-                                int y = custExtra.ageyears != null ? Convert.ToInt32(custExtra.ageyears) : 0;
-                                int m = custExtra.agemonths != null ? Convert.ToInt32(custExtra.agemonths) : 0;
-                                int d = custExtra.agedays != null ? Convert.ToInt32(custExtra.agedays) : 0;
-                                if (y == 0 && custExtra.dateofbirth != null)
-                                {
-                                    DateTime dob = Convert.ToDateTime(custExtra.dateofbirth);
-                                    y = DateTime.Now.Year - dob.Year;
-                                    if (DateTime.Now.DayOfYear < dob.DayOfYear) y--;
-                                }
-
-                                if (y > 0 && m > 0) header.Age = $"{y} Y {m} M";
-                                else if (y > 0) header.Age = $"{y} Y";
-                                else if (m > 0 && d > 0) header.Age = $"{m} M {d} D";
-                                else if (m > 0) header.Age = $"{m} M";
-                                else if (d > 0) header.Age = $"{d} D";
-                            }
+                            if (y > 0 && m > 0) header.Age = $"{y} Y {m} M";
+                            else if (y > 0) header.Age = $"{y} Y";
+                            else if (m > 0 && d > 0) header.Age = $"{m} M {d} D";
+                            else if (m > 0) header.Age = $"{m} M";
+                            else if (d > 0) header.Age = $"{d} D";
                         }
                     }
                 }

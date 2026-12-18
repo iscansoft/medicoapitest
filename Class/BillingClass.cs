@@ -6052,6 +6052,29 @@ namespace medico_backend.Class
         // ═══════════════════════════════════════════════════════════════════════
         //  MAIN: GET /reports/fast-collection-summary
         // ═══════════════════════════════════════════════════════════════════════
+        private async Task<Dictionary<string, (int count, double amount)>> GetUnbilledDeptSummary(DynamicParameters p)
+        {
+            using var db = GetConnection();
+            var rows = await db.QueryAsync<(string dept, int cnt, double amt)>(@"
+                SELECT CASE
+                         WHEN ip_id IS NOT NULL THEN 'IP'
+                         WHEN opvisitid IS NOT NULL AND TRIM(opvisitid) <> '' THEN 'OP'
+                         ELSE 'OTHER'
+                       END AS dept,
+                       COUNT(*)::int AS cnt,
+                       COALESCE(SUM(GREATEST(0, COALESCE(amount, 0) - COALESCE(discount, 0) - COALESCE(charityamount, 0))), 0)::float8 AS amt
+                  FROM unbilledcharges
+                 WHERE tenant_code = @t
+                   AND COALESCE(billedstatus, false) = false
+                   AND chargedate >= @fromUtc
+                   AND chargedate <  @toUtc
+                 GROUP BY 1", p);
+
+            return rows
+                .Where(r => r.dept is "OP" or "IP")
+                .ToDictionary(r => r.dept, r => (r.cnt, Rnd(r.amt)));
+        }
+
         public async Task<HmsFastCollectionReport> GetFastCollectionReport(
             DateTime fromdate, DateTime todate, int? bhcode, int? cntcode, int? dcode, string tenantCode)
         {
@@ -6064,10 +6087,12 @@ namespace medico_backend.Class
             var tCancel = GetCancelledBills(P());
             var tPharm = GetPharmacyData(P());
             var tDocAdvice = GetDoctorCashAdvice(P());
-            await Task.WhenAll(tVisits, tLedger, tAdv, tOut, tCancel, tPharm, tDocAdvice);
+            var tUnbilled = GetUnbilledDeptSummary(P());
+            await Task.WhenAll(tVisits, tLedger, tAdv, tOut, tCancel, tPharm, tDocAdvice, tUnbilled);
 
             var visits = tVisits.Result;
             var pharm = tPharm.Result;
+            var unbilledByDept = tUnbilled.Result;
             var ledger = tLedger.Result.Concat(tAdv.Result).Concat(pharm.ledger).ToList();
             var outstanding = tOut.Result.Concat(new[] { pharm.outstanding }).Where(x => x.amount > 0.004).ToList();
             var cancelled = tCancel.Result;
@@ -6077,6 +6102,7 @@ namespace medico_backend.Class
             foreach (var d in new[] { "OP", "IP" })
             {
                 var v = visits.Where(x => x.dept == d).ToList();
+                var hasUnbilled = unbilledByDept.TryGetValue(d, out var ub);
                 depts.Add(new HmsDeptSummaryRow
                 {
                     dept = d,
@@ -6087,7 +6113,9 @@ namespace medico_backend.Class
                     net_amount = Rnd(v.Sum(x => x.net_amount)),
                     collected_amount = Rnd(v.Sum(x => x.collected_amount)),
                     advance_used = Rnd(v.Sum(x => x.advance_used)),
-                    due_amount = Rnd(v.Sum(x => x.due_amount))
+                    due_amount = Rnd(v.Sum(x => x.due_amount)),
+                    unbilled_count = hasUnbilled ? ub.count : 0,
+                    unbilled_amount = hasUnbilled ? ub.amount : 0
                 });
             }
             depts.Add(pharm.summary);
