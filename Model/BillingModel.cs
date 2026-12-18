@@ -421,6 +421,13 @@ namespace medico_backend.Model
         public string? search { get; set; }
         public int page { get; set; } = 1;
         public int pagesize { get; set; } = 20;
+        public bool? is_cancelled { get; set; } = false;
+    }
+
+    public class HmsOpIpBillFilterRequest : HmsBillFilterRequest
+    {
+        /// <summary>"OP" for OP bills alone, "IP" for IP bills alone, or null/empty for all OP+IP bills.</summary>
+        public string? bill_type { get; set; }
     }
 
     public class CloseCounterRequest
@@ -518,6 +525,8 @@ namespace medico_backend.Model
         public int? usercode { get; set; }
 
         public string? type { get; set; }   // "IP" | "OP" | "LAB" — NEW
+        public bool is_cancelled { get; set; }
+        public string? cancel_reason { get; set; }
 
     }
 

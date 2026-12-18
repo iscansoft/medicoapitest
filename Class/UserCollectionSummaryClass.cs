@@ -64,31 +64,36 @@ namespace medico_backend.Class
             // 1) User-wise bill details from lab_request_master
             const string billedSql = @"
                 SELECT COALESCE(lrm.usercode, 0)::int AS usercode,
-                       COUNT(*) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false)::int AS bill_count,
-                       COALESCE(SUM(lrm.requestamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS gross_amount,
-                       COALESCE(SUM(COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS discount_amount,
-                       COALESCE(SUM(COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS concession_amount,
-                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS net_amount,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
-                       COUNT(*) FILTER (WHERE COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)::int AS cancelled_count,
-                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true), 0)::float8 AS cancelled_amount,
-                       COUNT(*) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL)::int AS edited_count,
-                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL), 0)::float8 AS edited_amount
+                       COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false)::int AS bill_count,
+                       COALESCE(SUM(lrm.requestamount) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS gross_amount,
+                       COALESCE(SUM(COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS discount_amount,
+                       COALESCE(SUM(COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS concession_amount,
+                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS net_amount,
+                       COALESCE(SUM(COALESCE(lrm.advanceamount, 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS advance_used,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
+                       COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true))::int AS cancelled_count,
+                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)), 0)::float8 AS cancelled_amount,
+                       COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL)::int AS edited_count,
+                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL), 0)::float8 AS edited_amount
                   FROM lab_request_master lrm
                  WHERE lrm.tenant_code = @t
                    AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
-                   AND lrm.requestdatetime >= @fromUtc
                    AND lrm.requestdatetime <  @toUtc
                    AND (@bh  IS NULL OR lrm.enteredbhcode = @bh)
                    AND (@cnt IS NULL OR lrm.cntcode = @cnt)
                    AND (@uc  IS NULL OR COALESCE(lrm.usercode, 0) = @uc)
-                 GROUP BY COALESCE(lrm.usercode, 0)";
+                 GROUP BY COALESCE(lrm.usercode, 0)
+                 HAVING COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc) > 0
+                     OR COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0) > 0.05";
 
             // 2) User-wise cash collected from receipt_master (+ receipt_details -> lab_request_master for today vs old due & pmc split)
             const string cashSql = @"
                 WITH rm_base AS (
                     SELECT rm.receiptguid,
                            COALESCE(NULLIF(rm.usercode, 0), NULLIF(lrm.usercode, 0), 0)::int AS usercode,
+                           CASE WHEN lrm.ip_id IS NOT NULL THEN 'IP' ELSE 'OP' END AS dept,
                            CASE
                                WHEN UPPER(COALESCE(rm.receipttype, '')) = 'ADVANCE' THEN 'ADVANCE_DEPOSIT'
                                WHEN UPPER(COALESCE(rm.receipttype, '')) = 'ADVANCE_REFUND' OR COALESCE(rm.isrefund, false) = true THEN 'ADVANCE_REFUND'
@@ -162,10 +167,71 @@ namespace medico_backend.Class
                        AND (@bh  IS NULL OR COALESCE(rm.enteredbhcode, lrm.enteredbhcode) = @bh)
                        AND (@cnt IS NULL OR rm.cntcode = @cnt)
                        AND (@uc  IS NULL OR COALESCE(NULLIF(rm.usercode, 0), NULLIF(lrm.usercode, 0), 0) = @uc)
+
+                    UNION ALL
+
+                    SELECT COALESCE(NULLIF(TRIM(bcb.receipt_guid), ''), bcb.receiptguid, bcb.balancecollectionbyid) AS receiptguid,
+                           COALESCE(NULLIF(bcb.usercode, 0), NULLIF(lrm.usercode, 0), 0)::int AS usercode,
+                           CASE WHEN lrm.ip_id IS NOT NULL THEN 'IP' ELSE 'OP' END AS dept,
+                           CASE
+                               WHEN UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) = 'DUE' THEN 'OLD_DUE'
+                               WHEN COALESCE(lrm.requestdatetime, lrm.entereddate) < @fromUtc THEN 'OLD_DUE'
+                               ELSE 'TODAY_BILL'
+                           END AS source,
+                           COALESCE(bcb.collectedamount, 0)::float8 AS amount,
+                           bcb.pmcode::float8 AS rm_pmcode,
+                           UPPER(COALESCE(
+                               NULLIF(TRIM(pm_b.name), ''),
+                               CASE WHEN UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) NOT IN ('', 'DUE', 'ADVANCE', 'ADVANCE_REFUND', 'BILL')
+                                    THEN UPPER(TRIM(COALESCE(bcb.collection_type, bcb.collectiontype))) END,
+                               'CASH'
+                           )) AS rm_paymode,
+                           UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) AS receipt_type,
+                           lrm.pmc1::float8 AS pmc1,
+                           lrm.pmc2::float8 AS pmc2,
+                           lrm.pmc3::float8 AS pmc3,
+                           COALESCE(lrm.pmc1_amount, 0)::float8 AS pmc1_amt,
+                           COALESCE(lrm.pmc2_amount, 0)::float8 AS pmc2_amt,
+                           COALESCE(lrm.pmc3_amount, 0)::float8 AS pmc3_amt,
+                           UPPER(COALESCE(NULLIF(TRIM(pm1.name), ''), 'CASH')) AS pmc1_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm2.name), ''), 'CARD')) AS pmc2_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm3.name), ''), 'UPI'))  AS pmc3_name
+                      FROM balancecollectionby bcb
+                      JOIN lab_request_master lrm
+                        ON lrm.requestguid::text = COALESCE(NULLIF(TRIM(bcb.request_guid), ''), bcb.requestguid)
+                       AND lrm.tenant_code = bcb.tenant_code
+                      LEFT JOIN paymode_master pm_b
+                        ON pm_b.pmcode = bcb.pmcode
+                       AND (pm_b.tenant_code = bcb.tenant_code OR pm_b.tenant_code IS NULL OR pm_b.tenant_code IN ('0', ''))
+                       AND COALESCE(pm_b.deleted, false) = false
+                      LEFT JOIN paymode_master pm1
+                        ON pm1.pmcode = lrm.pmc1 AND (pm1.tenant_code = lrm.tenant_code OR pm1.tenant_code IS NULL OR pm1.tenant_code IN ('0', '')) AND COALESCE(pm1.deleted, false) = false
+                      LEFT JOIN paymode_master pm2
+                        ON pm2.pmcode = lrm.pmc2 AND (pm2.tenant_code = lrm.tenant_code OR pm2.tenant_code IS NULL OR pm2.tenant_code IN ('0', '')) AND COALESCE(pm2.deleted, false) = false
+                      LEFT JOIN paymode_master pm3
+                        ON pm3.pmcode = lrm.pmc3 AND (pm3.tenant_code = lrm.tenant_code OR pm3.tenant_code IS NULL OR pm3.tenant_code IN ('0', '')) AND COALESCE(pm3.deleted, false) = false
+                     WHERE bcb.tenant_code = @t
+                       AND COALESCE(bcb.deleted, false) = false
+                       AND COALESCE(bcb.collectedamount, 0) > 0.004
+                       AND UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                       AND COALESCE(lrm.isdeleted, false) = false
+                       AND COALESCE(lrm.deleted, false) = false
+                       AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                       AND COALESCE(bcb.collected_date, bcb.collecteddate, bcb.entereddate) >= @fromUtc
+                       AND COALESCE(bcb.collected_date, bcb.collecteddate, bcb.entereddate) <  @toUtc
+                       AND (@bh  IS NULL OR COALESCE(bcb.bhcode, lrm.enteredbhcode) = @bh)
+                       AND (@cnt IS NULL OR bcb.cntcode = @cnt)
+                       AND (@uc  IS NULL OR COALESCE(NULLIF(bcb.usercode, 0), NULLIF(lrm.usercode, 0), 0) = @uc)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM receipt_master rm_chk
+                           WHERE rm_chk.receiptguid = COALESCE(NULLIF(TRIM(bcb.receipt_guid), ''), bcb.receiptguid)
+                             AND rm_chk.tenant_code = bcb.tenant_code
+                       )
                 ),
                 rm_split AS (
                     SELECT r.receiptguid,
                            r.usercode,
+                           r.dept,
                            r.source,
                            split.pmcode,
                            split.paymode,
@@ -194,13 +260,14 @@ namespace medico_backend.Class
                       ) split
                 )
                 SELECT s.usercode,
+                       s.dept,
                        s.source,
                        s.pmcode,
                        s.paymode,
                        COALESCE(SUM(s.amt), 0)::float8 AS amount,
                        COUNT(DISTINCT s.receiptguid)::int AS receipt_count
                   FROM rm_split s
-                 GROUP BY s.usercode, s.source, s.pmcode, s.paymode";
+                 GROUP BY s.usercode, s.dept, s.source, s.pmcode, s.paymode";
 
             var tBilled = Run<BilledRow>(billedSql);
             var tCash = Run<CashRow>(cashSql);
@@ -223,7 +290,11 @@ namespace medico_backend.Class
                     discount_amount = R(b.discount_amount),
                     concession_amount = R(b.concession_amount),
                     net_amount = R(b.net_amount),
+                    advance_used = R(b.advance_used),
                     due_amount = R(b.due_amount),
+                    op_balance = R(b.op_balance),
+                    ip_balance = R(b.ip_balance),
+                    balance = R(b.op_balance + b.ip_balance),
                     cancelled_count = b.cancelled_count,
                     cancelled_amount = R(b.cancelled_amount),
                     edited_count = b.edited_count,
@@ -248,28 +319,34 @@ namespace medico_backend.Class
 
                 if (c.source == "OLD_DUE")
                 {
-                    if (billMap.TryGetValue(c.usercode, out var uBill))
+                    if (!billMap.TryGetValue(c.usercode, out var uBill))
                     {
-                        uBill.old_due_collected = R(uBill.old_due_collected + c.amount);
-                    }
-                    else
-                    {
-                        billMap[c.usercode] = new UserBillDetailItem
+                        uBill = new UserBillDetailItem
                         {
                             usercode = c.usercode,
-                            user_name = ResolveUserName(c.usercode),
-                            old_due_collected = R(c.amount)
+                            user_name = ResolveUserName(c.usercode)
                         };
+                        billMap[c.usercode] = uBill;
                     }
+                    if (c.dept == "IP") uBill.ip_old_due_collected = R(uBill.ip_old_due_collected + c.amount);
+                    else uBill.op_old_due_collected = R(uBill.op_old_due_collected + c.amount);
+                    uBill.old_due_collected = R(uBill.op_old_due_collected + uBill.ip_old_due_collected);
                 }
 
-                ApplyCashRow(uCash, userPaymodes, c.usercode, c.source, c.pmcode, c.paymode, c.amount, c.receipt_count);
+                ApplyCashRow(uCash, userPaymodes, c.usercode, c.dept, c.source, c.pmcode, c.paymode, c.amount, c.receipt_count);
             }
 
             foreach (var u in cashMap.Values)
             {
                 u.total_collected = R(u.today_bill_collected + u.old_due_collected);
                 u.net_cash_in = R(u.total_collected + u.advance_deposited - u.advance_refunded);
+                if (billMap.TryGetValue(u.usercode, out var ub))
+                {
+                    u.advance_used = ub.advance_used;
+                    u.op_balance = ub.op_balance;
+                    u.ip_balance = ub.ip_balance;
+                    u.balance = ub.balance;
+                }
                 if (userPaymodes.TryGetValue(u.usercode, out var pmDict))
                     u.paymodes = pmDict.Values.OrderByDescending(p => p.amount).ToList();
             }
@@ -339,31 +416,38 @@ namespace medico_backend.Class
             const string billedSql = @"
                 SELECT COALESCE(NULLIF(TRIM(lrm.cnttid), ''), '') AS cnttid,
                        COALESCE(lrm.usercode, 0)::int AS usercode,
-                       COUNT(*) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false)::int AS bill_count,
-                       COALESCE(SUM(lrm.requestamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS gross_amount,
-                       COALESCE(SUM(COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS discount_amount,
-                       COALESCE(SUM(COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS concession_amount,
-                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS net_amount,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
-                       COUNT(*) FILTER (WHERE COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)::int AS cancelled_count,
-                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true), 0)::float8 AS cancelled_amount,
-                       COUNT(*) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL)::int AS edited_count,
-                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL), 0)::float8 AS edited_amount
+                       COUNT(*) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false)::int AS bill_count,
+                       COALESCE(SUM(lrm.requestamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS gross_amount,
+                       COALESCE(SUM(COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS discount_amount,
+                       COALESCE(SUM(COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS concession_amount,
+                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS net_amount,
+                       COALESCE(SUM(COALESCE(lrm.advanceamount, 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS advance_used,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
+                       COUNT(*) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true))::int AS cancelled_count,
+                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)), 0)::float8 AS cancelled_amount,
+                       COUNT(*) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL)::int AS edited_count,
+                       COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL), 0)::float8 AS edited_amount
                   FROM lab_request_master lrm
                  WHERE lrm.tenant_code = @t
                    AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
-                   AND (@cnttid IS NOT NULL OR (lrm.requestdatetime >= @fromUtc AND lrm.requestdatetime < @toUtc))
+                   AND (@cnttid IS NOT NULL OR lrm.requestdatetime < @toUtc)
                    AND (@cnttid IS NULL OR lrm.cnttid = @cnttid)
                    AND (@bh  IS NULL OR lrm.enteredbhcode = @bh)
                    AND (@cnt IS NULL OR lrm.cntcode = @cnt)
                    AND (@uc  IS NULL OR COALESCE(lrm.usercode, 0) = @uc)
-                 GROUP BY COALESCE(NULLIF(TRIM(lrm.cnttid), ''), ''), COALESCE(lrm.usercode, 0)";
+                 GROUP BY COALESCE(NULLIF(TRIM(lrm.cnttid), ''), ''), COALESCE(lrm.usercode, 0)
+                 HAVING @cnttid IS NOT NULL
+                     OR COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc) > 0
+                     OR COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0) > 0.05";
 
             const string cashSql = @"
                 WITH rm_base AS (
                     SELECT rm.receiptguid,
                            COALESCE(NULLIF(TRIM(rm.cnttid), ''), NULLIF(TRIM(lrm.cnttid), ''), '') AS cnttid,
                            COALESCE(NULLIF(rm.usercode, 0), NULLIF(lrm.usercode, 0), 0)::int AS usercode,
+                           CASE WHEN lrm.ip_id IS NOT NULL THEN 'IP' ELSE 'OP' END AS dept,
                            CASE
                                WHEN UPPER(COALESCE(rm.receipttype, '')) = 'ADVANCE' THEN 'ADVANCE_DEPOSIT'
                                WHEN UPPER(COALESCE(rm.receipttype, '')) = 'ADVANCE_REFUND' OR COALESCE(rm.isrefund, false) = true THEN 'ADVANCE_REFUND'
@@ -437,11 +521,73 @@ namespace medico_backend.Class
                        AND (@bh  IS NULL OR COALESCE(rm.enteredbhcode, lrm.enteredbhcode) = @bh)
                        AND (@cnt IS NULL OR rm.cntcode = @cnt)
                        AND (@uc  IS NULL OR COALESCE(NULLIF(rm.usercode, 0), NULLIF(lrm.usercode, 0), 0) = @uc)
+
+                    UNION ALL
+
+                    SELECT COALESCE(NULLIF(TRIM(bcb.receipt_guid), ''), bcb.receiptguid, bcb.balancecollectionbyid) AS receiptguid,
+                           COALESCE(NULLIF(TRIM(bcb.cnttid), ''), NULLIF(TRIM(lrm.cnttid), ''), '') AS cnttid,
+                           COALESCE(NULLIF(bcb.usercode, 0), NULLIF(lrm.usercode, 0), 0)::int AS usercode,
+                           CASE WHEN lrm.ip_id IS NOT NULL THEN 'IP' ELSE 'OP' END AS dept,
+                           CASE
+                               WHEN UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) = 'DUE' THEN 'OLD_DUE'
+                               WHEN COALESCE(lrm.requestdatetime, lrm.entereddate) < @fromUtc THEN 'OLD_DUE'
+                               ELSE 'TODAY_BILL'
+                           END AS source,
+                           COALESCE(bcb.collectedamount, 0)::float8 AS amount,
+                           bcb.pmcode::float8 AS rm_pmcode,
+                           UPPER(COALESCE(
+                               NULLIF(TRIM(pm_b.name), ''),
+                               CASE WHEN UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) NOT IN ('', 'DUE', 'ADVANCE', 'ADVANCE_REFUND', 'BILL')
+                                    THEN UPPER(TRIM(COALESCE(bcb.collection_type, bcb.collectiontype))) END,
+                               'CASH'
+                           )) AS rm_paymode,
+                           UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) AS receipt_type,
+                           lrm.pmc1::float8 AS pmc1,
+                           lrm.pmc2::float8 AS pmc2,
+                           lrm.pmc3::float8 AS pmc3,
+                           COALESCE(lrm.pmc1_amount, 0)::float8 AS pmc1_amt,
+                           COALESCE(lrm.pmc2_amount, 0)::float8 AS pmc2_amt,
+                           COALESCE(lrm.pmc3_amount, 0)::float8 AS pmc3_amt,
+                           UPPER(COALESCE(NULLIF(TRIM(pm1.name), ''), 'CASH')) AS pmc1_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm2.name), ''), 'CARD')) AS pmc2_name,
+                           UPPER(COALESCE(NULLIF(TRIM(pm3.name), ''), 'UPI'))  AS pmc3_name
+                      FROM balancecollectionby bcb
+                      JOIN lab_request_master lrm
+                        ON lrm.requestguid::text = COALESCE(NULLIF(TRIM(bcb.request_guid), ''), bcb.requestguid)
+                       AND lrm.tenant_code = bcb.tenant_code
+                      LEFT JOIN paymode_master pm_b
+                        ON pm_b.pmcode = bcb.pmcode
+                       AND (pm_b.tenant_code = bcb.tenant_code OR pm_b.tenant_code IS NULL OR pm_b.tenant_code IN ('0', ''))
+                       AND COALESCE(pm_b.deleted, false) = false
+                      LEFT JOIN paymode_master pm1
+                        ON pm1.pmcode = lrm.pmc1 AND (pm1.tenant_code = lrm.tenant_code OR pm1.tenant_code IS NULL OR pm1.tenant_code IN ('0', '')) AND COALESCE(pm1.deleted, false) = false
+                      LEFT JOIN paymode_master pm2
+                        ON pm2.pmcode = lrm.pmc2 AND (pm2.tenant_code = lrm.tenant_code OR pm2.tenant_code IS NULL OR pm2.tenant_code IN ('0', '')) AND COALESCE(pm2.deleted, false) = false
+                      LEFT JOIN paymode_master pm3
+                        ON pm3.pmcode = lrm.pmc3 AND (pm3.tenant_code = lrm.tenant_code OR pm3.tenant_code IS NULL OR pm3.tenant_code IN ('0', '')) AND COALESCE(pm3.deleted, false) = false
+                     WHERE bcb.tenant_code = @t
+                       AND COALESCE(bcb.deleted, false) = false
+                       AND COALESCE(bcb.collectedamount, 0) > 0.004
+                       AND UPPER(COALESCE(bcb.collection_type, bcb.collectiontype, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                       AND COALESCE(lrm.isdeleted, false) = false
+                       AND COALESCE(lrm.deleted, false) = false
+                       AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                       AND (@cnttid IS NOT NULL OR (COALESCE(bcb.collected_date, bcb.collecteddate, bcb.entereddate) >= @fromUtc AND COALESCE(bcb.collected_date, bcb.collecteddate, bcb.entereddate) < @toUtc))
+                       AND (@cnttid IS NULL OR COALESCE(NULLIF(TRIM(bcb.cnttid), ''), NULLIF(TRIM(lrm.cnttid), ''), '') = @cnttid)
+                       AND (@bh  IS NULL OR COALESCE(bcb.bhcode, lrm.enteredbhcode) = @bh)
+                       AND (@cnt IS NULL OR bcb.cntcode = @cnt)
+                       AND (@uc  IS NULL OR COALESCE(NULLIF(bcb.usercode, 0), NULLIF(lrm.usercode, 0), 0) = @uc)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM receipt_master rm_chk
+                           WHERE rm_chk.receiptguid = COALESCE(NULLIF(TRIM(bcb.receipt_guid), ''), bcb.receiptguid)
+                             AND rm_chk.tenant_code = bcb.tenant_code
+                       )
                 ),
                 rm_split AS (
                     SELECT r.receiptguid,
                            r.cnttid,
                            r.usercode,
+                           r.dept,
                            r.source,
                            split.pmcode,
                            split.paymode,
@@ -471,13 +617,14 @@ namespace medico_backend.Class
                 )
                 SELECT s.cnttid,
                        s.usercode,
+                       s.dept,
                        s.source,
                        s.pmcode,
                        s.paymode,
                        COALESCE(SUM(s.amt), 0)::float8 AS amount,
                        COUNT(DISTINCT s.receiptguid)::int AS receipt_count
                   FROM rm_split s
-                 GROUP BY s.cnttid, s.usercode, s.source, s.pmcode, s.paymode";
+                 GROUP BY s.cnttid, s.usercode, s.dept, s.source, s.pmcode, s.paymode";
 
             var tBilled = Run<ShiftBilledRow>(billedSql);
             var tCash = Run<ShiftCashRow>(cashSql);
@@ -558,7 +705,11 @@ namespace medico_backend.Class
                     discount_amount = R(b.discount_amount),
                     concession_amount = R(b.concession_amount),
                     net_amount = R(b.net_amount),
+                    advance_used = R(b.advance_used),
                     due_amount = R(b.due_amount),
+                    op_balance = R(b.op_balance),
+                    ip_balance = R(b.ip_balance),
+                    balance = R(b.op_balance + b.ip_balance),
                     cancelled_count = b.cancelled_count,
                     cancelled_amount = R(b.cancelled_amount),
                     edited_count = b.edited_count,
@@ -577,13 +728,17 @@ namespace medico_backend.Class
 
                 if (c.source == "OLD_DUE")
                 {
-                    if (sEntry.bills.TryGetValue(c.usercode, out var uBill))
-                        uBill.old_due_collected = R(uBill.old_due_collected + c.amount);
-                    else
-                        sEntry.bills[c.usercode] = new UserBillDetailItem { usercode = c.usercode, user_name = ResolveUserName(c.usercode), old_due_collected = R(c.amount) };
+                    if (!sEntry.bills.TryGetValue(c.usercode, out var uBill))
+                    {
+                        uBill = new UserBillDetailItem { usercode = c.usercode, user_name = ResolveUserName(c.usercode) };
+                        sEntry.bills[c.usercode] = uBill;
+                    }
+                    if (c.dept == "IP") uBill.ip_old_due_collected = R(uBill.ip_old_due_collected + c.amount);
+                    else uBill.op_old_due_collected = R(uBill.op_old_due_collected + c.amount);
+                    uBill.old_due_collected = R(uBill.op_old_due_collected + uBill.ip_old_due_collected);
                 }
 
-                ApplyCashRow(uCash, sEntry.paymodes, c.usercode, c.source, c.pmcode, c.paymode, c.amount, c.receipt_count);
+                ApplyCashRow(uCash, sEntry.paymodes, c.usercode, c.dept, c.source, c.pmcode, c.paymode, c.amount, c.receipt_count);
             }
 
             var shifts = new List<ShiftCollectionSummaryItem>();
@@ -593,6 +748,13 @@ namespace medico_backend.Class
                 {
                     u.total_collected = R(u.today_bill_collected + u.old_due_collected);
                     u.net_cash_in = R(u.total_collected + u.advance_deposited - u.advance_refunded);
+                    if (entry.bills.TryGetValue(u.usercode, out var ub))
+                    {
+                        u.advance_used = ub.advance_used;
+                        u.op_balance = ub.op_balance;
+                        u.ip_balance = ub.ip_balance;
+                        u.balance = ub.balance;
+                    }
                     if (entry.paymodes.TryGetValue(u.usercode, out var pmDict))
                         u.paymodes = pmDict.Values.OrderByDescending(p => p.amount).ToList();
                 }
@@ -655,6 +817,7 @@ namespace medico_backend.Class
             UserCashDetailItem u,
             Dictionary<int, Dictionary<string, UserPaymodeSummary>> userPaymodes,
             int uc,
+            string dept,
             string source,
             double? pmcode,
             string paymode,
@@ -680,7 +843,9 @@ namespace medico_backend.Class
                     pmRow.count += receiptCount;
                     break;
                 case "OLD_DUE":
-                    u.old_due_collected = R(u.old_due_collected + amount);
+                    if (dept == "IP") u.ip_old_due_collected = R(u.ip_old_due_collected + amount);
+                    else u.op_old_due_collected = R(u.op_old_due_collected + amount);
+                    u.old_due_collected = R(u.op_old_due_collected + u.ip_old_due_collected);
                     u.receipt_count += receiptCount;
                     pmRow.old_due_amount = R(pmRow.old_due_amount + amount);
                     pmRow.amount = R(pmRow.amount + amount);
@@ -716,12 +881,18 @@ namespace medico_backend.Class
                 discount_amount = R(bills.Sum(b => b.discount_amount)),
                 concession_amount = R(bills.Sum(b => b.concession_amount)),
                 net_amount = R(bills.Sum(b => b.net_amount)),
+                advance_used = R(bills.Sum(b => b.advance_used)),
                 due_amount = R(bills.Sum(b => b.due_amount)),
+                op_balance = R(bills.Sum(b => b.op_balance)),
+                ip_balance = R(bills.Sum(b => b.ip_balance)),
+                balance = R(bills.Sum(b => b.balance)),
                 cancelled_count = bills.Sum(b => b.cancelled_count),
                 cancelled_amount = R(bills.Sum(b => b.cancelled_amount)),
                 edited_count = bills.Sum(b => b.edited_count),
                 edited_amount = R(bills.Sum(b => b.edited_amount)),
                 today_bill_collected = R(cash.Sum(c => c.today_bill_collected)),
+                op_old_due_collected = R(cash.Sum(c => c.op_old_due_collected)),
+                ip_old_due_collected = R(cash.Sum(c => c.ip_old_due_collected)),
                 old_due_collected = R(cash.Sum(c => c.old_due_collected)),
                 total_collected = R(cash.Sum(c => c.total_collected)),
                 advance_deposited = R(cash.Sum(c => c.advance_deposited)),
@@ -758,7 +929,10 @@ namespace medico_backend.Class
             public double discount_amount { get; set; }
             public double concession_amount { get; set; }
             public double net_amount { get; set; }
+            public double advance_used { get; set; }
             public double due_amount { get; set; }
+            public double op_balance { get; set; }
+            public double ip_balance { get; set; }
             public int cancelled_count { get; set; }
             public double cancelled_amount { get; set; }
             public int edited_count { get; set; }
@@ -768,6 +942,7 @@ namespace medico_backend.Class
         private class CashRow
         {
             public int usercode { get; set; }
+            public string dept { get; set; } = "OP";
             public string user_name { get; set; } = string.Empty;
             public string source { get; set; } = string.Empty;
             public double? pmcode { get; set; }

@@ -162,7 +162,7 @@ namespace medico_backend.Class
             {
                 var data = new OtSurgeryRequestModel
                 {
-                    op_id = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id,
+                    op_id = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id.Trim(),
                     ip_id = req.ip_id,
                     custid = req.custid,
                     dcode = req.dcode,
@@ -268,10 +268,17 @@ namespace medico_backend.Class
                     }
                 }
 
-                // Clinical fields + procedure_fee (COALESCE keeps the old fee when null is sent)
+                string? resolvedOpId = !string.IsNullOrWhiteSpace(req.op_id)
+                    ? req.op_id.Trim()
+                    : (string.IsNullOrWhiteSpace(existing.op_id) ? null : existing.op_id.Trim());
+                Guid? resolvedIpId = req.ip_id ?? existing.ip_id;
+
+                // Clinical fields + procedure_fee + optional op_id/ip_id
                 await db.ExecuteAsync(@"
             UPDATE ot_surgery_request
-            SET diagnosis = @diagnosis, procedure_name = @procedure_name, procedure_code = @procedure_code,
+            SET op_id = COALESCE(CAST(@op_id AS uuid), op_id),
+                ip_id = COALESCE(CAST(@ip_id AS uuid), ip_id),
+                diagnosis = @diagnosis, procedure_name = @procedure_name, procedure_code = @procedure_code,
                 priority = @priority, surgery_type = @surgery_type,
                 expected_duration_minutes = @expected_duration_minutes,
                 anesthesia_type = @anesthesia_type, notes = @notes,
@@ -281,6 +288,8 @@ namespace medico_backend.Class
                     new
                     {
                         req.request_id,
+                        op_id = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id.Trim(),
+                        ip_id = req.ip_id?.ToString(),
                         req.diagnosis,
                         req.procedure_name,
                         req.procedure_code,
@@ -309,7 +318,7 @@ namespace medico_backend.Class
                     if (req.procedure_fee.Value > 0)
                     {
                         await _unbilledCls.AddOtChargeRow(
-                            db, tx, existing.op_id, existing.ip_id, existing.custid, tenant_code,
+                            db, tx, resolvedOpId, resolvedIpId, existing.custid, tenant_code,
                             entryType: "OT_PROCEDURE",
                             entryId: entryId,
                             itemName: req.procedure_name,
@@ -317,6 +326,22 @@ namespace medico_backend.Class
                             rate: req.procedure_fee,
                             amount: req.procedure_fee);
                     }
+                }
+                else if (!string.IsNullOrWhiteSpace(req.op_id) || req.ip_id.HasValue)
+                {
+                    await db.ExecuteAsync(@"
+                UPDATE unbilledcharges
+                SET opvisitid = COALESCE(@op_id, opvisitid),
+                    ip_id     = COALESCE(@ip_id, ip_id)
+                WHERE entrytype = 'OT_PROCEDURE' AND entryid = @entryid AND tenant_code = @tenant_code
+                  AND (billedstatus = false OR billedstatus IS NULL)",
+                        new
+                        {
+                            entryid = req.request_id.ToString(),
+                            tenant_code,
+                            op_id = resolvedOpId,
+                            ip_id = resolvedIpId
+                        }, tx);
                 }
 
                 tx.Commit();

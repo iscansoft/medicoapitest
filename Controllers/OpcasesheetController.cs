@@ -461,5 +461,59 @@ namespace medico_backend.Controllers
             var res = await cls.DeleteDoctorNote(note_id, tenant, usercode);
             return res == "Success" ? Ok(new { status = "Success", message = res }) : NotFound(new { status = "Failed", message = res });
         }
+
+        // POST api/CaseSheet/referral/save
+        [HttpPost("referral/save")]
+        public async Task<IActionResult> SaveReferral([FromBody] SaveCaseSheetReferralRequest req)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var (success, message, sheetId) = await cls.SaveCaseSheetReferral(req, tenant);
+            if (!success) return BadRequest(new { status = "Failed", message });
+            return Ok(new { status = "Success", message, sheet_id = sheetId });
+        }
+
+        // PUT/POST api/CaseSheet/referral/update
+        [HttpPost("referral/update")]
+        public async Task<IActionResult> UpdateReferral([FromBody] SaveCaseSheetReferralRequest req)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var (success, message, sheetId) = await cls.UpdateCaseSheetReferral(req, tenant);
+            if (!success) return BadRequest(new { status = "Failed", message });
+            return Ok(new { status = "Success", message, sheet_id = sheetId });
+        }
+
+        // GET api/CaseSheet/referral/get?op_id=...&ip_id=...&sheet_id=...
+        [HttpGet("referral/get")]
+        public async Task<IActionResult> GetReferral(
+            [FromQuery] string? op_id = null,
+            [FromQuery] string? ip_id = null,
+            [FromQuery] string? sheet_id = null)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var data = await cls.GetCaseSheetReferral(op_id, ip_id, sheet_id, tenant);
+            return data == null ? NotFound(new { status = "Failed", message = "Referral details not found" }) : Ok(data);
+        }
+
+        // GET api/CaseSheet/visit-billing-status?op_id=...&ip_id=...&status=UNBILLED|UNPAID|PAID
+        [HttpGet("visit-billing-status")]
+        public async Task<IActionResult> GetVisitBillingStatus(
+            [FromQuery] string? op_id = null,
+            [FromQuery] string? ip_id = null,
+            [FromQuery] string? status = null)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            if (string.IsNullOrWhiteSpace(op_id) && string.IsNullOrWhiteSpace(ip_id))
+                return BadRequest("Either op_id or ip_id is required");
+
+            var result = await cls.GetVisitBillingStatus(op_id, ip_id, status, tenant);
+            return Ok(result);
+        }
     }
 }

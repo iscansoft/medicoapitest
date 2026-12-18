@@ -27,13 +27,19 @@ namespace medico_backend.Model
         public double discount_amount { get; set; }
         public double concession_amount { get; set; }
         public double net_amount { get; set; }
+        public double advance_used { get; set; }
         public double due_amount { get; set; }
+        public double op_balance { get; set; }
+        public double ip_balance { get; set; }
+        public double balance { get; set; }
         public int cancelled_count { get; set; }
         public double cancelled_amount { get; set; }
         public int edited_count { get; set; }
         public double edited_amount { get; set; }
 
         public double today_bill_collected { get; set; }
+        public double op_old_due_collected { get; set; }
+        public double ip_old_due_collected { get; set; }
         public double old_due_collected { get; set; }
         public double total_collected { get; set; }
         public double advance_deposited { get; set; }
@@ -50,8 +56,14 @@ namespace medico_backend.Model
         public double discount_amount { get; set; }
         public double concession_amount { get; set; }
         public double net_amount { get; set; }
+        public double advance_used { get; set; }
+        public double op_old_due_collected { get; set; }
+        public double ip_old_due_collected { get; set; }
         public double old_due_collected { get; set; }
         public double due_amount { get; set; }
+        public double op_balance { get; set; }
+        public double ip_balance { get; set; }
+        public double balance { get; set; }
         public int cancelled_count { get; set; }
         public double cancelled_amount { get; set; }
         public int edited_count { get; set; }
@@ -64,10 +76,16 @@ namespace medico_backend.Model
         public string user_name { get; set; } = string.Empty;
         public int receipt_count { get; set; }
         public double today_bill_collected { get; set; }
+        public double op_old_due_collected { get; set; }
+        public double ip_old_due_collected { get; set; }
         public double old_due_collected { get; set; }
         public double total_collected { get; set; }
         public double advance_deposited { get; set; }
         public double advance_refunded { get; set; }
+        public double advance_used { get; set; }
+        public double op_balance { get; set; }
+        public double ip_balance { get; set; }
+        public double balance { get; set; }
         public double net_cash_in { get; set; }
         public List<UserPaymodeSummary> paymodes { get; set; } = new();
     }

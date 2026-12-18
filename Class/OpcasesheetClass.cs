@@ -177,14 +177,14 @@ namespace medico_backend.Class
        chief_complaint, symptoms, examination,
        advise, notes, followup_date, followup_notes,
        is_consulted, refer_to_ip, sheet_status,
-       referred_to_visiting_doctor, referred_to_operation, 
+       referred_to_visiting_doctor, referred_to_operation, ot_procedure_name,
        tenant_code, isdeleted, created_at, updated_at)
       VALUES
       (@sheet_id, CAST(@op_id AS uuid), CAST(@ip_id AS uuid), @custid, @dcode, NOW()::date,
        @chief_complaint, @symptoms, @examination,
        @advise, @notes, @followup_date, @followup_notes,
        false, @refer_to_ip, @sheet_status,
-       @referred_to_visiting_doctor,@referred_to_operation,
+       @referred_to_visiting_doctor,@referred_to_operation, @ot_procedure_name,
        @tenant_code, false, NOW(), NOW())",
     new
     {
@@ -204,6 +204,7 @@ namespace medico_backend.Class
         req.sheet_status,
         req.referred_to_visiting_doctor,   // NEW
         req.referred_to_operation,
+        req.ot_procedure_name,
         tenant_code
     }, tx);
                 }
@@ -231,6 +232,7 @@ namespace medico_backend.Class
              refer_to_ip     = @refer_to_ip,
              referred_to_visiting_doctor = @referred_to_visiting_doctor,  -- NEW
              referred_to_operation       = @referred_to_operation,
+             ot_procedure_name           = @ot_procedure_name,
              updated_at      = NOW()
              WHERE  sheet_id    = @sheet_id
       AND    tenant_code = @tenant_code",
@@ -248,6 +250,7 @@ namespace medico_backend.Class
         req.refer_to_ip,          // <-- new
         req.referred_to_visiting_doctor,   // NEW
         req.referred_to_operation,
+        req.ot_procedure_name,
         tenant_code
     }, tx);
                 }
@@ -835,7 +838,7 @@ namespace medico_backend.Class
              advise, notes,
              followup_date::timestamp AS followup_date,
              followup_notes, is_consulted, refer_to_ip, sheet_status,
-             referred_to_visiting_doctor, referred_to_operation,
+             referred_to_visiting_doctor, referred_to_operation, ot_procedure_name,
              tenant_code, isdeleted, created_at, updated_at
       FROM   op_case_sheet
       WHERE  ((@op_id IS NOT NULL AND op_id = CAST(@op_id AS uuid))
@@ -867,6 +870,7 @@ namespace medico_backend.Class
                 refer_to_ip = sheet.refer_to_ip,      // <-- new
                 referred_to_visiting_doctor = sheet.referred_to_visiting_doctor,  // NEW
                 referred_to_operation = sheet.referred_to_operation,
+                ot_procedure_name = sheet.ot_procedure_name,
                 sheet_status = sheet.sheet_status
             };
             vm.visiting_doctor_list = (await db.QueryAsync<OpCaseSheetVisitingDoctorModel>(
@@ -1173,7 +1177,8 @@ namespace medico_backend.Class
                 s.followup_notes, s.is_consulted, s.sheet_status,
                 s.refer_to_ip,
                 s.referred_to_visiting_doctor,
-                s.referred_to_operation, 
+                s.referred_to_operation,
+                s.ot_procedure_name,
                 s.tenant_code, s.isdeleted, s.created_at, s.updated_at,
                 d.name AS doctor_name
             FROM   op_case_sheet s
@@ -1218,7 +1223,8 @@ namespace medico_backend.Class
                     sheet_status = s.sheet_status,
                     refer_to_ip = s.refer_to_ip,
                     referred_to_visiting_doctor = s.referred_to_visiting_doctor,
-                    referred_to_operation = s.referred_to_operation
+                    referred_to_operation = s.referred_to_operation,
+                    ot_procedure_name = s.ot_procedure_name
                 };
                 vm.visiting_doctor_list = (await db.QueryAsync<OpCaseSheetVisitingDoctorModel>(
     @"SELECT vd.* FROM op_case_sheet_visiting_doctors vd
@@ -2041,6 +2047,408 @@ ORDER BY im.created_at DESC;";
                 new { note_id, tenant_code, usercode });
 
             return rows > 0 ? "Success" : "Doctor note not found";
+        }
+
+        // ─────────────────────────────────────────────────────────
+        // REFERRAL SAVE (IP / OT + ot_procedure_name / Visiting Doctors)
+        // ─────────────────────────────────────────────────────────
+        public async Task<(bool success, string message, Guid? sheet_id)> SaveCaseSheetReferral(
+            SaveCaseSheetReferralRequest req, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            db.Open();
+            using var tx = db.BeginTransaction();
+
+            try
+            {
+                string? finalOpId = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id.Trim();
+                string? finalIpId = string.IsNullOrWhiteSpace(req.ip_id) ? null : req.ip_id.Trim();
+
+                Guid? existingSheetId = null;
+                if (!string.IsNullOrWhiteSpace(req.sheet_id) && Guid.TryParse(req.sheet_id, out var parsedSheet))
+                {
+                    existingSheetId = await db.ExecuteScalarAsync<Guid?>(
+                        @"SELECT sheet_id FROM op_case_sheet
+                          WHERE sheet_id = @sheet_id AND tenant_code = @tenant_code AND isdeleted = false
+                          LIMIT 1",
+                        new { sheet_id = parsedSheet, tenant_code }, tx);
+                }
+                else if (!string.IsNullOrWhiteSpace(finalOpId) || !string.IsNullOrWhiteSpace(finalIpId))
+                {
+                    existingSheetId = await db.ExecuteScalarAsync<Guid?>(
+                        @"SELECT sheet_id FROM op_case_sheet
+                          WHERE ((@op_id IS NOT NULL AND op_id = CAST(@op_id AS uuid))
+                                 OR (@ip_id IS NOT NULL AND ip_id = CAST(@ip_id AS uuid)))
+                            AND tenant_code = @tenant_code
+                            AND isdeleted = false
+                          ORDER BY created_at DESC
+                          LIMIT 1",
+                        new { op_id = finalOpId, ip_id = finalIpId, tenant_code }, tx);
+                }
+
+                Guid sheetId;
+                if (existingSheetId.HasValue)
+                {
+                    sheetId = existingSheetId.Value;
+                    await db.ExecuteAsync(
+                        @"UPDATE op_case_sheet
+                          SET refer_to_ip                 = @refer_to_ip,
+                              referred_to_operation       = @referred_to_operation,
+                              ot_procedure_name           = @ot_procedure_name,
+                              referred_to_visiting_doctor = @referred_to_visiting_doctor,
+                              updated_at                  = NOW()
+                          WHERE sheet_id    = @sheet_id
+                            AND tenant_code = @tenant_code",
+                        new
+                        {
+                            sheet_id = sheetId,
+                            req.refer_to_ip,
+                            req.referred_to_operation,
+                            req.ot_procedure_name,
+                            req.referred_to_visiting_doctor,
+                            tenant_code
+                        }, tx);
+                }
+                else
+                {
+                    sheetId = Guid.NewGuid();
+                    await db.ExecuteAsync(
+                        @"INSERT INTO op_case_sheet
+                          (sheet_id, op_id, ip_id, custid, dcode, visit_date,
+                           is_consulted, refer_to_ip, referred_to_operation, ot_procedure_name,
+                           referred_to_visiting_doctor, sheet_status,
+                           tenant_code, isdeleted, created_at, updated_at)
+                          VALUES
+                          (@sheet_id, CAST(@op_id AS uuid), CAST(@ip_id AS uuid), @custid, @dcode, NOW()::date,
+                           false, @refer_to_ip, @referred_to_operation, @ot_procedure_name,
+                           @referred_to_visiting_doctor, 'DRAFT',
+                           @tenant_code, false, NOW(), NOW())",
+                        new
+                        {
+                            sheet_id = sheetId,
+                            op_id = finalOpId,
+                            ip_id = finalIpId,
+                            req.custid,
+                            req.dcode,
+                            req.refer_to_ip,
+                            req.referred_to_operation,
+                            req.ot_procedure_name,
+                            req.referred_to_visiting_doctor,
+                            tenant_code
+                        }, tx);
+                }
+
+                await ApplyReferralUpdateAsync(db, tx, sheetId, finalOpId, finalIpId, req, tenant_code);
+
+                tx.Commit();
+                return (true, "Referral details saved", sheetId);
+            }
+            catch (Exception ex)
+            {
+                try { tx.Rollback(); } catch { }
+                return (false, ex.Message, null);
+            }
+        }
+
+        public async Task<(bool success, string message, Guid? sheet_id)> UpdateCaseSheetReferral(
+            SaveCaseSheetReferralRequest req, string tenant_code)
+        {
+            string? finalOpId = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id.Trim();
+            string? finalIpId = string.IsNullOrWhiteSpace(req.ip_id) ? null : req.ip_id.Trim();
+            bool hasSheetId = Guid.TryParse(req.sheet_id, out Guid parsedSheetId);
+
+            if (!hasSheetId && finalOpId == null && finalIpId == null)
+                return (false, "Either sheet_id, op_id, or ip_id is required.", null);
+
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            db.Open();
+            using var tx = db.BeginTransaction();
+            try
+            {
+                Guid? existingSheetId = hasSheetId
+                    ? await db.QueryFirstOrDefaultAsync<Guid?>(
+                        @"SELECT sheet_id FROM op_case_sheet
+                          WHERE sheet_id = @sheet_id AND tenant_code = @tenant_code AND isdeleted = false",
+                        new { sheet_id = parsedSheetId, tenant_code }, tx)
+                    : await db.QueryFirstOrDefaultAsync<Guid?>(
+                        @"SELECT sheet_id FROM op_case_sheet
+                          WHERE ((@op_id IS NOT NULL AND op_id = CAST(@op_id AS uuid))
+                                 OR (@ip_id IS NOT NULL AND ip_id = CAST(@ip_id AS uuid)))
+                            AND tenant_code = @tenant_code
+                            AND isdeleted = false
+                          ORDER BY created_at DESC
+                          LIMIT 1",
+                        new { op_id = finalOpId, ip_id = finalIpId, tenant_code }, tx);
+
+                if (!existingSheetId.HasValue)
+                {
+                    tx.Rollback();
+                    return (false, "Case sheet not found for update.", null);
+                }
+
+                await db.ExecuteAsync(
+                    @"UPDATE op_case_sheet
+                      SET refer_to_ip                 = @refer_to_ip,
+                          referred_to_operation       = @referred_to_operation,
+                          ot_procedure_name           = @ot_procedure_name,
+                          referred_to_visiting_doctor = @referred_to_visiting_doctor,
+                          updated_at                  = NOW()
+                      WHERE sheet_id    = @sheet_id
+                        AND tenant_code = @tenant_code",
+                    new
+                    {
+                        sheet_id = existingSheetId.Value,
+                        req.refer_to_ip,
+                        req.referred_to_operation,
+                        req.ot_procedure_name,
+                        req.referred_to_visiting_doctor,
+                        tenant_code
+                    }, tx);
+
+                await ApplyReferralUpdateAsync(db, tx, existingSheetId.Value, finalOpId, finalIpId, req, tenant_code);
+
+                tx.Commit();
+                return (true, "Referral details updated", existingSheetId.Value);
+            }
+            catch (Exception ex)
+            {
+                try { tx.Rollback(); } catch { }
+                return (false, ex.Message, null);
+            }
+        }
+
+        public async Task<CaseSheetReferralViewModel?> GetCaseSheetReferral(
+            string? op_id, string? ip_id, string? sheet_id, string tenant_code)
+        {
+            string? finalOpId = string.IsNullOrWhiteSpace(op_id) ? null : op_id.Trim();
+            string? finalIpId = string.IsNullOrWhiteSpace(ip_id) ? null : ip_id.Trim();
+            bool hasSheetId = Guid.TryParse(sheet_id, out Guid parsedSheetId);
+
+            if (!hasSheetId && finalOpId == null && finalIpId == null)
+                return null;
+
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            var referral = await db.QueryFirstOrDefaultAsync<CaseSheetReferralViewModel>(
+                hasSheetId
+                    ? @"SELECT sheet_id, op_id, ip_id, custid, dcode,
+                               refer_to_ip, referred_to_operation, ot_procedure_name,
+                               referred_to_visiting_doctor
+                        FROM   op_case_sheet
+                        WHERE  sheet_id    = @sheet_id
+                          AND  tenant_code = @tenant_code
+                          AND  isdeleted   = false"
+                    : @"SELECT sheet_id, op_id, ip_id, custid, dcode,
+                               refer_to_ip, referred_to_operation, ot_procedure_name,
+                               referred_to_visiting_doctor
+                        FROM   op_case_sheet
+                        WHERE  ((@op_id IS NOT NULL AND op_id = CAST(@op_id AS uuid))
+                                OR (@ip_id IS NOT NULL AND ip_id = CAST(@ip_id AS uuid)))
+                          AND  tenant_code = @tenant_code
+                          AND  isdeleted   = false
+                        ORDER BY created_at DESC
+                        LIMIT 1",
+                new { sheet_id = parsedSheetId, op_id = finalOpId, ip_id = finalIpId, tenant_code });
+
+            if (referral == null)
+                return null;
+
+            referral.visiting_doctor_list = (await db.QueryAsync<OpCaseSheetVisitingDoctorModel>(
+                @"SELECT * FROM op_case_sheet_visiting_doctors
+                  WHERE  sheet_id = @sheet_id
+                  ORDER  BY sno",
+                new { sheet_id = referral.sheet_id })).ToList();
+
+            return referral;
+        }
+
+        private static async Task ApplyReferralUpdateAsync(
+            IDbConnection db, IDbTransaction tx, Guid sheetId,
+            string? finalOpId, string? finalIpId,
+            SaveCaseSheetReferralRequest req, string tenant_code)
+        {
+            await db.ExecuteAsync(
+                "DELETE FROM op_case_sheet_visiting_doctors WHERE sheet_id = @sheet_id",
+                new { sheet_id = sheetId }, tx);
+
+            if (req.visiting_doctor_list == null)
+                return;
+
+            foreach (var vd in req.visiting_doctor_list)
+            {
+                await db.ExecuteAsync(
+                    @"INSERT INTO op_case_sheet_visiting_doctors
+                      (visiting_doc_id, sheet_id, op_id, ip_id, custid, sno,
+                       doctor_name, dcode, notes, tenant_code, created_at)
+                      VALUES
+                      (gen_random_uuid(), @sheet_id, CAST(@op_id AS uuid), CAST(@ip_id AS uuid), @custid, @sno,
+                       @doctor_name, @dcode, @notes, @tenant_code, NOW())",
+                    new
+                    {
+                        sheet_id = sheetId,
+                        op_id = finalOpId,
+                        ip_id = finalIpId,
+                        req.custid,
+                        vd.sno,
+                        vd.doctor_name,
+                        vd.dcode,
+                        vd.notes,
+                        tenant_code
+                    }, tx);
+            }
+        }
+
+        public async Task<object> GetVisitBillingStatus(
+            string? op_id, string? ip_id, string? status, string tenant_code)
+        {
+            string? finalOpId = string.IsNullOrWhiteSpace(op_id) ? null : op_id.Trim();
+            Guid? ipGuid = Guid.TryParse(ip_id?.Trim(), out var parsedIp) ? parsedIp : null;
+
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            if (ipGuid == null && !string.IsNullOrWhiteSpace(ip_id))
+            {
+                ipGuid = await db.QueryFirstOrDefaultAsync<Guid?>(
+                    @"SELECT ip_id FROM ip_registration
+                      WHERE (ip_no = @ip_no OR ip_id::text = @ip_no)
+                        AND tenant_code = @tenant_code
+                      LIMIT 1",
+                    new { ip_no = ip_id.Trim(), tenant_code });
+            }
+
+            string? normalizedStatus = string.IsNullOrWhiteSpace(status)
+                ? null
+                : status.Trim().ToUpperInvariant();
+
+            bool loadUnbilled = normalizedStatus == null || normalizedStatus == "UNBILLED";
+            bool loadBills = normalizedStatus == null || normalizedStatus == "UNPAID" || normalizedStatus == "PAID";
+
+            var unbilledList = new List<dynamic>();
+            if (loadUnbilled)
+            {
+                unbilledList = (await db.QueryAsync<dynamic>(
+                    @"SELECT u.unbilledid, u.entrytype, u.entryid, u.chargedate, u.custid,
+                             u.opvisitid, u.ip_id, u.bedcode, u.tcode,
+                             COALESCE(u.quantity, 0)::float8 AS quantity,
+                             COALESCE(u.rate, 0)::float8 AS rate,
+                             COALESCE(u.amount, 0)::float8 AS amount,
+                             COALESCE(u.discount, 0)::float8 AS discount,
+                             COALESCE(u.charityamount, 0)::float8 AS charityamount,
+                             COALESCE(u.billedstatus, false) AS billedstatus,
+                             u.particulars, u.tenant_code
+                      FROM unbilledcharges u
+                      WHERE u.tenant_code = @tenant_code
+                        AND COALESCE(u.billedstatus, false) = false
+                        AND ((@op_id IS NOT NULL AND TRIM(u.opvisitid) = @op_id)
+                             OR (@ip_guid IS NOT NULL AND u.ip_id = @ip_guid))
+                      ORDER BY u.chargedate DESC",
+                    new { tenant_code, op_id = finalOpId, ip_guid = ipGuid })).ToList();
+            }
+
+            var unpaidList = new List<dynamic>();
+            var paidList = new List<dynamic>();
+            if (loadBills)
+            {
+                var bills = (await db.QueryAsync<dynamic>(
+                    @"SELECT m.requestguid, m.requestsnoprint AS bill_no, m.requestdatetime AS bill_date,
+                             m.custid, m.name AS patient_name, m.mobileno,
+                             m.opvisitid, m.ip_id, m.dcode, m.bill_category,
+                             COALESCE(m.requestamount, 0)::float8 AS gross_amount,
+                             (COALESCE(m.discountamount, 0) + COALESCE(m.specialdiscount, 0))::float8 AS discount_amount,
+                             COALESCE(m.totalamount, 0)::float8 AS net_amount,
+                             COALESCE(m.paidamount, 0)::float8 AS paid_amount,
+                             GREATEST(0, COALESCE(m.totalamount, 0) - COALESCE(m.paidamount, 0))::float8 AS balance_amount,
+                             CASE
+                               WHEN (COALESCE(m.totalamount, 0) - COALESCE(m.paidamount, 0)) <= 0.05 THEN 'PAID'
+                               ELSE 'UNPAID'
+                             END AS payment_status
+                      FROM lab_request_master m
+                      WHERE m.tenant_code = @tenant_code
+                        AND COALESCE(m.isdeleted, false) = false
+                        AND COALESCE(m.deleted, false) = false
+                        AND ((@op_id IS NOT NULL AND TRIM(m.opvisitid) = @op_id)
+                             OR (@ip_guid IS NOT NULL AND m.ip_id = @ip_guid))
+                      ORDER BY m.requestdatetime DESC",
+                    new { tenant_code, op_id = finalOpId, ip_guid = ipGuid })).ToList();
+
+                var guids = bills
+                    .Select(b => (string?)b.requestguid)
+                    .Where(g => !string.IsNullOrWhiteSpace(g))
+                    .Select(g => g!)
+                    .Distinct()
+                    .ToArray();
+
+                var itemsByGuid = new Dictionary<string, List<dynamic>>(StringComparer.OrdinalIgnoreCase);
+                if (guids.Length > 0)
+                {
+                    var allItems = await db.QueryAsync<dynamic>(
+                        @"SELECT d.requestguid, d.requestdetailsid, d.testsno AS sno,
+                                 d.chargetype AS charge_type, d.item_name, d.tcode, d.item_ref_id,
+                                 COALESCE(d.testrate, 0)::float8 AS unit_rate,
+                                 COALESCE(d.testamount, 0)::float8 AS amount,
+                                 COALESCE(d.discount, 0)::float8 AS discount,
+                                 COALESCE(d.discountper, 0)::float8 AS discount_per,
+                                 COALESCE(d.newamount, 0)::float8 AS final_amount,
+                                 COALESCE(d.qty, 1)::float8 AS qty,
+                                 COALESCE(d.gstper, 0)::float8 AS gst_per,
+                                 COALESCE(d.gstamount, 0)::float8 AS gst_amount
+                          FROM lab_request_details d
+                          WHERE d.requestguid = ANY(@guids)
+                            AND d.tenant_code = @tenant_code
+                            AND COALESCE(d.isdeleted, false) = false
+                          ORDER BY d.testsno ASC",
+                        new { guids, tenant_code });
+
+                    foreach (var item in allItems)
+                    {
+                        string key = (string)item.requestguid;
+                        if (!itemsByGuid.TryGetValue(key, out var list))
+                        {
+                            list = new List<dynamic>();
+                            itemsByGuid[key] = list;
+                        }
+                        list.Add(item);
+                    }
+                }
+
+                foreach (var b in bills)
+                {
+                    string key = (string?)b.requestguid ?? "";
+                    ((IDictionary<string, object>)b)["items"] = itemsByGuid.TryGetValue(key, out var billItems)
+                        ? billItems
+                        : new List<dynamic>();
+
+                    if ((string)b.payment_status == "PAID")
+                    {
+                        if (normalizedStatus == null || normalizedStatus == "PAID")
+                            paidList.Add(b);
+                    }
+                    else
+                    {
+                        if (normalizedStatus == null || normalizedStatus == "UNPAID")
+                            unpaidList.Add(b);
+                    }
+                }
+            }
+
+            return new
+            {
+                status = "Success",
+                op_id = finalOpId,
+                ip_id = ipGuid,
+                filter_status = normalizedStatus ?? "ALL",
+                unbilled_list = unbilledList,
+                unpaid_list = unpaidList,
+                paid_list = paidList,
+                summary = new
+                {
+                    unbilled_count = unbilledList.Count,
+                    unbilled_amount = unbilledList.Sum(x => (double)(x.amount ?? 0d)),
+                    unpaid_count = unpaidList.Count,
+                    unpaid_balance = unpaidList.Sum(x => (double)(x.balance_amount ?? 0d)),
+                    paid_count = paidList.Count,
+                    paid_amount = paidList.Sum(x => (double)(x.paid_amount ?? 0d))
+                }
+            };
         }
 
     }

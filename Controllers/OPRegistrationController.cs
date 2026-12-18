@@ -217,6 +217,12 @@ namespace medico_backend.Controllers
                     Items = GetVal("Items"),
                     RouteToBilling = GetVal("RouteToBilling") == "True",
                     DressingUnbilled = GetVal("DressingUnbilled") == "True",
+                    AutoBilled = GetVal("AutoBilled") == "true",
+                    BillNo = GetVal("BillNo"),
+                    BillGuid = GetVal("BillGuid"),
+                    Balance = GetVal("Balance"),
+                    AutoBillSkipped = GetVal("AutoBillSkipped"),
+                    AutoBillError = GetVal("AutoBillError"),
                     Error = GetVal("Error")
                 });
             }
@@ -265,6 +271,11 @@ namespace medico_backend.Controllers
                     Items = GetVal("Items"),
                     RouteToBilling = GetVal("RouteToBilling") == "True",
                     DressingUnbilled = GetVal("DressingUnbilled") == "True",
+                    AutoBilled = GetVal("AutoBilled") == "true",
+                    BillNo = GetVal("BillNo"),
+                    BillGuid = GetVal("BillGuid"),
+                    Balance = GetVal("Balance"),
+                    AutoBillError = GetVal("AutoBillError"),
                     Error = GetVal("Error")
                 });
             }

@@ -509,6 +509,8 @@ namespace medico_backend.InventoryModel
 
         public int? packsize { get; set; }
 
+        public int? decimalplaces { get; set; }
+
         public string? tenant_code { get; set; }
     }
     public class parent_category_master
@@ -631,6 +633,10 @@ namespace medico_backend.InventoryModel
      public bool isactive { get; set; }
 
      public bool deleted { get; set; }
+
+     public bool is_deleted { get => deleted; set => deleted = value; }
+
+     public string? delete_reason { get; set; }
 
      public string? remarks { get; set; }
 
@@ -1835,5 +1841,29 @@ public long? customercode { get; set; }
         public string? tenantcode { get; set; }
         public DateTime entereddate { get; set; }
         public DateTime ibsdate { get; set; }
+    }
+
+    public class sales_add_payment_request
+    {
+        public long salescode { get; set; }
+        public decimal amount { get; set; }
+        public string? paymentmode { get; set; }
+        public int? pmcode { get; set; }
+        public double? pmc1 { get; set; }
+        public double? pmc1_amount { get; set; }
+        public double? pmc2 { get; set; }
+        public double? pmc2_amount { get; set; }
+        public double? pmc3 { get; set; }
+        public double? pmc3_amount { get; set; }
+        public string? chequeno { get; set; }
+        public string? accountno { get; set; }
+        public string? referenceno { get; set; }
+        public string? remarks { get; set; }
+        public long? usercode { get; set; }
+        public string? branchcode { get; set; }
+        public string? companycode { get; set; }
+        public int? bh_code { get; set; }
+        public decimal? cntcode { get; set; }
+        public string? cnttid { get; set; }
     }
 }

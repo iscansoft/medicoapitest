@@ -34,6 +34,7 @@ namespace medico_backend.Model
         public bool referred_to_visiting_doctor { get; set; } = false;   // NEW
         //public string? visiting_doctor_name { get; set; }
         public bool referred_to_operation { get; set; } = false;
+        public string? ot_procedure_name { get; set; }
         public List<VisitingDoctorItem> visiting_doctor_list { get; set; } = new();
         public bool is_consulted { get; set; } = false;
         public string sheet_status { get; set; } = "DRAFT";  // DRAFT / FINAL
@@ -293,6 +294,7 @@ namespace medico_backend.Model
         public bool refer_to_ip { get; set; } = false;
         public bool referred_to_visiting_doctor { get; set; } = false;   // NEW
         public bool referred_to_operation { get; set; } = false;
+        public string? ot_procedure_name { get; set; }
         public List<VisitingDoctorItem> visiting_doctor_list { get; set; } = new();
         public string sheet_status { get; set; } = "DRAFT";  // DRAFT / FINAL
 
@@ -467,6 +469,7 @@ namespace medico_backend.Model
         public bool refer_to_ip { get; set; } = false;
         public bool referred_to_visiting_doctor { get; set; } = false;   // NEW
         public bool referred_to_operation { get; set; } = false;
+        public string? ot_procedure_name { get; set; }
         public List<OpCaseSheetVisitingDoctorModel> visiting_doctor_list { get; set; } = new();
 
 
@@ -696,5 +699,33 @@ namespace medico_backend.Model
         public int dcode { get; set; }
         public string? notes { get; set; }
         public int? usercode { get; set; }
+    }
+
+    public class SaveCaseSheetReferralRequest
+    {
+        public string? sheet_id { get; set; }
+        public string? op_id { get; set; }
+        public string? ip_id { get; set; }
+        public decimal custid { get; set; }
+        public int dcode { get; set; }
+        public bool refer_to_ip { get; set; } = false;
+        public bool referred_to_operation { get; set; } = false;
+        public string? ot_procedure_name { get; set; }
+        public bool referred_to_visiting_doctor { get; set; } = false;
+        public List<VisitingDoctorItem> visiting_doctor_list { get; set; } = new();
+    }
+
+    public class CaseSheetReferralViewModel
+    {
+        public Guid sheet_id { get; set; }
+        public Guid? op_id { get; set; }
+        public Guid? ip_id { get; set; }
+        public decimal custid { get; set; }
+        public int dcode { get; set; }
+        public bool refer_to_ip { get; set; }
+        public bool referred_to_operation { get; set; }
+        public string? ot_procedure_name { get; set; }
+        public bool referred_to_visiting_doctor { get; set; }
+        public List<OpCaseSheetVisitingDoctorModel> visiting_doctor_list { get; set; } = new();
     }
 }

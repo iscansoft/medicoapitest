@@ -84,6 +84,22 @@ namespace medico_backend.Controller
             });
         }
 
+        [HttpPost("list-op-ip-bills")]
+        [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(object))]
+        public async Task<IActionResult> GetOpIpPaginatedBillsList([FromBody] HmsOpIpBillFilterRequest criteria)
+        {
+            string tenantToken = GetTenantCode();
+            var (recordsList, totalCount) = await _billingService.QueryOpIpPaginatedBillsList(criteria, tenantToken);
+
+            return Ok(new
+            {
+                total = totalCount,
+                page = criteria.page,
+                pageSize = criteria.pagesize,
+                data = recordsList
+            });
+        }
+
         [HttpPost("add-payment")]
         [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(HmsBillResponse))]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]

@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace medico_backend.Model
 {
@@ -100,6 +100,8 @@ namespace medico_backend.Model
     public class UpdateSurgeryRequestRequest
     {
         public Guid request_id { get; set; }
+        public string? op_id { get; set; }
+        public Guid? ip_id { get; set; }
         public string? diagnosis { get; set; }
         public string? surgery_type { get; set; }  // e.g. MAJOR / MINOR / DAYCARE / LOCAL
         public string procedure_name { get; set; } = string.Empty;

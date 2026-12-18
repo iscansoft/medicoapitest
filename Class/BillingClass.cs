@@ -1527,9 +1527,10 @@ namespace medico_backend.Class
                           SET isdeleted = true, 
                               deleted = true, 
                               concessionreason = CONCAT(@reason, ' | Cancelled Context'),
-                              cancel_reason = @reason 
+                              cancel_reason = @reason,
+                              usercode = COALESCE(@usercode, usercode)
                           WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
-                        new { requestguid = req.requestguid, reason = req.reason, tenantCode }, tx);
+                        new { requestguid = req.requestguid, reason = req.reason, usercode = req.usercode, tenantCode }, tx);
                 }
                 else
                 {
@@ -1537,9 +1538,10 @@ namespace medico_backend.Class
                         @"UPDATE lab_request_master 
                           SET isdeleted = true, 
                               deleted = true, 
-                              concessionreason = CONCAT(@reason, ' | Cancelled Context') 
+                              concessionreason = CONCAT(@reason, ' | Cancelled Context'),
+                              usercode = COALESCE(@usercode, usercode)
                           WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
-                        new { requestguid = req.requestguid, reason = req.reason, tenantCode }, tx);
+                        new { requestguid = req.requestguid, reason = req.reason, usercode = req.usercode, tenantCode }, tx);
                 }
 
                 await db.ExecuteAsync(
@@ -1858,7 +1860,12 @@ namespace medico_backend.Class
             var parameters = new DynamicParameters();
             parameters.Add("tenantCode", tenantCode);
 
-            string queryConditions = "WHERE m.isdeleted = false AND m.bill_category = 'HMS' AND m.tenant_code = @tenantCode ";
+            string queryConditions = "WHERE m.bill_category = 'HMS' AND m.tenant_code = @tenantCode ";
+
+            if (filter.is_cancelled != true)
+            {
+                queryConditions += " AND COALESCE(m.isdeleted, false) = false AND COALESCE(m.deleted, false) = false ";
+            }
 
             if (filter.bhcode.HasValue)
             {
@@ -1872,13 +1879,17 @@ namespace medico_backend.Class
             }
             if (filter.fromdate.HasValue)
             {
+                DateTime fromUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.fromdate.Value.Date, DateTimeKind.Unspecified), Tz);
                 queryConditions += " AND m.requestdatetime >= @fromdate ";
-                parameters.Add("fromdate", filter.fromdate.Value.Date);
+                parameters.Add("fromdate", fromUtc);
             }
             if (filter.todate.HasValue)
             {
-                queryConditions += " AND m.requestdatetime <= @todate ";
-                parameters.Add("todate", filter.todate.Value.Date.AddDays(1).AddSeconds(-1));
+                DateTime toUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.todate.Value.Date.AddDays(1), DateTimeKind.Unspecified), Tz);
+                queryConditions += " AND m.requestdatetime < @todate ";
+                parameters.Add("todate", toUtc);
             }
             if (filter.custid.HasValue)
             {
@@ -1907,12 +1918,126 @@ namespace medico_backend.Class
             parameters.Add("offset", rowsOffset);
 
             string structuralFetchQuery = $@"
-    SELECT m.requestguid, m.requestsnoprint as bill_no, m.name as patient_name, m.mobileno, 
+    SELECT m.requestguid, m.ip_id, m.requestsnoprint as bill_no, m.name as patient_name, m.mobileno, 
            m.requestdatetime as bill_date, m.requestamount as gross_amount, 
            (COALESCE(m.discountamount,0) + COALESCE(m.specialdiscount,0)) as discount_amount,
            m.totalamount as net_amount, m.paidamount as paid_amount, 
            m.enteredbhcode, m.cntcode,
            m.opvisitid, m.dateofbirth, m.dcode, m.usercode,
+           (COALESCE(m.isdeleted, false) = true OR COALESCE(m.deleted, false) = true) AS is_cancelled,
+           m.cancel_reason,
+           CASE 
+             WHEN m.ip_id IS NOT NULL THEN 'IP' 
+             WHEN m.opvisitid IS NOT NULL THEN 'OP' 
+             ELSE 'LAB' 
+           END as type
+    FROM lab_request_master m
+    {queryConditions}
+    ORDER BY m.requestdatetime DESC 
+    LIMIT @limit OFFSET @offset";
+
+            var dataRows = await db.QueryAsync<HmsBillSummary>(structuralFetchQuery, parameters);
+            var listings = dataRows.Select(x => {
+                double computedDiff = (x.net_amount ?? 0) - (x.paid_amount ?? 0);
+                x.balance_amount = computedDiff < 0.01 ? 0 : computedDiff;
+                x.is_settled = (computedDiff <= 0.05);
+                return x;
+            }).ToList();
+
+            return (listings, aggregatedCount);
+        }
+
+        public async Task<(List<HmsBillSummary> data, int totalCount)> QueryOpIpPaginatedBillsList(
+            HmsOpIpBillFilterRequest filter, string tenantCode)
+        {
+            using var db = GetConnection();
+            var parameters = new DynamicParameters();
+            parameters.Add("tenantCode", tenantCode);
+
+            string queryConditions = "WHERE m.bill_category = 'HMS' AND m.tenant_code = @tenantCode ";
+
+            if (filter.is_cancelled != true)
+            {
+                queryConditions += " AND COALESCE(m.isdeleted, false) = false AND COALESCE(m.deleted, false) = false ";
+            }
+
+            string? normalizedType = string.IsNullOrWhiteSpace(filter.bill_type)
+                ? null
+                : filter.bill_type.Trim().ToUpperInvariant();
+
+            if (normalizedType == "OP")
+            {
+                queryConditions += " AND m.ip_id IS NULL AND m.opvisitid IS NOT NULL AND TRIM(m.opvisitid) <> '' ";
+            }
+            else if (normalizedType == "IP")
+            {
+                queryConditions += " AND m.ip_id IS NOT NULL ";
+            }
+            else
+            {
+                queryConditions += " AND (m.ip_id IS NOT NULL OR (m.opvisitid IS NOT NULL AND TRIM(m.opvisitid) <> '')) ";
+            }
+
+            if (filter.bhcode.HasValue)
+            {
+                queryConditions += " AND m.enteredbhcode = @bhcode ";
+                parameters.Add("bhcode", filter.bhcode);
+            }
+            if (filter.cntcode.HasValue)
+            {
+                queryConditions += " AND m.cntcode = @cntcode ";
+                parameters.Add("cntcode", filter.cntcode);
+            }
+            if (filter.fromdate.HasValue)
+            {
+                DateTime fromUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.fromdate.Value.Date, DateTimeKind.Unspecified), Tz);
+                queryConditions += " AND m.requestdatetime >= @fromdate ";
+                parameters.Add("fromdate", fromUtc);
+            }
+            if (filter.todate.HasValue)
+            {
+                DateTime toUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.todate.Value.Date.AddDays(1), DateTimeKind.Unspecified), Tz);
+                queryConditions += " AND m.requestdatetime < @todate ";
+                parameters.Add("todate", toUtc);
+            }
+            if (filter.custid.HasValue)
+            {
+                queryConditions += " AND m.custid = @custid ";
+                parameters.Add("custid", filter.custid);
+            }
+            if (filter.pendingonly == true)
+            {
+                queryConditions += " AND (m.totalamount - m.paidamount) > 0.05 ";
+            }
+            if (!string.IsNullOrEmpty(filter.search))
+            {
+                queryConditions += " AND (m.name ILIKE @searchTerm OR m.requestsnoprint ILIKE @searchTerm OR m.mobileno ILIKE @searchTerm) ";
+                parameters.Add("searchTerm", $"%{filter.search}%");
+            }
+            if (filter.ip_id.HasValue)
+            {
+                queryConditions += " AND m.ip_id = @ip_id ";
+                parameters.Add("ip_id", filter.ip_id);
+            }
+
+            string totalSumQuery = $"SELECT COUNT(*) FROM lab_request_master m {queryConditions}";
+            int aggregatedCount = await db.ExecuteScalarAsync<int>(totalSumQuery, parameters);
+
+            int rowsOffset = (filter.page - 1) * filter.pagesize;
+            parameters.Add("limit", filter.pagesize);
+            parameters.Add("offset", rowsOffset);
+
+            string structuralFetchQuery = $@"
+    SELECT m.requestguid, m.ip_id, m.requestsnoprint as bill_no, m.name as patient_name, m.mobileno, 
+           m.requestdatetime as bill_date, m.requestamount as gross_amount, 
+           (COALESCE(m.discountamount,0) + COALESCE(m.specialdiscount,0)) as discount_amount,
+           m.totalamount as net_amount, m.paidamount as paid_amount, 
+           m.enteredbhcode, m.cntcode,
+           m.opvisitid, m.dateofbirth, m.dcode, m.usercode,
+           (COALESCE(m.isdeleted, false) = true OR COALESCE(m.deleted, false) = true) AS is_cancelled,
+           m.cancel_reason,
            CASE 
              WHEN m.ip_id IS NOT NULL THEN 'IP' 
              WHEN m.opvisitid IS NOT NULL THEN 'OP' 
@@ -2810,10 +2935,16 @@ namespace medico_backend.Class
                 // 2. Patient + doctor display info for the bill header
                 using var custDbHeader = new NpgsqlConnection(_custConn);
                 var patient = await custDbHeader.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT name, mobile, gender, dateofbirth, ageyears, agemonths, agedays
+                    @"SELECT name, initial, mobile, gender, dateofbirth, ageyears, agemonths, agedays
       FROM customer_master
       WHERE custid = @custid AND deleted = false",
                     new { custid });
+
+                string? custName = ((string?)patient?.name)?.Trim();
+                string? custInitial = ((string?)patient?.initial)?.Trim();
+                string fullPatientName = !string.IsNullOrWhiteSpace(custName)
+                    ? (!string.IsNullOrWhiteSpace(custInitial) ? $"{custName} {custInitial}" : custName)
+                    : (!string.IsNullOrWhiteSpace(custInitial) ? custInitial : "Unknown");
 
                 // 3. Map pending unbilled rows -> bill line items
                 int sno = 1;
@@ -2834,7 +2965,7 @@ namespace medico_backend.Class
                 {
                     op_id = op_id,
                     custid = custid,
-                    patient_name = (string?)patient?.name ?? "Unknown",
+                    patient_name = fullPatientName,
                     gender = (string?)patient?.gender,
                     dateofbirth = patient?.dateofbirth?.ToString(),
                     ageyears = patient?.ageyears?.ToString(),

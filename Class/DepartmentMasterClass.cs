@@ -421,12 +421,22 @@ bill_lines AS (
                        rm.receiptsnoprint   AS receipt_no,
                        rm.receiptdate       AS receipt_date,
                        rm.custid::numeric   AS custid,
-                       UPPER(COALESCE(NULLIF(TRIM(pm.name),''), 'CASH')) AS paymode,
+                       UPPER(COALESCE(NULLIF(TRIM(pm.name),''), NULLIF(TRIM(b.collection_type),''), 'CASH')) AS paymode,
                        rm.paymentreference  AS reference_no,
                        COALESCE(rm.amountpaid,0)::float8 AS amount
                   FROM receipt_master rm
+                  LEFT JOIN LATERAL (
+                      SELECT collection_type, pmcode
+                        FROM balancecollectionby
+                       WHERE COALESCE(NULLIF(TRIM(receipt_guid),''), receiptguid) = rm.receiptguid
+                         AND tenant_code = rm.tenant_code
+                         AND COALESCE(deleted,false)=false
+                       LIMIT 1
+                  ) b ON true
                   LEFT JOIN paymode_master pm
-                    ON pm.pmcode = rm.pmcode AND pm.tenant_code = rm.tenant_code AND COALESCE(pm.deleted,false)=false
+                    ON pm.pmcode = COALESCE(NULLIF(b.pmcode, 0), NULLIF(rm.pmcode, 0))
+                   AND (pm.tenant_code = rm.tenant_code OR pm.tenant_code IS NULL OR pm.tenant_code IN ('0',''))
+                   AND COALESCE(pm.deleted,false)=false
                  WHERE rm.tenant_code = @t
                    AND rm.receipttype IN ('ADVANCE','ADVANCE_REFUND')
                    AND COALESCE(rm.isdeleted,false)=false AND COALESCE(rm.deleted,false)=false
