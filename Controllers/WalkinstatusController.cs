@@ -1,4 +1,4 @@
-﻿using medico_backend.Class;
+using medico_backend.Class;
 using medico_backend.Model;
 using Microsoft.AspNetCore.Mvc;
 
@@ -30,6 +30,16 @@ namespace medico_backend.Controllers
             return StatusCode(res.http_code, res);
         }
 
+        // GET api/OpStatusMaster/display-names
+        [HttpGet("display-names")]
+        public async Task<IActionResult> GetDisplayNames()
+        {
+            if (string.IsNullOrWhiteSpace(Tenant)) return NoTenant();
+            var map = await cls.GetDisplayMap(Tenant);
+            return Ok(OpStatusApiResponse<Dictionary<string, string>>.Success(
+                map, "Status display names retrieved successfully"));
+        }
+
         // GET api/OpStatusMaster/WAITING
         [HttpGet("{statusCode}")]
         public async Task<IActionResult> GetByCode(string statusCode)
@@ -57,6 +67,16 @@ namespace medico_backend.Controllers
             return StatusCode(res.http_code, res);
         }
 
+        // PUT / POST api/OpStatusMaster/update
+        
+        [HttpPost("update")]
+        public async Task<IActionResult> Update([FromBody] OpStatusUpdateRequest data)
+        {
+            if (string.IsNullOrWhiteSpace(Tenant)) return NoTenant();
+            var res = await cls.UpdateById(Tenant, data);
+            return StatusCode(res.http_code, res);
+        }
+
         // POST api/OpStatusMaster/reset/WAITING
         [HttpPost("reset/{statusCode}")]
         public async Task<IActionResult> Reset(string statusCode)
@@ -72,6 +92,15 @@ namespace medico_backend.Controllers
         {
             if (string.IsNullOrWhiteSpace(Tenant)) return NoTenant();
             var res = await cls.ResetAll(Tenant);
+            return StatusCode(res.http_code, res);
+        }
+
+        // DELETE api/OpStatusMaster/OBSERVATION (only tenant custom statuses; default statuses blocked)
+        [HttpPost("delete/{statusCode}")]
+        public async Task<IActionResult> Delete(string statusCode)
+        {
+            if (string.IsNullOrWhiteSpace(Tenant)) return NoTenant();
+            var res = await cls.DeleteCustom(Tenant, statusCode);
             return StatusCode(res.http_code, res);
         }
     }

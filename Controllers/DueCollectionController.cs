@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using medico_backend.Class;
 using medico_backend.Model;
@@ -685,12 +685,12 @@ namespace medico_backend.Controllers
         //  POST /api/HmsDueCollection/advance/patient-deposits
         // ═══════════════════════════════════════════════════════════════════════
 
-        // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+        // 
         //  15d. CANCEL ADVANCE REFUND REQUEST
         //
         //  POST /api/HmsDueCollection/advance/refund-request/cancel
         //  POST /api/HmsDueCollection/advance/refund-requests/cancel
-        // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+        // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
         [HttpPost("advance/refund-request/cancel")]
         [HttpPost("advance/refund-requests/cancel")]
@@ -799,6 +799,55 @@ namespace medico_backend.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error fetching advance usage for bill={rg}", requestguid);
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        // POST /api/HmsDueCollection/op-ip-split
+        [HttpPost("op-ip-split")]
+        public async Task<IActionResult> GetDueCollectionOpIpSplit([FromBody] HmsDueOpIpSplitFilterRequest filter)
+        {
+            try
+            {
+                var data = await _service.GetDueCollectionOpIpSplit(filter ?? new HmsDueOpIpSplitFilterRequest(), ResolveTenantCode());
+                return Ok(new { success = true, data });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error fetching OP/IP split due collection.");
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        // GET /api/HmsDueCollection/op-ip-split
+        [HttpGet("op-ip-split")]
+        public async Task<IActionResult> GetDueCollectionOpIpSplitGet(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] int? bhcode = null,
+            [FromQuery] int? cntcode = null,
+            [FromQuery] decimal? custid = null,
+            [FromQuery] string? dept = null,
+            [FromQuery] string? search = null)
+        {
+            try
+            {
+                var filter = new HmsDueOpIpSplitFilterRequest
+                {
+                    fromdate = fromdate,
+                    todate = todate,
+                    bhcode = bhcode,
+                    cntcode = cntcode,
+                    custid = custid,
+                    dept = dept,
+                    search = search
+                };
+                var data = await _service.GetDueCollectionOpIpSplit(filter, ResolveTenantCode());
+                return Ok(new { success = true, data });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error fetching OP/IP split due collection.");
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
         }

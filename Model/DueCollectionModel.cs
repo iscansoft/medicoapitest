@@ -942,4 +942,68 @@ namespace medico_backend.Model
         public int total_refund_count { get; set; }
         public decimal total_refund_amount { get; set; }
     }
+
+    public class HmsDueOpIpSplitFilterRequest
+    {
+        public DateTime? fromdate { get; set; }
+        public DateTime? todate { get; set; }
+        public int? bhcode { get; set; }
+        public int? cntcode { get; set; }
+        public decimal? custid { get; set; }
+        public string? dept { get; set; } // "OP" or "IP" (optional; null = both)
+        public string? search { get; set; }
+    }
+
+    public class HmsDueOpIpSplitResponse
+    {
+        public DateTime? fromdate { get; set; }
+        public DateTime? todate { get; set; }
+        public HmsDueDeptSplitSummary op { get; set; } = new() { dept = "OP" };
+        public HmsDueDeptSplitSummary ip { get; set; } = new() { dept = "IP" };
+        public HmsDueDeptSplitTotals totals { get; set; } = new();
+    }
+
+    public class HmsDueDeptSplitTotals
+    {
+        public int receipt_count { get; set; }
+        public int bill_count { get; set; }
+        public double total_collected { get; set; }
+        public double cash_collected { get; set; }
+        public double advance_used { get; set; }
+        public List<HmsDuePaymodeSplitRow> paymodes { get; set; } = new();
+    }
+
+    public class HmsDueDeptSplitSummary : HmsDueDeptSplitTotals
+    {
+        public string dept { get; set; } = string.Empty;
+        public List<HmsDueDeptSplitItem> items { get; set; } = new();
+    }
+
+    public class HmsDuePaymodeSplitRow
+    {
+        public string paymode { get; set; } = string.Empty;
+        public double amount { get; set; }
+        public int count { get; set; }
+    }
+
+    public class HmsDueDeptSplitItem
+    {
+        public string receiptguid { get; set; } = string.Empty;
+        public string? receipt_no { get; set; }
+        public DateTime? receipt_date { get; set; }
+        public string requestguid { get; set; } = string.Empty;
+        public string? bill_no { get; set; }
+        public DateTime? bill_date { get; set; }
+        public decimal? custid { get; set; }
+        public string? patient_name { get; set; }
+        public string? mobileno { get; set; }
+        public string dept { get; set; } = string.Empty;
+        public string? opvisitid { get; set; }
+        public Guid? ip_id { get; set; }
+        public string paymode { get; set; } = "CASH";
+        public double bill_total { get; set; }
+        public double collected_amount { get; set; }
+        public double advance_used { get; set; }
+        public double cash_collected { get; set; }
+    }
 }

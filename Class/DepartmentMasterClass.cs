@@ -130,7 +130,7 @@ namespace Medico_Backend.Class
             string sql = @"
                 SELECT * FROM department_master
                 WHERE deleted = false
-                  AND tenant_code = @tenant_code
+                  AND (tenant_code = @tenant_code OR tenant_code IS NULL OR tenant_code = '0')
                 ORDER BY orderno, name";
 
             return (await db.QueryAsync<DepartmentMasterModel>(sql, new { tenant_code })).ToList();

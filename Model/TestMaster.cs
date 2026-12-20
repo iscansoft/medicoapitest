@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace Medico_Backend.Model
 {
@@ -25,6 +25,7 @@ namespace Medico_Backend.Model
 
         public bool lockresult { get; set; }
         public bool locksms { get; set; }
+        public bool onetimeuse { get; set; }
         public string? description { get; set; }
         public string? footer { get; set; }
         public bool? deleted { get; set; }

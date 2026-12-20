@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 using System.Text.Json.Serialization;
 
 namespace medico_backend.Model
@@ -28,7 +28,10 @@ namespace medico_backend.Model
     public class OpStatusSaveRequest
     {
         public string status_code { get; set; } = string.Empty;
+        public string? status_name { get; set; }
         public string display_status_name { get; set; } = string.Empty;
+        public int? display_no { get; set; }
+        public bool? is_active { get; set; }
         public int? usercode { get; set; }
     }
 
@@ -39,12 +42,25 @@ namespace medico_backend.Model
         public int? usercode { get; set; }
     }
 
+    // PUT / POST update by primary key (only display_no and display_status_name)
+    public class OpStatusUpdateRequest
+    {
+        public int op_status_id { get; set; }
+        public string display_status_name { get; set; } = string.Empty;
+        public int? display_no { get; set; }
+        public int? usercode { get; set; }
+    }
+
     // One status for a tenant
     public class OpStatusResponse
     {
+        public int? op_status_id { get; set; }
         public string status_code { get; set; } = string.Empty;
         public string default_status_name { get; set; } = string.Empty;
         public string display_status_name { get; set; } = string.Empty;
+        public int display_no { get; set; }
+        public bool is_active { get; set; } = true;
+        public bool is_fixed { get; set; }
         public bool is_customized { get; set; }
     }
 

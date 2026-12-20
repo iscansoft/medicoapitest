@@ -2300,17 +2300,34 @@ ORDER BY im.created_at DESC;";
         public async Task<object> GetVisitBillingStatus(
             string? op_id, string? ip_id, string? status, string tenant_code)
         {
-            string? finalOpId = string.IsNullOrWhiteSpace(op_id) ? null : op_id.Trim();
+            string? finalOpId = string.IsNullOrWhiteSpace(op_id)
+                ? null
+                : op_id.Trim().Trim('\'', '"').Trim();
+            if (string.IsNullOrWhiteSpace(finalOpId)) finalOpId = null;
+
             Guid? ipGuid = Guid.TryParse(ip_id?.Trim(), out var parsedIp) ? parsedIp : null;
 
             using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            if (finalOpId != null && !Guid.TryParse(finalOpId, out _))
+            {
+                var resolvedOp = await db.QueryFirstOrDefaultAsync<string?>(
+                    @"SELECT op_id::text FROM op_registration
+                      WHERE (op_no = @op_no OR op_id::text = @op_no)
+                        AND LOWER(TRIM(tenant_code)) = LOWER(TRIM(@tenant_code))
+                        AND COALESCE(isdeleted, false) = false
+                      LIMIT 1",
+                    new { op_no = finalOpId, tenant_code });
+                if (!string.IsNullOrWhiteSpace(resolvedOp))
+                    finalOpId = resolvedOp;
+            }
 
             if (ipGuid == null && !string.IsNullOrWhiteSpace(ip_id))
             {
                 ipGuid = await db.QueryFirstOrDefaultAsync<Guid?>(
                     @"SELECT ip_id FROM ip_registration
                       WHERE (ip_no = @ip_no OR ip_id::text = @ip_no)
-                        AND tenant_code = @tenant_code
+                        AND LOWER(TRIM(tenant_code)) = LOWER(TRIM(@tenant_code))
                       LIMIT 1",
                     new { ip_no = ip_id.Trim(), tenant_code });
             }
@@ -2336,7 +2353,7 @@ ORDER BY im.created_at DESC;";
                              COALESCE(u.billedstatus, false) AS billedstatus,
                              u.particulars, u.tenant_code
                       FROM unbilledcharges u
-                      WHERE u.tenant_code = @tenant_code
+                      WHERE LOWER(TRIM(u.tenant_code)) = LOWER(TRIM(@tenant_code))
                         AND COALESCE(u.billedstatus, false) = false
                         AND ((@op_id IS NOT NULL AND TRIM(u.opvisitid) = @op_id)
                              OR (@ip_guid IS NOT NULL AND u.ip_id = @ip_guid))
@@ -2362,10 +2379,19 @@ ORDER BY im.created_at DESC;";
                                ELSE 'UNPAID'
                              END AS payment_status
                       FROM lab_request_master m
-                      WHERE m.tenant_code = @tenant_code
+                      WHERE LOWER(TRIM(m.tenant_code)) = LOWER(TRIM(@tenant_code))
                         AND COALESCE(m.isdeleted, false) = false
                         AND COALESCE(m.deleted, false) = false
-                        AND ((@op_id IS NOT NULL AND TRIM(m.opvisitid) = @op_id)
+                        AND ((@op_id IS NOT NULL AND (
+                                TRIM(m.opvisitid) = @op_id
+                                OR TRIM(m.sheet_id) = @op_id
+                                OR EXISTS (
+                                    SELECT 1 FROM unbilledcharges u2
+                                    WHERE TRIM(u2.opvisitid) = @op_id
+                                      AND LOWER(TRIM(u2.tenant_code)) = LOWER(TRIM(m.tenant_code))
+                                      AND u2.billid = m.requestguid
+                                )
+                             ))
                              OR (@ip_guid IS NOT NULL AND m.ip_id = @ip_guid))
                       ORDER BY m.requestdatetime DESC",
                     new { tenant_code, op_id = finalOpId, ip_guid = ipGuid })).ToList();
@@ -2393,7 +2419,7 @@ ORDER BY im.created_at DESC;";
                                  COALESCE(d.gstamount, 0)::float8 AS gst_amount
                           FROM lab_request_details d
                           WHERE d.requestguid = ANY(@guids)
-                            AND d.tenant_code = @tenant_code
+                            AND LOWER(TRIM(d.tenant_code)) = LOWER(TRIM(@tenant_code))
                             AND COALESCE(d.isdeleted, false) = false
                           ORDER BY d.testsno ASC",
                         new { guids, tenant_code });

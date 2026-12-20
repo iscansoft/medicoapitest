@@ -180,7 +180,7 @@ namespace Medico_Backend.Class
                 SELECT *
                 FROM group_master
                 WHERE deleted = false
-                AND tenant_code = @tenant_code
+                AND (tenant_code = @tenant_code OR tenant_code IS NULL OR tenant_code = '0')
                 ORDER BY orderno";
 
             var result = await db.QueryAsync<GroupMasterModel>(sql, new { tenant_code });

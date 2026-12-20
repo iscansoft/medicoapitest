@@ -383,6 +383,61 @@ namespace medico_backend.Class
                 where.Add("o.visit_status = ANY(@visit_statuses)");
 
             string sql = $@"
+WITH base_ops AS (
+    SELECT
+        o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
+        o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
+        o.visit_date, o.token_no, o.queue_no, o.visit_status, o.notes, o.walkin_time,
+        o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
+        o.is_dressing, o.tenant_code, o.usercode, o.isdeleted, o.created_at, o.updated_at, o.service_id
+    FROM op_registration o
+    WHERE {string.Join(" AND ", where)}
+),
+uc_agg AS (
+    SELECT
+        uc.opvisitid,
+        COUNT(*)::int AS total_uc,
+        COUNT(*) FILTER (WHERE COALESCE(uc.billedstatus, false) = true)::int AS billed_uc,
+        COUNT(*) FILTER (WHERE COALESCE(uc.billedstatus, false) = false)::int AS unbilled_uc
+    FROM unbilledcharges uc
+    INNER JOIN base_ops b
+            ON uc.opvisitid = b.op_id::text
+           AND uc.tenant_code = b.tenant_code
+    GROUP BY uc.opvisitid
+),
+op_bill_links AS (
+    SELECT DISTINCT
+        b.op_id::text AS op_id_text,
+        b.tenant_code,
+        lrm.requestguid,
+        COALESCE(lrm.totalamount, 0)::float8 AS totalamount,
+        LEAST(COALESCE(lrm.totalamount, 0), COALESCE(lrm.paidamount, 0))::float8 AS paidamount
+    FROM base_ops b
+    JOIN lab_request_master lrm
+      ON lrm.tenant_code = b.tenant_code
+     AND COALESCE(lrm.isdeleted, false) = false
+     AND COALESCE(lrm.deleted, false) = false
+     AND (
+            lrm.opvisitid = b.op_id::text
+         OR lrm.sheet_id = b.op_id::text
+         OR EXISTS (
+                SELECT 1
+                FROM unbilledcharges uc2
+                WHERE uc2.opvisitid = b.op_id::text
+                  AND uc2.tenant_code = b.tenant_code
+                  AND uc2.billid = lrm.requestguid
+            )
+     )
+),
+bill_agg AS (
+    SELECT
+        op_id_text,
+        COUNT(*)::int AS bill_count,
+        COALESCE(SUM(totalamount), 0)::float8 AS total_net,
+        COALESCE(SUM(paidamount), 0)::float8 AS total_paid
+    FROM op_bill_links
+    GROUP BY op_id_text
+)
 SELECT
     o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
     o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
@@ -390,16 +445,32 @@ SELECT
     o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
     o.is_dressing, o.tenant_code, o.usercode, o.isdeleted, o.created_at, o.updated_at, o.service_id,
     cs.refer_to_ip,
-    uc.billedstatus AS unbilled_status,
+    CASE
+        WHEN COALESCE(uc.total_uc, 0) = 0 AND COALESCE(ba.bill_count, 0) = 0 THEN NULL
+        WHEN COALESCE(uc.unbilled_uc, 0) = 0 AND (COALESCE(uc.billed_uc, 0) > 0 OR COALESCE(ba.bill_count, 0) > 0) THEN true
+        ELSE false
+    END AS unbilled_status,
+    CASE
+        WHEN COALESCE(uc.total_uc, 0) = 0 AND COALESCE(ba.bill_count, 0) = 0 THEN NULL
+        WHEN COALESCE(uc.unbilled_uc, 0) > 0 AND (COALESCE(uc.billed_uc, 0) > 0 OR COALESCE(ba.bill_count, 0) > 0) THEN 'PARTIALLY BILLED'
+        WHEN COALESCE(uc.unbilled_uc, 0) > 0 THEN 'UNBILLED'
+        ELSE 'BILLED'
+    END AS billed_status,
     (
-        uc.billedstatus = true
-        AND lrm.requestguid IS NOT NULL
-        AND COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0) <= 0.05
+        COALESCE(ba.bill_count, 0) > 0
+        AND COALESCE(uc.unbilled_uc, 0) = 0
+        AND (COALESCE(ba.total_net, 0) - COALESCE(ba.total_paid, 0)) <= 0.05
     ) AS paid_status,
+    CASE
+        WHEN COALESCE(ba.bill_count, 0) = 0 THEN 'UNPAID'
+        WHEN COALESCE(uc.unbilled_uc, 0) = 0 AND (COALESCE(ba.total_net, 0) - COALESCE(ba.total_paid, 0)) <= 0.05 THEN 'PAID'
+        WHEN COALESCE(ba.total_paid, 0) > 0.05 THEN 'PARTIALLY PAID'
+        ELSE 'UNPAID'
+    END AS payment_status,
     dm.name AS doctor_name,
     sd.slot_start_time,
     sd.slot_end_time
-FROM op_registration o
+FROM base_ops o
 LEFT JOIN doctor_master dm
        ON dm.dcode = o.dcode AND dm.tenant_code = o.tenant_code AND dm.deleted = false
 LEFT JOIN doctor_appointment_slot_details sd
@@ -413,21 +484,10 @@ LEFT JOIN LATERAL (
     ORDER BY cs0.created_at DESC
     LIMIT 1
 ) cs ON true
-LEFT JOIN LATERAL (
-    SELECT billedstatus, billid
-    FROM unbilledcharges uc0
-    WHERE uc0.opvisitid = o.op_id::text
-      AND uc0.entrytype = 'CONSULTATION'
-      AND uc0.tenant_code = o.tenant_code
-    ORDER BY uc0.chargedate DESC
-    LIMIT 1
-) uc ON true
-LEFT JOIN lab_request_master lrm
-       ON lrm.requestguid = uc.billid
-      AND lrm.tenant_code = o.tenant_code
-      AND COALESCE(lrm.isdeleted, false) = false
-      AND COALESCE(lrm.deleted, false) = false
-WHERE {string.Join(" AND ", where)}
+LEFT JOIN uc_agg uc
+       ON uc.opvisitid = o.op_id::text
+LEFT JOIN bill_agg ba
+       ON ba.op_id_text = o.op_id::text
 ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
 
             var res = await db.QueryAsync<OpRegistrationListModel>(
@@ -528,10 +588,15 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
             // from op_case_sheet (most recent sheet for this op_id)
             public bool? refer_to_ip { get; set; }
 
-            // from unbilledcharges, CONSULTATION entry for this op_id
-            // true = billed, false = unbilled, null = no consultation charge row found
+            // from unbilledcharges + lab_request_master across ALL entry types (CONSULTATION, SERVICE, INVESTIGATION, etc.)
+            // unbilled_status: true = all billed, false = unbilled/partially billed, null = no charges
+            // billed_status: "BILLED" | "PARTIALLY BILLED" | "UNBILLED" | null
+            // paid_status: true = all charges billed and fully paid, false = unpaid/partially paid
+            // payment_status: "PAID" | "PARTIALLY PAID" | "UNPAID"
             public bool? unbilled_status { get; set; }
+            public string? billed_status { get; set; }
             public bool? paid_status { get; set; }
+            public string? payment_status { get; set; }
 
             // from doctor_master
             public string? doctor_name { get; set; }
