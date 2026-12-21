@@ -109,7 +109,7 @@ namespace medico_backend.InventoryClass
                 bool nameExists = await db.ExecuteScalarAsync<bool>(
                     $@"SELECT EXISTS (
                         SELECT 1 FROM public.{table}
-                        WHERE {tenantCol} = @tenantCode
+                        WHERE LOWER(TRIM({tenantCol})) = LOWER(TRIM(@tenantCode))
                           AND COALESCE({deletedCol}, false) = false
                           AND (@excludeId IS NULL OR {idCol} <> @excludeId)
                           AND LOWER(TRIM({nameCol})) = LOWER(@cleanName)
@@ -125,7 +125,7 @@ namespace medico_backend.InventoryClass
                 bool shortExists = await db.ExecuteScalarAsync<bool>(
                     $@"SELECT EXISTS (
                         SELECT 1 FROM public.{table}
-                        WHERE {tenantCol} = @tenantCode
+                        WHERE LOWER(TRIM({tenantCol})) = LOWER(TRIM(@tenantCode))
                           AND COALESCE({deletedCol}, false) = false
                           AND (@excludeId IS NULL OR {idCol} <> @excludeId)
                           AND {shortCol} IS NOT NULL AND TRIM({shortCol}) <> ''
@@ -138,10 +138,36 @@ namespace medico_backend.InventoryClass
             }
         }
 
+        private static void ValidateItemNumericFields(item_master item)
+        {
+            if (item.purchaserate < 0)
+                throw new InvalidOperationException("Purchase Rate cannot be negative.");
+            if (item.salesrate < 0)
+                throw new InvalidOperationException("Sales Rate cannot be negative.");
+            if (item.mrp < 0)
+                throw new InvalidOperationException("MRP Rate cannot be negative.");
+            if (item.packsize < 1)
+                throw new InvalidOperationException("Pack Size must be at least 1.");
+            if (item.hsncode < 0)
+                throw new InvalidOperationException("HSN Code cannot be negative.");
+            if (item.minstock < 0)
+                throw new InvalidOperationException("Min Stock cannot be negative.");
+            if (item.reorderlevel < 0)
+                throw new InvalidOperationException("Reorder Level cannot be negative.");
+            if (item.gstpercentage < 0)
+                throw new InvalidOperationException("GST Percentage cannot be negative.");
+            if (item.currentstock < 0)
+                throw new InvalidOperationException("Current Stock cannot be negative.");
+            if (item.expiryalertdays < 0)
+                throw new InvalidOperationException("Expiry Alert Days cannot be negative.");
+        }
+
         public async Task<string> InsertItem(item_master item)
         {
             try
             {
+                ValidateItemNumericFields(item);
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
                     await EnsureNoDuplicateMasterAsync(
@@ -166,6 +192,8 @@ namespace medico_backend.InventoryClass
         {
             try
             {
+                ValidateItemNumericFields(item);
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
                     await EnsureNoDuplicateMasterAsync(
@@ -431,8 +459,49 @@ namespace medico_backend.InventoryClass
             return maxCode.HasValue ? maxCode.Value + 1 : prefix + 1;
         }
 
+        private static void ValidatePurchaseNonNegative(purchase_request request)
+        {
+            if (request?.master == null)
+                throw new InvalidOperationException("Purchase master details are required.");
+
+            var m = request.master;
+            if (m.grossamount < 0 || m.overalldiscount < 0 || m.discountamount < 0 ||
+                m.totalamount < 0 || m.taxamount < 0 || m.netamount < 0 || m.transportationcharges < 0)
+            {
+                throw new InvalidOperationException("Purchase master amounts cannot be negative.");
+            }
+
+            if (!m.isdraft)
+            {
+                if (string.IsNullOrWhiteSpace(m.invoiceno))
+                    throw new InvalidOperationException("Invoice No is required.");
+
+                if (request.details == null || request.details.Count == 0)
+                    throw new InvalidOperationException("At least one purchase item is required.");
+
+                if (request.details.Any(d => d.warehousecode <= 0))
+                    throw new InvalidOperationException("Store is required.");
+            }
+
+            if (request.details != null)
+            {
+                foreach (var d in request.details)
+                {
+                    if (d.quantity < 0 || d.freequantity < 0 || d.rate < 0 ||
+                        d.discountpercentage < 0 || d.discountamount < 0 ||
+                        d.taxpercentage < 0 || d.taxamount < 0 ||
+                        d.amount < 0 || d.totalamount < 0)
+                    {
+                        throw new InvalidOperationException("Purchase item quantities, rates, and amounts cannot be negative.");
+                    }
+                }
+            }
+        }
+
         public async Task<long> InsertPurchase(purchase_request request)
         {
+            ValidatePurchaseNonNegative(request);
+
             using (IDbConnection db = new NpgsqlConnection(con))
             {
                 db.Open();
@@ -702,6 +771,8 @@ namespace medico_backend.InventoryClass
         }
         public async Task<long> UpdatePurchase(purchase_request request)
         {
+            ValidatePurchaseNonNegative(request);
+
             using (IDbConnection db = new NpgsqlConnection(con))
             {
                 db.Open();
@@ -2913,20 +2984,29 @@ string tenantcode)
                 return rows > 0;
             }
         }
+        private static void ValidateLedgerTaxPercentages(ledger_type_master ledger)
+        {
+            if (ledger.sgstpercentage < 0 || ledger.cgstpercentage < 0 || ledger.igstpercentage < 0)
+                throw new InvalidOperationException("Tax percentage cannot be negative.");
+        }
+
         // INSERT LEDGER TYPE
         public async Task<string> InsertLedgerType(ledger_type_master ledger)
         {
             try
             {
+                ValidateLedgerTaxPercentages(ledger);
+
                 using IDbConnection db = new NpgsqlConnection(con);
                 await EnsureNoDuplicateMasterAsync(
                     db, "ledger_type_master", "ledgertypecode", "ledgertypename", "shortname", "tenantcode", "deleted",
                     ledger.ledgertypename, ledger.shortname, ledger.tenantcode, null, "Ledger Type");
 
+                ledger.ledgertypename = ledger.ledgertypename?.Trim() ?? string.Empty;
+                ledger.shortname = ledger.shortname?.Trim() ?? string.Empty;
                 ledger.ledgertypecode = null;
                 ledger.createddate = DateTime.UtcNow;
                 ledger.deleted = false;
-                ledger.isactive = true;
 
                 await db.InsertAsync(ledger);
                 return "Inserted Successfully";
@@ -2946,6 +3026,8 @@ string tenantcode)
         // UPDATE LEDGER TYPE
         public async Task<string> UpdateLedgerType(ledger_type_master ledger)
         {
+            ValidateLedgerTaxPercentages(ledger);
+
             using (var conn = new NpgsqlConnection(con))
             {
                 await conn.OpenAsync();
@@ -3026,11 +3108,23 @@ string tenantcode)
 
 
 
+        private static void ValidateLedgerGroupRequired(ledger_group_master ledger)
+        {
+            if (string.IsNullOrWhiteSpace(ledger.ledgergroupname))
+                throw new InvalidOperationException("Group Name is required.");
+            if (string.IsNullOrWhiteSpace(ledger.shortname))
+                throw new InvalidOperationException("Short Name is required.");
+        }
+
         // INSERT LEDGER GROUP
         public async Task<string> InsertLedgerGroup(ledger_group_master ledger)
         {
             try
             {
+                ValidateLedgerGroupRequired(ledger);
+                ledger.ledgergroupname = ledger.ledgergroupname.Trim();
+                ledger.shortname = ledger.shortname.Trim();
+
                 using (var conn = new NpgsqlConnection(con))
                 {
                     await conn.OpenAsync();
@@ -3059,6 +3153,10 @@ string tenantcode)
         // UPDATE LEDGER GROUP
         public async Task<string> UpdateLedgerGroup(ledger_group_master ledger)
         {
+            ValidateLedgerGroupRequired(ledger);
+            ledger.ledgergroupname = ledger.ledgergroupname.Trim();
+            ledger.shortname = ledger.shortname.Trim();
+
             using (var conn = new NpgsqlConnection(con))
             {
                 await conn.OpenAsync();
@@ -4678,6 +4776,14 @@ WHERE stockcode=@stockcode;";
         {
             if (request.items == null || !request.items.Any())
                 throw new Exception("At least one return item is required.");
+
+            foreach (var item in request.items)
+            {
+                if (item.returnqty <= 0)
+                    throw new InvalidOperationException("Return quantity must be greater than zero.");
+                if (item.packsize <= 0)
+                    throw new InvalidOperationException("Pack size must be greater than zero.");
+            }
 
             using IDbConnection db = new NpgsqlConnection(con);
             db.Open();

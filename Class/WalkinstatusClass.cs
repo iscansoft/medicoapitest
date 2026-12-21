@@ -292,8 +292,8 @@ namespace medico_backend.Class
         {
             try
             {
-                if (data == null || data.op_status_id <= 0)
-                    return Err(400, "op_status_id is required");
+                if (data == null)
+                    return Err(400, "Request body is required");
 
                 string name = data.display_status_name?.Trim() ?? string.Empty;
                 if (name.Length == 0)
@@ -304,50 +304,109 @@ namespace medico_backend.Class
                     return Err(400, "display_no must be 1 or greater");
 
                 using IDbConnection db = new NpgsqlConnection(_db_conn);
-                var existing = await db.QueryFirstOrDefaultAsync<OpStatusMasterModel>(
-                    @"SELECT op_status_id, status_key, status_name, sort_order, is_active, is_fixed
-                      FROM op_status_master
-                      WHERE op_status_id = @op_status_id
-                        AND tenant_code  = @tenant_code
-                        AND deleted      = false
-                      LIMIT 1",
-                    new { data.op_status_id, tenant_code });
 
-                if (existing == null || string.IsNullOrWhiteSpace(existing.status_key))
-                    return Err(404, $"Status with op_status_id {data.op_status_id} not found");
+                OpStatusMasterModel? existing = null;
+                if (data.op_status_id.HasValue && data.op_status_id.Value > 0)
+                {
+                    existing = await db.QueryFirstOrDefaultAsync<OpStatusMasterModel>(
+                        @"SELECT op_status_id, status_key, status_name, sort_order, is_active, is_fixed
+                          FROM op_status_master
+                          WHERE op_status_id = @op_status_id
+                            AND tenant_code  = @tenant_code
+                            AND deleted      = false
+                          LIMIT 1",
+                        new { op_status_id = data.op_status_id.Value, tenant_code });
+
+                    if (existing == null || string.IsNullOrWhiteSpace(existing.status_key))
+                        return Err(404, $"Status with op_status_id {data.op_status_id} not found");
+                }
+
+                string? resolvedKey = existing != null
+                    ? existing.status_key!.Trim().ToUpperInvariant()
+                    : NormalizeCode(data.status_code, data.status_name ?? name);
+
+                if (string.IsNullOrWhiteSpace(resolvedKey))
+                    return Err(400, "op_status_id or status_code is required");
 
                 var saved = await LoadTenantStatuses(db, tenant_code);
-                string key = existing.status_key.Trim().ToUpperInvariant();
-                int newDisplayNo = data.display_no ?? existing.sort_order;
-
-                if (saved.TryGetValue(key, out var inMap))
+                if (existing == null && saved.TryGetValue(resolvedKey, out var byKey))
                 {
-                    inMap.status_name = name;
-                    inMap.sort_order = newDisplayNo;
+                    existing = byKey;
                 }
+
+                int defaultOrder = DefaultStatuses.FirstOrDefault(s => s.code == resolvedKey).order;
+                bool isFixed = DefaultStatuses.Any(s => s.code == resolvedKey);
+                int maxDisplayNo = Math.Max(
+                    DefaultStatuses.Max(s => s.order),
+                    saved.Values.Any() ? saved.Values.Max(v => v.sort_order) : 0);
+
+                int newDisplayNo = data.display_no
+                    ?? (existing != null && existing.sort_order > 0
+                        ? existing.sort_order
+                        : (defaultOrder > 0 ? defaultOrder : maxDisplayNo + 1));
+
+                saved[resolvedKey] = new OpStatusMasterModel
+                {
+                    op_status_id = existing?.op_status_id ?? 0,
+                    status_key = resolvedKey,
+                    status_name = name,
+                    sort_order = newDisplayNo,
+                    is_active = existing?.is_active ?? true,
+                    is_fixed = isFixed
+                };
 
                 var preview = Build(saved);
                 var dup = FindDuplicateName(preview);
                 if (dup != null)
                     return Err(400, $"Display name '{dup}' is used by more than one status");
 
-                await db.ExecuteAsync(
-                    @"UPDATE op_status_master
-                         SET status_name = @status_name,
-                             sort_order  = @sort_order,
-                             usercode    = COALESCE(@usercode, usercode),
-                             updated_at  = now()
-                       WHERE op_status_id = @op_status_id
-                         AND tenant_code  = @tenant_code
-                         AND deleted      = false",
-                    new
-                    {
-                        data.op_status_id,
-                        tenant_code,
-                        status_name = name,
-                        sort_order = newDisplayNo,
-                        data.usercode
-                    });
+                if (existing != null && existing.op_status_id > 0)
+                {
+                    await db.ExecuteAsync(
+                        @"UPDATE op_status_master
+                             SET status_name = @status_name,
+                                 sort_order  = @sort_order,
+                                 usercode    = COALESCE(@usercode, usercode),
+                                 updated_at  = now()
+                           WHERE op_status_id = @op_status_id
+                             AND tenant_code  = @tenant_code
+                             AND deleted      = false",
+                        new
+                        {
+                            op_status_id = existing.op_status_id,
+                            tenant_code,
+                            status_name = name,
+                            sort_order = newDisplayNo,
+                            data.usercode
+                        });
+                }
+                else
+                {
+                    int newId = await db.ExecuteScalarAsync<int>(
+                        @"INSERT INTO op_status_master
+                              (status_name, tenant_code, is_active, is_fixed, status_key, sort_order, usercode, updated_at)
+                          VALUES (@status_name, @tenant_code, true, @is_fixed, @status_key, @sort_order, @usercode, now())
+                          ON CONFLICT (tenant_code, status_key)
+                          DO UPDATE SET status_name = EXCLUDED.status_name,
+                                        sort_order  = EXCLUDED.sort_order,
+                                        deleted     = false,
+                                        usercode    = COALESCE(EXCLUDED.usercode, op_status_master.usercode),
+                                        updated_at  = now()
+                          RETURNING op_status_id",
+                        new
+                        {
+                            status_name = name,
+                            tenant_code,
+                            is_fixed = isFixed,
+                            status_key = resolvedKey,
+                            sort_order = newDisplayNo,
+                            data.usercode
+                        });
+
+                    var updatedItem = preview.FirstOrDefault(s => s.status_code == resolvedKey);
+                    if (updatedItem != null)
+                        updatedItem.op_status_id = newId;
+                }
 
                 return OpStatusApiResponse<List<OpStatusResponse>>.Success(
                     preview, "Status updated successfully");

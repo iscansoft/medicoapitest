@@ -42,10 +42,12 @@ namespace medico_backend.Model
         public int? usercode { get; set; }
     }
 
-    // PUT / POST update by primary key (only display_no and display_status_name)
+    // PUT / POST update by primary key (or status_code / display_status_name if not yet in DB)
     public class OpStatusUpdateRequest
     {
-        public int op_status_id { get; set; }
+        public int? op_status_id { get; set; }
+        public string? status_code { get; set; }
+        public string? status_name { get; set; }
         public string display_status_name { get; set; } = string.Empty;
         public int? display_no { get; set; }
         public int? usercode { get; set; }
