@@ -242,6 +242,7 @@ builder.Services.AddScoped<OpCaseSheetMasterClass>();
 builder.Services.AddScoped<OpCaseSheetMasterController>();
 builder.Services.AddScoped<CustomVitalsClass>();
 builder.Services.AddScoped<CustomVitalsController>();
+builder.Services.AddScoped<BentoDashboardClass>();
 
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {
