@@ -42,7 +42,7 @@ namespace medico_backend.Model
         public int? usercode { get; set; }
     }
 
-    // PUT / POST update by primary key (or status_code / display_status_name if not yet in DB)
+    // PUT / POST update by tenant_code + status_code (op_status_id is optional)
     public class OpStatusUpdateRequest
     {
         public int? op_status_id { get; set; }
@@ -50,6 +50,7 @@ namespace medico_backend.Model
         public string? status_name { get; set; }
         public string display_status_name { get; set; } = string.Empty;
         public int? display_no { get; set; }
+        public bool? is_active { get; set; }
         public int? usercode { get; set; }
     }
 

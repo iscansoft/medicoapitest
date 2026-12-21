@@ -1,0 +1,471 @@
+using Dapper;
+using medico_backend.Model;
+using medico_backend.Services;
+using Npgsql;
+using System.Data;
+
+namespace medico_backend.Class
+{
+    public class MedicalCertificateClass
+    {
+        private readonly string _dbConn;
+        private readonly S3ImageService _s3;
+
+        public MedicalCertificateClass(IConfiguration configuration, S3ImageService s3)
+        {
+            _dbConn = configuration.GetConnectionString("conn")
+                ?? throw new InvalidOperationException("Connection string 'conn' not found.");
+            _s3 = s3;
+        }
+
+        private IDbConnection GetConnection() => new NpgsqlConnection(_dbConn);
+
+        // ═══════════════════════════════════════════════════════════════════════
+        //  1. MEDICAL CATEGORY MASTER CRUD
+        // ═══════════════════════════════════════════════════════════════════════
+
+        public async Task<List<MedicalCategoryMasterModel>> GetCategories(string tenant_code)
+        {
+            using var db = GetConnection();
+            var rows = await db.QueryAsync<MedicalCategoryMasterModel>(
+                @"SELECT medicalcategoryid, category_name, usercode, entereddate, ibsdate, isdeleted, tenant_code
+                  FROM medical_category_master
+                  WHERE tenant_code = @tenant_code
+                    AND COALESCE(isdeleted, false) = false
+                  ORDER BY medicalcategoryid DESC",
+                new { tenant_code });
+            return rows.ToList();
+        }
+
+        public async Task<MedicalCategoryMasterModel?> GetCategoryById(int id, string tenant_code)
+        {
+            using var db = GetConnection();
+            return await db.QueryFirstOrDefaultAsync<MedicalCategoryMasterModel>(
+                @"SELECT medicalcategoryid, category_name, usercode, entereddate, ibsdate, isdeleted, tenant_code
+                  FROM medical_category_master
+                  WHERE medicalcategoryid = @id
+                    AND tenant_code = @tenant_code
+                    AND COALESCE(isdeleted, false) = false",
+                new { id, tenant_code });
+        }
+
+        public async Task<(string status, int? id)> InsertCategory(MedicalCategoryMasterModel data, string tenant_code)
+        {
+            if (string.IsNullOrWhiteSpace(data.category_name))
+                return ("category_name is required", null);
+
+            string cleanName = data.category_name.Trim();
+            using var db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM medical_category_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(isdeleted, false) = false
+                      AND LOWER(TRIM(category_name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, cleanName });
+
+            if (exists)
+                return ("Category name already exists", null);
+
+            int newId = await db.ExecuteScalarAsync<int>(
+                @"INSERT INTO medical_category_master
+                      (category_name, usercode, entereddate, ibsdate, isdeleted, tenant_code)
+                  VALUES (@category_name, @usercode, now(), now(), false, @tenant_code)
+                  RETURNING medicalcategoryid",
+                new { category_name = cleanName, data.usercode, tenant_code });
+
+            return ("Success", newId);
+        }
+
+        public async Task<string> UpdateCategory(MedicalCategoryMasterModel data, string tenant_code)
+        {
+            if (data.medicalcategoryid <= 0)
+                return "medicalcategoryid is required";
+            if (string.IsNullOrWhiteSpace(data.category_name))
+                return "category_name is required";
+
+            string cleanName = data.category_name.Trim();
+            using var db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM medical_category_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(isdeleted, false) = false
+                      AND medicalcategoryid <> @id
+                      AND LOWER(TRIM(category_name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, id = data.medicalcategoryid, cleanName });
+
+            if (exists)
+                return "Category name already exists";
+
+            int rows = await db.ExecuteAsync(
+                @"UPDATE medical_category_master
+                     SET category_name = @category_name,
+                         usercode      = COALESCE(@usercode, usercode),
+                         ibsdate       = now()
+                   WHERE medicalcategoryid = @medicalcategoryid
+                     AND tenant_code       = @tenant_code
+                     AND COALESCE(isdeleted, false) = false",
+                new { data.medicalcategoryid, category_name = cleanName, data.usercode, tenant_code });
+
+            return rows > 0 ? "Success" : "Category not found";
+        }
+
+        public async Task<string> DeleteCategory(int id, string tenant_code)
+        {
+            using var db = GetConnection();
+            int rows = await db.ExecuteAsync(
+                @"UPDATE medical_category_master
+                     SET isdeleted = true,
+                         ibsdate   = now()
+                   WHERE medicalcategoryid = @id
+                     AND tenant_code       = @tenant_code
+                     AND COALESCE(isdeleted, false) = false",
+                new { id, tenant_code });
+
+            return rows > 0 ? "Success" : "Category not found";
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        //  2. MEDICAL TEMPLATE MASTER CRUD
+        // ═══════════════════════════════════════════════════════════════════════
+
+        public async Task<List<MedicalTemplateMasterModel>> GetTemplates(string tenant_code)
+        {
+            using var db = GetConnection();
+            var rows = await db.QueryAsync<MedicalTemplateMasterModel>(
+                @"SELECT medicaltemplateid, template_name, usercode, entereddate, ibsdate, isdeleted, tenant_code
+                  FROM medical_template_master
+                  WHERE tenant_code = @tenant_code
+                    AND COALESCE(isdeleted, false) = false
+                  ORDER BY medicaltemplateid DESC",
+                new { tenant_code });
+            return rows.ToList();
+        }
+
+        public async Task<MedicalTemplateMasterModel?> GetTemplateById(int id, string tenant_code)
+        {
+            using var db = GetConnection();
+            return await db.QueryFirstOrDefaultAsync<MedicalTemplateMasterModel>(
+                @"SELECT medicaltemplateid, template_name, usercode, entereddate, ibsdate, isdeleted, tenant_code
+                  FROM medical_template_master
+                  WHERE medicaltemplateid = @id
+                    AND tenant_code = @tenant_code
+                    AND COALESCE(isdeleted, false) = false",
+                new { id, tenant_code });
+        }
+
+        public async Task<(string status, int? id)> InsertTemplate(MedicalTemplateMasterModel data, string tenant_code)
+        {
+            if (string.IsNullOrWhiteSpace(data.template_name))
+                return ("template_name is required", null);
+
+            string cleanName = data.template_name.Trim();
+            using var db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM medical_template_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(isdeleted, false) = false
+                      AND LOWER(TRIM(template_name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, cleanName });
+
+            if (exists)
+                return ("Template name already exists", null);
+
+            int newId = await db.ExecuteScalarAsync<int>(
+                @"INSERT INTO medical_template_master
+                      (template_name, usercode, entereddate, ibsdate, isdeleted, tenant_code)
+                  VALUES (@template_name, @usercode, now(), now(), false, @tenant_code)
+                  RETURNING medicaltemplateid",
+                new { template_name = cleanName, data.usercode, tenant_code });
+
+            return ("Success", newId);
+        }
+
+        public async Task<string> UpdateTemplate(MedicalTemplateMasterModel data, string tenant_code)
+        {
+            if (data.medicaltemplateid <= 0)
+                return "medicaltemplateid is required";
+            if (string.IsNullOrWhiteSpace(data.template_name))
+                return "template_name is required";
+
+            string cleanName = data.template_name.Trim();
+            using var db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM medical_template_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(isdeleted, false) = false
+                      AND medicaltemplateid <> @id
+                      AND LOWER(TRIM(template_name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, id = data.medicaltemplateid, cleanName });
+
+            if (exists)
+                return "Template name already exists";
+
+            int rows = await db.ExecuteAsync(
+                @"UPDATE medical_template_master
+                     SET template_name = @template_name,
+                         usercode      = COALESCE(@usercode, usercode),
+                         ibsdate       = now()
+                   WHERE medicaltemplateid = @medicaltemplateid
+                     AND tenant_code       = @tenant_code
+                     AND COALESCE(isdeleted, false) = false",
+                new { data.medicaltemplateid, template_name = cleanName, data.usercode, tenant_code });
+
+            return rows > 0 ? "Success" : "Template not found";
+        }
+
+        public async Task<string> DeleteTemplate(int id, string tenant_code)
+        {
+            using var db = GetConnection();
+            int rows = await db.ExecuteAsync(
+                @"UPDATE medical_template_master
+                     SET isdeleted = true,
+                         ibsdate   = now()
+                   WHERE medicaltemplateid = @id
+                     AND tenant_code       = @tenant_code
+                     AND COALESCE(isdeleted, false) = false",
+                new { id, tenant_code });
+
+            return rows > 0 ? "Success" : "Template not found";
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        //  3. MEDICAL CERTIFICATE MASTER CRUD + MINIO PDF STORAGE
+        // ═══════════════════════════════════════════════════════════════════════
+
+        private static string? ValidatePdf(IFormFile? file, bool required)
+        {
+            if (file == null || file.Length == 0)
+                return required ? "PDF file is required" : null;
+
+            string ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            bool isPdfType = string.Equals(file.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase);
+            if (ext != ".pdf" && !isPdfType)
+                return "Only PDF files are allowed";
+
+            return null;
+        }
+
+        public async Task<List<MedicalCertificateResponse>> GetCertificates(
+            string tenant_code, decimal? custid = null, Guid? op_id = null, Guid? ip_id = null)
+        {
+            using var db = GetConnection();
+            var rows = await db.QueryAsync<MedicalCertificateResponse>(
+                @"SELECT mc.medicalcertificateid,
+                         mc.custid,
+                         mc.medicalcategoryid,
+                         c.category_name,
+                         mc.medicaltemplateid,
+                         t.template_name,
+                         mc.medicalcertificatepath,
+                         mc.ip_id,
+                         mc.op_id,
+                         mc.usercode,
+                         mc.entereddate,
+                         mc.ibsdate,
+                         mc.isdeleted,
+                         mc.tenant_code
+                  FROM medical_certificate_master mc
+                  LEFT JOIN medical_category_master c
+                         ON c.medicalcategoryid = mc.medicalcategoryid
+                        AND c.tenant_code = mc.tenant_code
+                  LEFT JOIN medical_template_master t
+                         ON t.medicaltemplateid = mc.medicaltemplateid
+                        AND t.tenant_code = mc.tenant_code
+                  WHERE mc.tenant_code = @tenant_code
+                    AND COALESCE(mc.isdeleted, false) = false
+                    AND (@custid IS NULL OR mc.custid = @custid)
+                    AND (@op_id IS NULL OR mc.op_id = @op_id)
+                    AND (@ip_id IS NULL OR mc.ip_id = @ip_id)
+                  ORDER BY mc.medicalcertificateid DESC",
+                new { tenant_code, custid, op_id, ip_id });
+
+            return rows.ToList();
+        }
+
+        public async Task<MedicalCertificateResponse?> GetCertificateById(int id, string tenant_code)
+        {
+            using var db = GetConnection();
+            return await db.QueryFirstOrDefaultAsync<MedicalCertificateResponse>(
+                @"SELECT mc.medicalcertificateid,
+                         mc.custid,
+                         mc.medicalcategoryid,
+                         c.category_name,
+                         mc.medicaltemplateid,
+                         t.template_name,
+                         mc.medicalcertificatepath,
+                         mc.ip_id,
+                         mc.op_id,
+                         mc.usercode,
+                         mc.entereddate,
+                         mc.ibsdate,
+                         mc.isdeleted,
+                         mc.tenant_code
+                  FROM medical_certificate_master mc
+                  LEFT JOIN medical_category_master c
+                         ON c.medicalcategoryid = mc.medicalcategoryid
+                        AND c.tenant_code = mc.tenant_code
+                  LEFT JOIN medical_template_master t
+                         ON t.medicaltemplateid = mc.medicaltemplateid
+                        AND t.tenant_code = mc.tenant_code
+                  WHERE mc.medicalcertificateid = @id
+                    AND mc.tenant_code = @tenant_code
+                    AND COALESCE(mc.isdeleted, false) = false",
+                new { id, tenant_code });
+        }
+
+        public async Task<(string status, MedicalCertificateResponse? data)> InsertCertificate(
+            MedicalCertificateSaveForm req, string tenant_code)
+        {
+            if (req.custid <= 0)
+                return ("custid is required", null);
+            if (req.medicalcategoryid <= 0)
+                return ("medicalcategoryid is required", null);
+            if (req.medicaltemplateid <= 0)
+                return ("medicaltemplateid is required", null);
+
+            string? pdfErr = ValidatePdf(req.file, required: true);
+            if (pdfErr != null)
+                return (pdfErr, null);
+
+            using var db = GetConnection();
+            int newId = await db.ExecuteScalarAsync<int>(
+                @"INSERT INTO medical_certificate_master
+                      (custid, medicalcategoryid, medicaltemplateid, ip_id, op_id, usercode, entereddate, ibsdate, isdeleted, tenant_code)
+                  VALUES (@custid, @medicalcategoryid, @medicaltemplateid, @ip_id, @op_id, @usercode, now(), now(), false, @tenant_code)
+                  RETURNING medicalcertificateid",
+                new
+                {
+                    req.custid,
+                    req.medicalcategoryid,
+                    req.medicaltemplateid,
+                    req.ip_id,
+                    req.op_id,
+                    req.usercode,
+                    tenant_code
+                });
+
+            string? minioPath = await _s3.UploadAsync(req.file!, tenant_code, "medical_certificates", newId, "certificate");
+            if (string.IsNullOrWhiteSpace(minioPath))
+                return ("Failed to upload PDF to MinIO", null);
+
+            await db.ExecuteAsync(
+                @"UPDATE medical_certificate_master
+                     SET medicalcertificatepath = @minioPath,
+                         ibsdate = now()
+                   WHERE medicalcertificateid = @newId
+                     AND tenant_code = @tenant_code",
+                new { minioPath, newId, tenant_code });
+
+            var saved = await GetCertificateById(newId, tenant_code);
+            return ("Success", saved);
+        }
+
+        public async Task<(string status, MedicalCertificateResponse? data)> UpdateCertificate(
+            MedicalCertificateSaveForm req, string tenant_code)
+        {
+            if (req.medicalcertificateid <= 0)
+                return ("medicalcertificateid is required", null);
+
+            string? pdfErr = ValidatePdf(req.file, required: false);
+            if (pdfErr != null)
+                return (pdfErr, null);
+
+            var existing = await GetCertificateById(req.medicalcertificateid, tenant_code);
+            if (existing == null)
+                return ("Medical certificate not found", null);
+
+            string? newPath = existing.medicalcertificatepath;
+            if (req.file != null && req.file.Length > 0)
+            {
+                newPath = await _s3.ReplaceAsync(
+                    req.file,
+                    existing.medicalcertificatepath,
+                    tenant_code,
+                    "medical_certificates",
+                    req.medicalcertificateid,
+                    "certificate");
+            }
+
+            using var db = GetConnection();
+            await db.ExecuteAsync(
+                @"UPDATE medical_certificate_master
+                     SET custid                 = CASE WHEN @custid > 0 THEN @custid ELSE custid END,
+                         medicalcategoryid      = CASE WHEN @medicalcategoryid > 0 THEN @medicalcategoryid ELSE medicalcategoryid END,
+                         medicaltemplateid      = CASE WHEN @medicaltemplateid > 0 THEN @medicaltemplateid ELSE medicaltemplateid END,
+                         ip_id                  = COALESCE(@ip_id, ip_id),
+                         op_id                  = COALESCE(@op_id, op_id),
+                         medicalcertificatepath = @medicalcertificatepath,
+                         usercode               = COALESCE(@usercode, usercode),
+                         ibsdate                = now()
+                   WHERE medicalcertificateid = @medicalcertificateid
+                     AND tenant_code          = @tenant_code
+                     AND COALESCE(isdeleted, false) = false",
+                new
+                {
+                    req.medicalcertificateid,
+                    req.custid,
+                    req.medicalcategoryid,
+                    req.medicaltemplateid,
+                    req.ip_id,
+                    req.op_id,
+                    medicalcertificatepath = newPath,
+                    req.usercode,
+                    tenant_code
+                });
+
+            var updated = await GetCertificateById(req.medicalcertificateid, tenant_code);
+            return ("Success", updated);
+        }
+
+        public async Task<string> DeleteCertificate(int id, string tenant_code)
+        {
+            var existing = await GetCertificateById(id, tenant_code);
+            if (existing == null)
+                return "Medical certificate not found";
+
+            using var db = GetConnection();
+            await db.ExecuteAsync(
+                @"UPDATE medical_certificate_master
+                     SET isdeleted = true,
+                         ibsdate   = now()
+                   WHERE medicalcertificateid = @id
+                     AND tenant_code          = @tenant_code
+                     AND COALESCE(isdeleted, false) = false",
+                new { id, tenant_code });
+
+            return "Success";
+        }
+
+        public async Task<(byte[] Data, string ContentType, string FileName)?> DecodeCertificateByIdAsync(
+            int id, string tenant_code)
+        {
+            var existing = await GetCertificateById(id, tenant_code);
+            if (existing == null || string.IsNullOrWhiteSpace(existing.medicalcertificatepath))
+                return null;
+
+            var res = await _s3.DownloadAsync(existing.medicalcertificatepath);
+            if (res == null) return null;
+            return (res.Value.Data, "application/pdf", res.Value.FileName);
+        }
+
+        public async Task<(byte[] Data, string ContentType, string FileName)?> DecodeCertificateByPathAsync(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            var res = await _s3.DownloadAsync(path);
+            if (res == null) return null;
+            return (res.Value.Data, "application/pdf", res.Value.FileName);
+        }
+    }
+}

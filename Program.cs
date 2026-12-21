@@ -117,6 +117,7 @@ builder.Services.AddScoped<DepartmentMasterClass>();
 builder.Services.AddScoped<DepartmentMasterController>();
 builder.Services.AddScoped<UserCollectionSummaryClass>();
 builder.Services.AddScoped<medico_backend.InventoryClass.PharmacyUserCollectionClass>();
+builder.Services.AddScoped<MedicalCertificateClass>();
 builder.Services.AddScoped<SampleMasterClass>();
 builder.Services.AddScoped<SampleMasterController>();
 builder.Services.AddScoped<TestTypeMasterClass>();
