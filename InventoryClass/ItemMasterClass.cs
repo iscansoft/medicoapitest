@@ -498,6 +498,32 @@ namespace medico_backend.InventoryClass
             }
         }
 
+        private static async Task EnsureUniquePurchaseInvoiceAsync(
+            IDbConnection db,
+            IDbTransaction tx,
+            string? invoiceno,
+            string? tenantcode,
+            long? excludePurchaseCode)
+        {
+            if (string.IsNullOrWhiteSpace(invoiceno)) return;
+
+            string cleanInvoice = invoiceno.Trim();
+            bool exists = await db.ExecuteScalarAsync<bool>(@"
+                SELECT EXISTS (
+                    SELECT 1 FROM public.purchase_master
+                    WHERE tenantcode = @tenantcode
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludePurchaseCode IS NULL OR purchasecode <> @excludePurchaseCode)
+                      AND invoiceno IS NOT NULL
+                      AND TRIM(invoiceno) <> ''
+                      AND LOWER(TRIM(invoiceno)) = LOWER(@cleanInvoice)
+                );",
+                new { tenantcode, excludePurchaseCode, cleanInvoice }, tx);
+
+            if (exists)
+                throw new InvalidOperationException("This invoice number already exists.");
+        }
+
         public async Task<long> InsertPurchase(purchase_request request)
         {
             ValidatePurchaseNonNegative(request);
@@ -511,6 +537,9 @@ namespace medico_backend.InventoryClass
                     try
                     {
                         bool isDraft = request.master.isdraft;
+
+                        await EnsureUniquePurchaseInvoiceAsync(
+                            db, transaction, request.master.invoiceno, request.master.tenantcode, null);
 
                         if (isDraft)
                             request.master.billno = "DRAFT-" + DateTime.UtcNow.Ticks;   // real number is given when finalised
@@ -795,8 +824,14 @@ namespace medico_backend.InventoryClass
                         bool wasDraft = (bool)existing.isdraft;
                         bool isDraft = request.master.isdraft;
 
+                        await EnsureUniquePurchaseInvoiceAsync(
+                            db, transaction, request.master.invoiceno, request.master.tenantcode, null);
+
                         if (!wasDraft && isDraft)
                             throw new Exception("A posted purchase cannot be changed back to draft.");
+
+                        await EnsureUniquePurchaseInvoiceAsync(
+                            db, transaction, request.master.invoiceno, tenantcode, request.master.purchasecode);
 
                         if (wasDraft && !isDraft)       // finalising: now it gets a real number and hits stock
                             request.master.billno = (await GetNextGrnCode(db, transaction, tenantcode)).ToString();

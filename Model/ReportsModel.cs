@@ -2999,6 +2999,8 @@ namespace medico_backend.Model
 
         public string? address { get; set; }
 
+        public string? mobileno { get; set; }
+
         public string? consultant { get; set; }
 
         public int? bh_code { get; set; }

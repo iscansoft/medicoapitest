@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -15,6 +15,59 @@ namespace Medico_Backend.Class
             db_conn = configuration.GetConnectionString("conn");
         }
 
+        private static async Task<string?> ValidateBlockAsync(
+            IDbConnection db, BlockMasterModel data, int? excludeBlockcode)
+        {
+            if (excludeBlockcode.HasValue && excludeBlockcode.Value <= 0)
+                return "Block code is required.";
+
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Block name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            if (!data.branchcode.HasValue || data.branchcode.Value <= 0)
+                return "Branch is required.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.block_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeBlockcode IS NULL OR blockcode <> @excludeBlockcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { data.tenant_code, excludeBlockcode, cleanName });
+
+            if (nameExists)
+                return $"Block name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.block_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeBlockcode IS NULL OR blockcode <> @excludeBlockcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { data.tenant_code, excludeBlockcode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -23,6 +76,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateBlockAsync(db, data, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.entereddate = DateTime.UtcNow;
                 data.ibsdate = DateTime.UtcNow;
@@ -47,6 +104,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateBlockAsync(db, data, data.blockcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.ibsdate = DateTime.UtcNow;
 

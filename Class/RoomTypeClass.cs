@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -29,6 +29,62 @@ namespace Medico_Backend.Class
             return await db.ExecuteScalarAsync<int>(sql, new { tenant_code });
         }
 
+        private static async Task<string?> ValidateRoomTypeAsync(
+            IDbConnection db, RoomTypeMasterModel data, int? excludeRmtcode)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Room type name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            if (data.roomrate.HasValue && data.roomrate.Value < 0)
+                return "Room rate cannot be negative.";
+
+            if (!data.flrcode.HasValue || data.flrcode.Value <= 0)
+                return "Floor is required.";
+
+            if (!data.branchcode.HasValue || data.branchcode.Value <= 0)
+                return "Branch is required.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.roomtype_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeRmtcode IS NULL OR rmtcode <> @excludeRmtcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { data.tenant_code, excludeRmtcode, cleanName });
+
+            if (nameExists)
+                return $"Room type name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.roomtype_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeRmtcode IS NULL OR rmtcode <> @excludeRmtcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { data.tenant_code, excludeRmtcode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -37,6 +93,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateRoomTypeAsync(db, data, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.rmtcode = await GetNextRmtcode(data.tenant_code!);
                 data.entereddate = DateTime.UtcNow;
@@ -60,6 +120,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateRoomTypeAsync(db, data, data.rmtcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.ibsdate = DateTime.UtcNow;
 

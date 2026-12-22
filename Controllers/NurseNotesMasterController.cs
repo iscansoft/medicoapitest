@@ -1,4 +1,4 @@
-﻿using medico_backend.Class;
+using medico_backend.Class;
 using medico_backend.Model;
 using Microsoft.AspNetCore.Mvc;
 
@@ -38,7 +38,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.AddIoParticular(req, tenant);
-            return Ok(new { message = res });
+            return res.StartsWith("Success")
+                ? Ok(new { message = res })
+                : BadRequest(new { message = res });
         }
 
         // POST api/MasterList/io-particulars/update
@@ -49,7 +51,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.UpdateIoParticular(req, tenant);
-            return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
+            if (res == "Success") return Ok(new { message = res });
+            if (res == "Record not found") return NotFound(new { message = res });
+            return BadRequest(new { message = res });
         }
 
         // GET api/MasterList/io-particulars?activeOnly=true
@@ -86,7 +90,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.AddServiceName(req, tenant);
-            return Ok(new { message = res });
+            return res.StartsWith("Success")
+                ? Ok(new { message = res })
+                : BadRequest(new { message = res });
         }
 
         // POST api/MasterList/service-name/update
@@ -97,7 +103,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.UpdateServiceName(req, tenant);
-            return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
+            if (res == "Success") return Ok(new { message = res });
+            if (res == "Record not found") return NotFound(new { message = res });
+            return BadRequest(new { message = res });
         }
 
         // GET api/MasterList/service-name?activeOnly=true
@@ -134,7 +142,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.AddScheduleType(req, tenant);
-            return Ok(new { message = res });
+            return res.StartsWith("Success")
+                ? Ok(new { message = res })
+                : BadRequest(new { message = res });
         }
 
         // POST api/MasterList/schedule-type/update
@@ -145,7 +155,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.UpdateScheduleType(req, tenant);
-            return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
+            if (res == "Success") return Ok(new { message = res });
+            if (res == "Record not found") return NotFound(new { message = res });
+            return BadRequest(new { message = res });
         }
 
         // GET api/MasterList/schedule-type?activeOnly=true

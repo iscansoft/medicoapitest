@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -15,6 +15,66 @@ namespace Medico_Backend.Class
             db_conn = configuration.GetConnectionString("conn");
         }
 
+        private static async Task<string?> ValidateBedAsync(
+            IDbConnection db, BedMasterModel data, int? excludeBedcode)
+        {
+            if (string.IsNullOrWhiteSpace(data.bedname))
+                return "Bed name is required.";
+
+            if (data.orderno <= 0)
+                return "Order no must be greater than 0.";
+
+            if (!data.branchcode.HasValue || data.branchcode.Value <= 0)
+                return "Branch is required.";
+
+            if (data.flrcode <= 0)
+                return "Floor is required.";
+
+            if (!data.wrdcode.HasValue || data.wrdcode.Value <= 0)
+                return "Ward is required.";
+
+            if (!data.rmtcode.HasValue || data.rmtcode.Value <= 0)
+                return "Room type is required.";
+
+            string cleanName = data.bedname.Trim();
+            data.bedname = cleanName;
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.bed_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeBedcode IS NULL OR bedcode <> @excludeBedcode)
+                      AND LOWER(TRIM(bedname)) = LOWER(@cleanName)
+                )",
+                new { data.tenant_code, excludeBedcode, cleanName });
+
+            if (exists)
+                return $"Bed name '{cleanName}' already exists.";
+
+            if (!string.IsNullOrWhiteSpace(data.shortname))
+            {
+                string cleanShort = data.shortname.Trim();
+                data.shortname = cleanShort;
+
+                bool shortExists = await db.ExecuteScalarAsync<bool>(
+                    @"SELECT EXISTS (
+                        SELECT 1 FROM public.bed_master
+                        WHERE tenant_code = @tenant_code
+                          AND COALESCE(deleted, false) = false
+                          AND (@excludeBedcode IS NULL OR bedcode <> @excludeBedcode)
+                          AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                          AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                    )",
+                    new { data.tenant_code, excludeBedcode, cleanShort });
+
+                if (shortExists)
+                    return $"Short name '{cleanShort}' already exists.";
+            }
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -23,6 +83,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateBedAsync(db, data, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.entereddate = DateTime.UtcNow;
                 data.ibsdate = DateTime.UtcNow;
@@ -47,6 +111,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateBedAsync(db, data, data.bedcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.ibsdate = DateTime.UtcNow;
 

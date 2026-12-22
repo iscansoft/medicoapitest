@@ -1107,5 +1107,157 @@ namespace medico_backend.Class
             }
             catch (Exception ex) { return ex.Message; }
         }
+
+        // ── OP & IP Unbilled Split with Department & Individual Item Breakdown + Date Filter ──
+        public async Task<object> GetUnbilledOpIpSplit(
+            string tenant_code, DateTime? fromdate = null, DateTime? todate = null, string? dept = null)
+        {
+            TimeZoneInfo tz;
+            try { tz = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"); }
+            catch
+            {
+                try { tz = TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+                catch { tz = TimeZoneInfo.CreateCustomTimeZone("IST", TimeSpan.FromHours(5.5), "India Standard Time", "India Standard Time"); }
+            }
+
+            DateTime? fromUtc = fromdate.HasValue
+                ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(fromdate.Value.Date, DateTimeKind.Unspecified), tz)
+                : null;
+            DateTime? toUtc = todate.HasValue
+                ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(todate.Value.Date.AddDays(1), DateTimeKind.Unspecified), tz)
+                : null;
+
+            string? deptFilter = string.IsNullOrWhiteSpace(dept) ? null : dept.Trim().ToUpperInvariant();
+
+            using var db = GetConnection();
+            var rows = (await db.QueryAsync<UnbilledSplitItemRow>(@"
+                SELECT COALESCE(dm.dptcode, 0)::int AS dptcode,
+                       COALESCE(NULLIF(TRIM(dm.name), ''), NULLIF(TRIM(u.entrytype), ''), 'OTHER') AS department_name,
+                       CASE
+                         WHEN u.ip_id IS NOT NULL THEN 'IP'
+                         WHEN u.opvisitid IS NOT NULL AND TRIM(u.opvisitid) <> '' THEN 'OP'
+                         ELSE 'OTHER'
+                       END AS visit_dept,
+                       u.unbilledid,
+                       u.chargedate,
+                       u.custid,
+                       u.opvisitid,
+                       u.ip_id,
+                       u.entrytype,
+                       u.tcode,
+                       COALESCE(NULLIF(TRIM(u.particulars), ''), NULLIF(TRIM(tm.name), ''), u.entrytype) AS particulars,
+                       COALESCE(u.quantity, 0)::float8 AS quantity,
+                       COALESCE(u.rate, 0)::float8 AS rate,
+                       COALESCE(u.amount, 0)::float8 AS gross_amount,
+                       COALESCE(u.discount, 0)::float8 AS discount_amount,
+                       COALESCE(u.charityamount, 0)::float8 AS charity_amount,
+                       GREATEST(0, COALESCE(u.amount, 0) - COALESCE(u.discount, 0) - COALESCE(u.charityamount, 0))::float8 AS net_amount
+                  FROM unbilledcharges u
+                  LEFT JOIN test_master tm
+                         ON tm.tcode = u.tcode
+                        AND tm.tenant_code = u.tenant_code
+                        AND COALESCE(tm.deleted, false) = false
+                  LEFT JOIN group_master gm
+                         ON gm.gcode = tm.gcode
+                        AND gm.tenant_code = u.tenant_code
+                        AND COALESCE(gm.deleted, false) = false
+                  LEFT JOIN department_master dm
+                         ON dm.dptcode = COALESCE(gm.dptcode, gm.departmentcode)
+                        AND dm.tenant_code = u.tenant_code
+                        AND COALESCE(dm.deleted, false) = false
+                 WHERE u.tenant_code = @tenant_code
+                   AND COALESCE(u.billedstatus, false) = false
+                   AND (@fromUtc IS NULL OR u.chargedate >= @fromUtc)
+                   AND (@toUtc IS NULL OR u.chargedate < @toUtc)
+                 ORDER BY u.chargedate DESC",
+                new { tenant_code, fromUtc, toUtc })).ToList();
+
+            if (deptFilter is "OP" or "IP")
+                rows = rows.Where(x => x.visit_dept == deptFilter).ToList();
+
+            static double R(double v) => Math.Round(v, 2);
+
+            static object BuildBucket(string d, List<UnbilledSplitItemRow> list) => new
+            {
+                dept = d,
+                count = list.Count,
+                gross_amount = R(list.Sum(x => x.gross_amount)),
+                discount_amount = R(list.Sum(x => x.discount_amount)),
+                charity_amount = R(list.Sum(x => x.charity_amount)),
+                net_amount = R(list.Sum(x => x.net_amount)),
+                departments = list
+                    .GroupBy(x => new { x.dptcode, x.department_name })
+                    .Select(g => new
+                    {
+                        g.Key.dptcode,
+                        g.Key.department_name,
+                        count = g.Count(),
+                        gross_amount = R(g.Sum(x => x.gross_amount)),
+                        discount_amount = R(g.Sum(x => x.discount_amount)),
+                        charity_amount = R(g.Sum(x => x.charity_amount)),
+                        net_amount = R(g.Sum(x => x.net_amount)),
+                        items = g.Select(x => new
+                        {
+                            x.unbilledid,
+                            x.chargedate,
+                            x.custid,
+                            x.opvisitid,
+                            x.ip_id,
+                            x.entrytype,
+                            x.tcode,
+                            x.particulars,
+                            quantity = R(x.quantity),
+                            rate = R(x.rate),
+                            gross_amount = R(x.gross_amount),
+                            discount_amount = R(x.discount_amount),
+                            charity_amount = R(x.charity_amount),
+                            net_amount = R(x.net_amount)
+                        }).ToList()
+                    })
+                    .OrderByDescending(x => x.net_amount)
+                    .ToList()
+            };
+
+            var opRows = rows.Where(x => x.visit_dept == "OP").ToList();
+            var ipRows = rows.Where(x => x.visit_dept == "IP").ToList();
+
+            return new
+            {
+                fromdate = fromdate?.Date,
+                todate = todate?.Date,
+                dept = deptFilter ?? "ALL",
+                op = BuildBucket("OP", opRows),
+                ip = BuildBucket("IP", ipRows),
+                totals = new
+                {
+                    count = rows.Count,
+                    gross_amount = R(rows.Sum(x => x.gross_amount)),
+                    discount_amount = R(rows.Sum(x => x.discount_amount)),
+                    charity_amount = R(rows.Sum(x => x.charity_amount)),
+                    net_amount = R(rows.Sum(x => x.net_amount))
+                }
+            };
+        }
+
+        private sealed class UnbilledSplitItemRow
+        {
+            public int dptcode { get; set; }
+            public string department_name { get; set; } = string.Empty;
+            public string visit_dept { get; set; } = string.Empty;
+            public string unbilledid { get; set; } = string.Empty;
+            public DateTime chargedate { get; set; }
+            public decimal? custid { get; set; }
+            public string? opvisitid { get; set; }
+            public Guid? ip_id { get; set; }
+            public string? entrytype { get; set; }
+            public int? tcode { get; set; }
+            public string? particulars { get; set; }
+            public double quantity { get; set; }
+            public double rate { get; set; }
+            public double gross_amount { get; set; }
+            public double discount_amount { get; set; }
+            public double charity_amount { get; set; }
+            public double net_amount { get; set; }
+        }
     }
 }

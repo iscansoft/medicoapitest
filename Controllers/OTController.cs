@@ -52,7 +52,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.UpdateOtMaster(req, tenant);
-            return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
+            if (res == "Success") return Ok(new { message = res });
+            if (res == "OT not found") return NotFound(new { message = res });
+            return BadRequest(new { message = res });
         }
 
         [HttpGet("master/list")]
@@ -738,7 +740,9 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
 
             var res = await cls.UpdateOtFeeSplitMaster(req, tenant);
-            return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
+            if (res == "Success") return Ok(new { message = res });
+            if (res == "Fee type not found") return NotFound(new { message = res });
+            return BadRequest(new { message = res });
         }
 
         [HttpGet("fee-split-master/list")]

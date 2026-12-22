@@ -126,7 +126,14 @@ namespace medico_backend.Class
         private static string? FindDuplicateName(IEnumerable<OpStatusResponse> list)
         {
             return list
-                .GroupBy(s => s.display_status_name, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(s => s.display_status_name.Trim(), StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(g => g.Count() > 1)?.Key;
+        }
+
+        private static string? FindDuplicateStatusName(IEnumerable<OpStatusResponse> list)
+        {
+            return list
+                .GroupBy(s => s.default_status_name.Trim(), StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault(g => g.Count() > 1)?.Key;
         }
 
@@ -258,6 +265,10 @@ namespace medico_backend.Class
                 }
 
                 var result = Build(merged);
+                var dupStatus = FindDuplicateStatusName(result);
+                if (dupStatus != null)
+                    return Err(400, $"Status name '{dupStatus}' is used by more than one status");
+
                 var dup = FindDuplicateName(result);
                 if (dup != null)
                     return Err(400, $"Display name '{dup}' is used by more than one status");
