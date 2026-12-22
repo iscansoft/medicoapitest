@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace Medico_Backend.Model
 {
@@ -17,6 +17,10 @@ namespace Medico_Backend.Model
         public string? remarks { get; set; }
 
         public DateTime? expected_return_time { get; set; }
+
+        public DateTime? leave_from { get; set; }
+
+        public DateTime? leave_to { get; set; }
 
         public long? updated_by { get; set; }
 

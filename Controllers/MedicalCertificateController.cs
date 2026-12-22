@@ -55,7 +55,6 @@ namespace medico_backend.Controllers
         }
 
         [HttpPost("category/update")]
-        [HttpPut("category/update")]
         public async Task<IActionResult> UpdateCategory([FromBody] MedicalCategoryMasterModel data)
         {
             var tenant = GetTenantCode();
@@ -82,11 +81,11 @@ namespace medico_backend.Controllers
         // ═══════════════════════════════════════════════════════════════════════
 
         [HttpGet("template/get")]
-        public async Task<IActionResult> GetTemplates()
+        public async Task<IActionResult> GetTemplates([FromQuery] int? medicalcategoryid = null)
         {
             var tenant = GetTenantCode();
             if (string.IsNullOrWhiteSpace(tenant)) return MissingTenant();
-            return Ok(new { status = "Success", data = await _cls.GetTemplates(tenant) });
+            return Ok(new { status = "Success", data = await _cls.GetTemplates(tenant, medicalcategoryid) });
         }
 
         [HttpGet("template/get-by-id/{id:int}")]
@@ -99,26 +98,47 @@ namespace medico_backend.Controllers
         }
 
         [HttpPost("template/insert")]
-        public async Task<IActionResult> InsertTemplate([FromBody] MedicalTemplateMasterModel data)
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> InsertTemplate([FromForm] MedicalTemplateSaveForm form)
         {
             var tenant = GetTenantCode();
             if (string.IsNullOrWhiteSpace(tenant)) return MissingTenant();
-            var (status, id) = await _cls.InsertTemplate(data, tenant);
+            var (status, data) = await _cls.InsertTemplate(form, tenant);
             return status == "Success"
-                ? Ok(new { status = "Success", message = "Template added successfully", medicaltemplateid = id })
+                ? Ok(new { status = "Success", message = "Template added successfully", data })
                 : BadRequest(new { status = "Failed", message = status });
         }
 
         [HttpPost("template/update")]
-        [HttpPut("template/update")]
-        public async Task<IActionResult> UpdateTemplate([FromBody] MedicalTemplateMasterModel data)
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> UpdateTemplate([FromForm] MedicalTemplateSaveForm form)
         {
             var tenant = GetTenantCode();
             if (string.IsNullOrWhiteSpace(tenant)) return MissingTenant();
-            var status = await _cls.UpdateTemplate(data, tenant);
+            var (status, data) = await _cls.UpdateTemplate(form, tenant);
             return status == "Success"
-                ? Ok(new { status = "Success", message = "Template updated successfully" })
+                ? Ok(new { status = "Success", message = "Template updated successfully", data })
                 : BadRequest(new { status = "Failed", message = status });
+        }
+
+        [HttpGet("template/decode/{id:int}")]
+        public async Task<IActionResult> DecodeTemplateById(int id, [FromQuery] bool raw = false)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return MissingTenant();
+            var file = await _cls.DecodeTemplateByIdAsync(id, tenant);
+            if (file == null) return NotFound(new { status = "Failed", message = "Template PDF not found" });
+
+            if (raw)
+                return File(file.Value.Data, file.Value.ContentType, file.Value.FileName);
+
+            return Ok(new
+            {
+                status = "Success",
+                fileName = file.Value.FileName,
+                contentType = file.Value.ContentType,
+                base64 = Convert.ToBase64String(file.Value.Data)
+            });
         }
 
         [HttpGet("template/delete/{id:int}")]
@@ -140,11 +160,16 @@ namespace medico_backend.Controllers
         public async Task<IActionResult> GetCertificates(
             [FromQuery] decimal? custid = null,
             [FromQuery] Guid? op_id = null,
-            [FromQuery] Guid? ip_id = null)
+            [FromQuery] Guid? ip_id = null,
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
         {
             var tenant = GetTenantCode();
             if (string.IsNullOrWhiteSpace(tenant)) return MissingTenant();
-            return Ok(new { status = "Success", data = await _cls.GetCertificates(tenant, custid, op_id, ip_id) });
+            if (fromdate.HasValue && todate.HasValue && todate.Value.Date < fromdate.Value.Date)
+                return BadRequest(new { status = "Failed", message = "todate cannot be earlier than fromdate" });
+
+            return Ok(new { status = "Success", data = await _cls.GetCertificates(tenant, custid, op_id, ip_id, fromdate, todate) });
         }
 
         [HttpGet("get-by-id/{id:int}")]

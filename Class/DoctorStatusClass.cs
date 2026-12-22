@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -33,6 +33,8 @@ namespace Medico_Backend.Class
                         status,
                         remarks,
                         expected_return_time,
+                        leave_from,
+                        leave_to,
                         updated_by
                     )
                     VALUES
@@ -42,6 +44,8 @@ namespace Medico_Backend.Class
                         @status,
                         @remarks,
                         @expected_return_time,
+                        @leave_from,
+                        @leave_to,
                         @updated_by
                     )
                     ON CONFLICT (dcode, tenant_code)
@@ -49,6 +53,8 @@ namespace Medico_Backend.Class
                         status                = EXCLUDED.status,
                         remarks               = EXCLUDED.remarks,
                         expected_return_time  = EXCLUDED.expected_return_time,
+                        leave_from            = EXCLUDED.leave_from,
+                        leave_to              = EXCLUDED.leave_to,
                         updated_by            = EXCLUDED.updated_by,
                         updated_at            = CURRENT_TIMESTAMP";
 
@@ -78,6 +84,8 @@ namespace Medico_Backend.Class
                         status                = @status,
                         remarks               = @remarks,
                         expected_return_time  = @expected_return_time,
+                        leave_from            = @leave_from,
+                        leave_to              = @leave_to,
                         updated_by            = @updated_by
                     WHERE status_id = @status_id
                     AND tenant_code = @tenant_code";
@@ -165,6 +173,39 @@ namespace Medico_Backend.Class
             var result = await db.QueryAsync<DoctorCurrentStatusModel>(
                 sql, new { status, tenant_code });
             return result.ToList();
+        }
+
+        // ─────────────────────────────────────────
+        // CHECK IF DOCTOR IS ON LEAVE ON A GIVEN DATE (e.g. tomorrow)
+        // ─────────────────────────────────────────
+        public async Task<object> CheckLeaveByDate(long dcode, DateTime date, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(db_conn);
+            var row = await GetByDcode(dcode, tenant_code);
+
+            DateTime target = date.Date;
+            bool inLeaveRange = row != null
+                && row.leave_from.HasValue
+                && target >= row.leave_from.Value.Date
+                && target <= (row.leave_to?.Date ?? row.leave_from.Value.Date);
+
+            bool isOnLeave = inLeaveRange
+                || (row != null
+                    && target == DateTime.Today
+                    && (row.status.Equals("ON_LEAVE", StringComparison.OrdinalIgnoreCase)
+                        || row.status.Equals("LEAVE", StringComparison.OrdinalIgnoreCase)));
+
+            return new
+            {
+                dcode,
+                date = target.ToString("yyyy-MM-dd"),
+                is_on_leave = isOnLeave,
+                status = isOnLeave ? "ON_LEAVE" : row?.status,
+                current_status = row?.status,
+                leave_from = row?.leave_from,
+                leave_to = row?.leave_to,
+                remarks = row?.remarks
+            };
         }
     }
 }

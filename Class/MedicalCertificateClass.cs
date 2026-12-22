@@ -134,16 +134,21 @@ namespace medico_backend.Class
         //  2. MEDICAL TEMPLATE MASTER CRUD
         // ═══════════════════════════════════════════════════════════════════════
 
-        public async Task<List<MedicalTemplateMasterModel>> GetTemplates(string tenant_code)
+        public async Task<List<MedicalTemplateMasterModel>> GetTemplates(string tenant_code, int? medicalcategoryid = null)
         {
             using var db = GetConnection();
             var rows = await db.QueryAsync<MedicalTemplateMasterModel>(
-                @"SELECT medicaltemplateid, template_name, usercode, entereddate, ibsdate, isdeleted, tenant_code
-                  FROM medical_template_master
-                  WHERE tenant_code = @tenant_code
-                    AND COALESCE(isdeleted, false) = false
-                  ORDER BY medicaltemplateid DESC",
-                new { tenant_code });
+                @"SELECT t.medicaltemplateid, t.medicalcategoryid, c.category_name,
+                         t.template_name, t.template_path, t.usercode, t.entereddate, t.ibsdate, t.isdeleted, t.tenant_code
+                  FROM medical_template_master t
+                  LEFT JOIN medical_category_master c
+                         ON c.medicalcategoryid = t.medicalcategoryid
+                        AND c.tenant_code = t.tenant_code
+                  WHERE t.tenant_code = @tenant_code
+                    AND COALESCE(t.isdeleted, false) = false
+                    AND (@medicalcategoryid IS NULL OR t.medicalcategoryid = @medicalcategoryid)
+                  ORDER BY t.medicaltemplateid DESC",
+                new { tenant_code, medicalcategoryid });
             return rows.ToList();
         }
 
@@ -151,20 +156,29 @@ namespace medico_backend.Class
         {
             using var db = GetConnection();
             return await db.QueryFirstOrDefaultAsync<MedicalTemplateMasterModel>(
-                @"SELECT medicaltemplateid, template_name, usercode, entereddate, ibsdate, isdeleted, tenant_code
-                  FROM medical_template_master
-                  WHERE medicaltemplateid = @id
-                    AND tenant_code = @tenant_code
-                    AND COALESCE(isdeleted, false) = false",
+                @"SELECT t.medicaltemplateid, t.medicalcategoryid, c.category_name,
+                         t.template_name, t.template_path, t.usercode, t.entereddate, t.ibsdate, t.isdeleted, t.tenant_code
+                  FROM medical_template_master t
+                  LEFT JOIN medical_category_master c
+                         ON c.medicalcategoryid = t.medicalcategoryid
+                        AND c.tenant_code = t.tenant_code
+                  WHERE t.medicaltemplateid = @id
+                    AND t.tenant_code = @tenant_code
+                    AND COALESCE(t.isdeleted, false) = false",
                 new { id, tenant_code });
         }
 
-        public async Task<(string status, int? id)> InsertTemplate(MedicalTemplateMasterModel data, string tenant_code)
+        public async Task<(string status, MedicalTemplateMasterModel? data)> InsertTemplate(
+            MedicalTemplateSaveForm req, string tenant_code)
         {
-            if (string.IsNullOrWhiteSpace(data.template_name))
+            if (string.IsNullOrWhiteSpace(req.template_name))
                 return ("template_name is required", null);
 
-            string cleanName = data.template_name.Trim();
+            string? pdfErr = ValidatePdf(req.file, required: false);
+            if (pdfErr != null)
+                return (pdfErr, null);
+
+            string cleanName = req.template_name.Trim();
             using var db = GetConnection();
 
             bool exists = await db.ExecuteScalarAsync<bool>(
@@ -181,22 +195,47 @@ namespace medico_backend.Class
 
             int newId = await db.ExecuteScalarAsync<int>(
                 @"INSERT INTO medical_template_master
-                      (template_name, usercode, entereddate, ibsdate, isdeleted, tenant_code)
-                  VALUES (@template_name, @usercode, now(), now(), false, @tenant_code)
+                      (medicalcategoryid, template_name, usercode, entereddate, ibsdate, isdeleted, tenant_code)
+                  VALUES (@medicalcategoryid, @template_name, @usercode, now(), now(), false, @tenant_code)
                   RETURNING medicaltemplateid",
-                new { template_name = cleanName, data.usercode, tenant_code });
+                new { req.medicalcategoryid, template_name = cleanName, req.usercode, tenant_code });
 
-            return ("Success", newId);
+            if (req.file != null && req.file.Length > 0)
+            {
+                string prefix = $"template_{SanitizePrefixPart(cleanName)}";
+                string? minioPath = await _s3.UploadAsync(req.file, tenant_code, "medical_templates", newId, prefix);
+                if (string.IsNullOrWhiteSpace(minioPath))
+                    return ("Failed to upload template PDF to MinIO", null);
+
+                await db.ExecuteAsync(
+                    @"UPDATE medical_template_master
+                         SET template_path = @minioPath,
+                             ibsdate       = now()
+                       WHERE medicaltemplateid = @newId
+                         AND tenant_code       = @tenant_code",
+                    new { minioPath, newId, tenant_code });
+            }
+
+            return ("Success", await GetTemplateById(newId, tenant_code));
         }
 
-        public async Task<string> UpdateTemplate(MedicalTemplateMasterModel data, string tenant_code)
+        public async Task<(string status, MedicalTemplateMasterModel? data)> UpdateTemplate(
+            MedicalTemplateSaveForm req, string tenant_code)
         {
-            if (data.medicaltemplateid <= 0)
-                return "medicaltemplateid is required";
-            if (string.IsNullOrWhiteSpace(data.template_name))
-                return "template_name is required";
+            if (req.medicaltemplateid <= 0)
+                return ("medicaltemplateid is required", null);
+            if (string.IsNullOrWhiteSpace(req.template_name))
+                return ("template_name is required", null);
 
-            string cleanName = data.template_name.Trim();
+            string? pdfErr = ValidatePdf(req.file, required: false);
+            if (pdfErr != null)
+                return (pdfErr, null);
+
+            var existing = await GetTemplateById(req.medicaltemplateid, tenant_code);
+            if (existing == null)
+                return ("Template not found", null);
+
+            string cleanName = req.template_name.Trim();
             using var db = GetConnection();
 
             bool exists = await db.ExecuteScalarAsync<bool>(
@@ -207,22 +246,49 @@ namespace medico_backend.Class
                       AND medicaltemplateid <> @id
                       AND LOWER(TRIM(template_name)) = LOWER(@cleanName)
                 )",
-                new { tenant_code, id = data.medicaltemplateid, cleanName });
+                new { tenant_code, id = req.medicaltemplateid, cleanName });
 
             if (exists)
-                return "Template name already exists";
+                return ("Template name already exists", null);
+
+            string? newPath = existing.template_path;
+            if (req.file != null && req.file.Length > 0)
+            {
+                string prefix = $"template_{SanitizePrefixPart(cleanName)}";
+                newPath = await _s3.ReplaceAsync(
+                    req.file,
+                    existing.template_path,
+                    tenant_code,
+                    "medical_templates",
+                    req.medicaltemplateid,
+                    prefix);
+            }
 
             int rows = await db.ExecuteAsync(
                 @"UPDATE medical_template_master
-                     SET template_name = @template_name,
-                         usercode      = COALESCE(@usercode, usercode),
-                         ibsdate       = now()
+                     SET medicalcategoryid = COALESCE(@medicalcategoryid, medicalcategoryid),
+                         template_name     = @template_name,
+                         template_path     = @template_path,
+                         usercode          = COALESCE(@usercode, usercode),
+                         ibsdate           = now()
                    WHERE medicaltemplateid = @medicaltemplateid
                      AND tenant_code       = @tenant_code
                      AND COALESCE(isdeleted, false) = false",
-                new { data.medicaltemplateid, template_name = cleanName, data.usercode, tenant_code });
+                new { req.medicaltemplateid, req.medicalcategoryid, template_name = cleanName, template_path = newPath, req.usercode, tenant_code });
 
-            return rows > 0 ? "Success" : "Template not found";
+            return rows > 0 ? ("Success", await GetTemplateById(req.medicaltemplateid, tenant_code)) : ("Template not found", null);
+        }
+
+        public async Task<(byte[] Data, string ContentType, string FileName)?> DecodeTemplateByIdAsync(
+            int id, string tenant_code)
+        {
+            var existing = await GetTemplateById(id, tenant_code);
+            if (existing == null || string.IsNullOrWhiteSpace(existing.template_path))
+                return null;
+
+            var res = await _s3.DownloadAsync(existing.template_path);
+            if (res == null) return null;
+            return (res.Value.Data, GuessDocumentContentType(res.Value.FileName, res.Value.ContentType), res.Value.FileName);
         }
 
         public async Task<string> DeleteTemplate(int id, string tenant_code)
@@ -244,22 +310,44 @@ namespace medico_backend.Class
         //  3. MEDICAL CERTIFICATE MASTER CRUD + MINIO PDF STORAGE
         // ═══════════════════════════════════════════════════════════════════════
 
+        private static string SanitizePrefixPart(string name) =>
+            string.Join("_", name.Trim().Split(new[] { ' ', '/', '\\' }, StringSplitOptions.RemoveEmptyEntries));
+
         private static string? ValidatePdf(IFormFile? file, bool required)
         {
             if (file == null || file.Length == 0)
-                return required ? "PDF file is required" : null;
-
-            string ext = Path.GetExtension(file.FileName).ToLowerInvariant();
-            bool isPdfType = string.Equals(file.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase);
-            if (ext != ".pdf" && !isPdfType)
-                return "Only PDF files are allowed";
+                return required ? "Document file is required" : null;
 
             return null;
         }
 
-        public async Task<List<MedicalCertificateResponse>> GetCertificates(
-            string tenant_code, decimal? custid = null, Guid? op_id = null, Guid? ip_id = null)
+        private static string GuessDocumentContentType(string fileName, string fallback)
         {
+            return Path.GetExtension(fileName).ToLowerInvariant() switch
+            {
+                ".pdf"  => "application/pdf",
+                ".doc"  => "application/msword",
+                ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".xls"  => "application/vnd.ms-excel",
+                ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".csv"  => "text/csv",
+                ".txt"  => "text/plain",
+                ".rtf"  => "application/rtf",
+                _       => string.IsNullOrWhiteSpace(fallback) ? "application/octet-stream" : fallback
+            };
+        }
+
+        public async Task<List<MedicalCertificateResponse>> GetCertificates(
+            string tenant_code,
+            decimal? custid = null,
+            Guid? op_id = null,
+            Guid? ip_id = null,
+            DateTime? fromdate = null,
+            DateTime? todate = null)
+        {
+            DateTime? fromDt = fromdate?.Date;
+            DateTime? toDtExclusive = todate?.Date.AddDays(1);
+
             using var db = GetConnection();
             var rows = await db.QueryAsync<MedicalCertificateResponse>(
                 @"SELECT mc.medicalcertificateid,
@@ -288,8 +376,10 @@ namespace medico_backend.Class
                     AND (@custid IS NULL OR mc.custid = @custid)
                     AND (@op_id IS NULL OR mc.op_id = @op_id)
                     AND (@ip_id IS NULL OR mc.ip_id = @ip_id)
+                    AND (@fromDt IS NULL OR mc.entereddate >= @fromDt)
+                    AND (@toDtExclusive IS NULL OR mc.entereddate < @toDtExclusive)
                   ORDER BY mc.medicalcertificateid DESC",
-                new { tenant_code, custid, op_id, ip_id });
+                new { tenant_code, custid, op_id, ip_id, fromDt, toDtExclusive });
 
             return rows.ToList();
         }
@@ -457,7 +547,7 @@ namespace medico_backend.Class
 
             var res = await _s3.DownloadAsync(existing.medicalcertificatepath);
             if (res == null) return null;
-            return (res.Value.Data, "application/pdf", res.Value.FileName);
+            return (res.Value.Data, GuessDocumentContentType(res.Value.FileName, res.Value.ContentType), res.Value.FileName);
         }
 
         public async Task<(byte[] Data, string ContentType, string FileName)?> DecodeCertificateByPathAsync(string path)
@@ -465,7 +555,7 @@ namespace medico_backend.Class
             if (string.IsNullOrWhiteSpace(path)) return null;
             var res = await _s3.DownloadAsync(path);
             if (res == null) return null;
-            return (res.Value.Data, "application/pdf", res.Value.FileName);
+            return (res.Value.Data, GuessDocumentContentType(res.Value.FileName, res.Value.ContentType), res.Value.FileName);
         }
     }
 }
