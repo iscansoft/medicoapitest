@@ -9,6 +9,8 @@ using medico_backend.Services;
 using Medico_Backend.Class;
 using Medico_Backend.Controllers;
 using Medico_Backend.Handlers;
+using Medico_Backend.Hubs;
+using Medico_Backend.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.IdentityModel.Tokens;
@@ -61,6 +63,9 @@ builder.Services.AddControllers();
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IDashboardNotifier, DashboardNotifier>();
+builder.Services.AddHostedService<DashboardChangeWatcher>();
 builder.Services.AddOpenApi();
 builder.Services.AddScoped<RoleMasterClass>();
 builder.Services.AddScoped<RoleMasterController>();
@@ -117,7 +122,6 @@ builder.Services.AddScoped<DepartmentMasterClass>();
 builder.Services.AddScoped<DepartmentMasterController>();
 builder.Services.AddScoped<UserCollectionSummaryClass>();
 builder.Services.AddScoped<medico_backend.InventoryClass.PharmacyUserCollectionClass>();
-builder.Services.AddScoped<MedicalCertificateClass>();
 builder.Services.AddScoped<SampleMasterClass>();
 builder.Services.AddScoped<SampleMasterController>();
 builder.Services.AddScoped<TestTypeMasterClass>();
@@ -325,6 +329,9 @@ builder.Services.AddHttpClient("ReportServer", client =>
     var url = builder.Configuration.GetConnectionString("reportserver");
     client.BaseAddress = new Uri(url ?? "https://localhost:7053");
 });
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IDashboardNotifier, DashboardNotifier>();
+builder.Services.AddHostedService<DashboardChangeWatcher>();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
@@ -339,5 +346,6 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<DashboardHub>("/hubs/dashboard");
 
 app.Run();

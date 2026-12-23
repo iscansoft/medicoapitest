@@ -71,7 +71,22 @@ namespace Medico_Backend.Class
                         COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) IN ('COMPLETED', 'DONE', 'CHECKED_OUT'))::int AS completed,
                         COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) NOT IN ('COMPLETED', 'DONE', 'CHECKED_OUT', 'CANCELLED'))::int AS waiting,
                         COUNT(*) FILTER (WHERE UPPER(COALESCE(reg_type, '')) = 'WALKIN' OR COALESCE(is_direct_walkin, false) = true)::int AS walk_in,
-                        COALESCE(AVG(EXTRACT(EPOCH FROM (COALESCE(updated_at, CURRENT_TIMESTAMP) - created_at)) / 60.0), 0)::int AS avg_wait
+                        COALESCE(AVG(
+                            CASE
+                                WHEN UPPER(COALESCE(visit_status, '')) IN ('COMPLETED', 'DONE', 'CHECKED_OUT') THEN
+                                    CASE
+                                        WHEN updated_at IS NULL THEN
+                                            GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - CASE WHEN (created_at::timestamp AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP + interval '1 minute' THEN (created_at::timestamp AT TIME ZONE 'UTC') ELSE created_at END)) / 60.0)
+                                        ELSE
+                                            LEAST(
+                                                ABS(EXTRACT(EPOCH FROM (updated_at - created_at)) / 60.0),
+                                                ABS(EXTRACT(EPOCH FROM (updated_at - (created_at::timestamp AT TIME ZONE 'UTC'))) / 60.0)
+                                            )
+                                    END
+                                ELSE
+                                    GREATEST(0, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - CASE WHEN (created_at::timestamp AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP + interval '1 minute' THEN (created_at::timestamp AT TIME ZONE 'UTC') ELSE created_at END)) / 60.0)
+                            END
+                        ) FILTER (WHERE UPPER(COALESCE(visit_status, '')) <> 'CANCELLED'), 0)::int AS avg_wait
                     FROM op_registration
                     WHERE tenant_code = @tenant_code
                       AND COALESCE(isdeleted, false) = false
@@ -348,11 +363,17 @@ namespace Medico_Backend.Class
                 var wardRows = (await db.QueryAsync<dynamic>(@"
                     SELECT
                         COALESCE(wm.name, 'General') AS ward_name,
-                        COUNT(bm.bedcode)::int AS total_cnt,
-                        COUNT(bs.bedcode) FILTER (WHERE UPPER(COALESCE(bs.status, '')) = 'OCCUPIED')::int AS occ_cnt
+                        COUNT(DISTINCT bm.bedcode)::int AS total_cnt,
+                        COUNT(DISTINCT bm.bedcode) FILTER (WHERE UPPER(COALESCE(bs.status, '')) = 'OCCUPIED')::int AS occ_cnt
                     FROM public.bed_master bm
-                    LEFT JOIN public.ward_master wm ON wm.wrdcode = bm.wrdcode AND wm.tenant_code = bm.tenant_code
-                    LEFT JOIN public.bed_status bs ON bs.bedcode = bm.bedcode AND bs.tenant_code = bm.tenant_code
+                    LEFT JOIN public.ward_master wm ON wm.wrdcode = bm.wrdcode AND wm.tenant_code = bm.tenant_code AND COALESCE(wm.deleted, false) = false
+                    LEFT JOIN LATERAL (
+                        SELECT status
+                        FROM public.bed_status b2
+                        WHERE b2.bedcode = bm.bedcode AND b2.tenant_code = bm.tenant_code
+                        ORDER BY b2.created_at DESC
+                        LIMIT 1
+                    ) bs ON true
                     WHERE bm.tenant_code = @tenant_code AND COALESCE(bm.deleted, false) = false
                     GROUP BY wm.name",
                     new { tenant_code })).ToList();
@@ -577,7 +598,7 @@ namespace Medico_Backend.Class
                 }
 
                 var salesByDay = (await db.QueryAsync<(DateTime dt, decimal sales, decimal disc)>(@"
-                    SELECT DATE(COALESCE(billdate, createddate)) AS dt,
+                    SELECT DATE(COALESCE(billdate, createddate))::timestamp AS dt,
                            COALESCE(SUM(COALESCE(netamount, 0)), 0) AS sales,
                            COALESCE(SUM(ABS(COALESCE(discountamount, 0))), 0) AS disc
                     FROM public.sales_master
@@ -590,7 +611,7 @@ namespace Medico_Backend.Class
                     .ToDictionary(x => x.dt.Date, x => (x.sales, x.disc));
 
                 var purchByDay = (await db.QueryAsync<(DateTime dt, decimal purch)>(@"
-                    SELECT DATE(COALESCE(billdate, invoicedate, createddate)) AS dt,
+                    SELECT DATE(COALESCE(billdate, invoicedate, createddate))::timestamp AS dt,
                            COALESCE(SUM(COALESCE(netamount, 0)), 0) AS purch
                     FROM public.purchase_master
                     WHERE COALESCE(deleted, false) = false
