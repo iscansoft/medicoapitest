@@ -28,12 +28,63 @@ namespace Medico_Backend.Class
             _cust_conn = configuration[$"Environments:{env}:ConnectionStrings:cust_conn"] ?? configuration.GetConnectionString("cust_conn")!;
         }
 
+        private static async Task<string?> ValidateDepartmentAsync(
+            IDbConnection db, DepartmentMasterModel data, string tenant_code, long? excludeDptcode)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Department name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM department_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeDptcode IS NULL OR dptcode <> @excludeDptcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeDptcode, cleanName });
+
+            if (nameExists)
+                return $"Department name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM department_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeDptcode IS NULL OR dptcode <> @excludeDptcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { tenant_code, excludeDptcode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ───────── INSERT (tenant-wise, auto-increment key) ─────────
         public async Task<string> Insert(DepartmentMasterModel data, string tenant_code)
         {
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateDepartmentAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;           // always from header, never from body
                 data.entereddate = DateTime.UtcNow;
@@ -66,6 +117,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateDepartmentAsync(db, data, tenant_code, data.dptcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;

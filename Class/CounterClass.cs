@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -28,6 +28,92 @@ namespace Medico_Backend.Class
             return await db.ExecuteScalarAsync<decimal>(sql, new { tenant_code });
         }
 
+        private static async Task<string?> ValidateCounterAsync(
+            IDbConnection db, CounterMasterModel data, string tenant_code, decimal? excludeCntcode)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Counter name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (!data.bhcode.HasValue || data.bhcode.Value <= 0)
+                return "Branch is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            if (!string.IsNullOrWhiteSpace(data.expenselcode)
+                && decimal.TryParse(data.expenselcode.Trim(), out var expVal) && expVal < 0)
+                return "Expense code cannot be negative.";
+
+            if (!string.IsNullOrWhiteSpace(data.cashlcode)
+                && decimal.TryParse(data.cashlcode.Trim(), out var cashVal) && cashVal < 0)
+                return "Cash ledger cannot be negative.";
+
+            if ((data.patientbilllcode.HasValue && data.patientbilllcode.Value < 0)
+                || (data.referabillllcode.HasValue && data.referabillllcode.Value < 0)
+                || (data.commissionbilllcode.HasValue && data.commissionbilllcode.Value < 0))
+                return "Bill ledger cannot be negative.";
+
+            if ((data.patientsaleslcode.HasValue && data.patientsaleslcode.Value < 0)
+                || (data.referalsaleslcode.HasValue && data.referalsaleslcode.Value < 0)
+                || (data.commissionsaleslcode.HasValue && data.commissionsaleslcode.Value < 0))
+                return "Sales ledger cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            data.name = cleanName;
+
+            bool branchNameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM counter_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND bhcode = @bhcode
+                      AND (@excludeCntcode IS NULL OR cntcode <> @excludeCntcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, data.bhcode, excludeCntcode, cleanName });
+
+            if (branchNameExists)
+                return $"Counter name '{cleanName}' already exists in this branch.";
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM counter_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeCntcode IS NULL OR cntcode <> @excludeCntcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeCntcode, cleanName });
+
+            if (nameExists)
+                return $"Counter name '{cleanName}' already exists.";
+
+            if (!string.IsNullOrWhiteSpace(data.shortname))
+            {
+                string cleanShort = data.shortname.Trim();
+                data.shortname = cleanShort;
+
+                bool shortExists = await db.ExecuteScalarAsync<bool>(
+                    @"SELECT EXISTS (
+                        SELECT 1 FROM counter_master
+                        WHERE tenant_code = @tenant_code
+                          AND COALESCE(deleted, false) = false
+                          AND (@excludeCntcode IS NULL OR cntcode <> @excludeCntcode)
+                          AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                          AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                    )",
+                    new { tenant_code, excludeCntcode, cleanShort });
+
+                if (shortExists)
+                    return $"Short name '{cleanShort}' already exists.";
+            }
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -36,6 +122,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateCounterAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.cntcode = await GetNextCounterCode(tenant_code);
@@ -122,6 +212,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateCounterAsync(db, data, tenant_code, data.cntcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;

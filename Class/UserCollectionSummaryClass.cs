@@ -423,8 +423,8 @@ namespace medico_backend.Class
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS net_amount,
                        COALESCE(SUM(COALESCE(lrm.advanceamount, 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS advance_used,
                        COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
                        COUNT(*) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true))::int AS cancelled_count,
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)), 0)::float8 AS cancelled_amount,
                        COUNT(*) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL)::int AS edited_count,
@@ -439,8 +439,7 @@ namespace medico_backend.Class
                    AND (@uc  IS NULL OR COALESCE(lrm.usercode, 0) = @uc)
                  GROUP BY COALESCE(NULLIF(TRIM(lrm.cnttid), ''), ''), COALESCE(lrm.usercode, 0)
                  HAVING @cnttid IS NOT NULL
-                     OR COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc) > 0
-                     OR COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0) > 0.05";
+                     OR COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc) > 0";
 
             const string cashSql = @"
                 WITH rm_base AS (
@@ -629,7 +628,8 @@ namespace medico_backend.Class
             var tBilled = Run<ShiftBilledRow>(billedSql);
             var tCash = Run<ShiftCashRow>(cashSql);
             var tUsers = LoadUserNamesAsync(tenantCode);
-            await Task.WhenAll(tBilled, tCash, tUsers);
+            var tOldDue = LoadOldDueByDeptAsync(tenantCode, fromUtc, bhcode, cntcode, usercode);
+            await Task.WhenAll(tBilled, tCash, tUsers, tOldDue);
 
             var userNames = tUsers.Result;
             string ResolveUserName(int uc) =>
@@ -776,6 +776,10 @@ namespace medico_backend.Class
                 shifts.SelectMany(s => s.bill_details).ToList(),
                 shifts.SelectMany(s => s.cash_details).ToList());
 
+            allSummary.op_old_due = tOldDue.Result.op_old_due;
+            allSummary.ip_old_due = tOldDue.Result.ip_old_due;
+            allSummary.old_due = R(allSummary.op_old_due + allSummary.ip_old_due);
+
             return new ShiftUserCollectionSummaryResponse
             {
                 fromdate = fromdate.Date,
@@ -788,6 +792,31 @@ namespace medico_backend.Class
                 paymode_wise = allPaymodes,
                 shifts = shifts
             };
+        }
+
+        private async Task<(double op_old_due, double ip_old_due)> LoadOldDueByDeptAsync(
+            string tenantCode, DateTime fromUtc, int? bhcode, int? cntcode, int? usercode)
+        {
+            try
+            {
+                await using var db = new NpgsqlConnection(_conn);
+                var row = await db.QueryFirstOrDefaultAsync<(double op_old_due, double ip_old_due)>(@"
+                    SELECT COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NULL), 0)::float8 AS op_old_due,
+                           COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NOT NULL), 0)::float8 AS ip_old_due
+                      FROM lab_request_master lrm
+                     WHERE lrm.tenant_code = @t
+                       AND COALESCE(lrm.isdeleted, false) = false
+                       AND COALESCE(lrm.deleted, false) = false
+                       AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                       AND lrm.requestdatetime < @fromUtc
+                       AND (@bh  IS NULL OR lrm.enteredbhcode = @bh)
+                       AND (@cnt IS NULL OR lrm.cntcode = @cnt)
+                       AND (@uc  IS NULL OR COALESCE(lrm.usercode, 0) = @uc)",
+                    new { t = tenantCode, fromUtc, bh = bhcode, cnt = cntcode, uc = usercode },
+                    commandTimeout: 120);
+                return (R(row.op_old_due), R(row.ip_old_due));
+            }
+            catch { return (0, 0); }
         }
 
         private async Task<Dictionary<int, string>> LoadUserNamesAsync(string tenantCode)

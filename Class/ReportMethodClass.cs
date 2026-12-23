@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -28,6 +28,60 @@ namespace Medico_Backend.Class
             return await db.ExecuteScalarAsync<decimal>(sql, new { tenant_code });
         }
 
+        private static async Task<string?> ValidateReportMethodAsync(
+            IDbConnection db, ReportMethodModel data, string tenant_code, decimal? excludeRtmcode)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Report method name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            if (data.durationtime < 0)
+                return "Duration time cannot be negative.";
+
+            if (!string.IsNullOrWhiteSpace(data.duration)
+                && decimal.TryParse(data.duration.Trim(), out var durVal) && durVal < 0)
+                return "Duration cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM report_method
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeRtmcode IS NULL OR rtmcode <> @excludeRtmcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeRtmcode, cleanName });
+
+            if (nameExists)
+                return $"Report method name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM report_method
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeRtmcode IS NULL OR rtmcode <> @excludeRtmcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { tenant_code, excludeRtmcode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -36,6 +90,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateReportMethodAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.rtmcode = await GetNextRtmCode(tenant_code);
@@ -97,6 +155,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateReportMethodAsync(db, data, tenant_code, data.rtmcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;

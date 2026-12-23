@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -31,6 +31,13 @@ namespace Medico_Backend.Class
                 {
                     // ── test_master ──────────────────────────────────────────
                     var master = dto.TestMaster;
+                    string? validationError = await TestMasterClass.ValidateTestMasterAsync(db, master, tenant_code, null, tx);
+                    if (validationError != null)
+                    {
+                        tx.Rollback();
+                        return (validationError, null, null);
+                    }
+
                     master.tenant_code = tenant_code;
                     master.computercode = 1;
                     master.entereddate = DateTimeOffset.UtcNow;
@@ -175,6 +182,13 @@ namespace Medico_Backend.Class
                 {
                     // ── test_master ──────────────────────────────────────────
                     var master = dto.TestMaster;
+                    string? validationError = await TestMasterClass.ValidateTestMasterAsync(db, master, tenant_code, master.tcode, tx);
+                    if (validationError != null)
+                    {
+                        tx.Rollback();
+                        return validationError;
+                    }
+
                     master.tenant_code = tenant_code;
                     master.ibsdate = DateTimeOffset.UtcNow;
                     master.deleted = false;

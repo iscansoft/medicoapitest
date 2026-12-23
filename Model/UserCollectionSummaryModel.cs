@@ -41,6 +41,9 @@ namespace medico_backend.Model
         public double op_old_due_collected { get; set; }
         public double ip_old_due_collected { get; set; }
         public double old_due_collected { get; set; }
+        public double op_old_due { get; set; }
+        public double ip_old_due { get; set; }
+        public double old_due { get; set; }
         public double total_collected { get; set; }
         public double advance_deposited { get; set; }
         public double advance_refunded { get; set; }
@@ -79,6 +82,9 @@ namespace medico_backend.Model
         public double op_old_due_collected { get; set; }
         public double ip_old_due_collected { get; set; }
         public double old_due_collected { get; set; }
+        public double op_old_due { get; set; }
+        public double ip_old_due { get; set; }
+        public double old_due { get; set; }
         public double total_collected { get; set; }
         public double advance_deposited { get; set; }
         public double advance_refunded { get; set; }

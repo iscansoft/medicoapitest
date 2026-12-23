@@ -337,7 +337,7 @@ namespace medico_backend.Class
                 using var custDb = new NpgsqlConnection(_cust_conn);
                 var cm = await custDb.QueryFirstOrDefaultAsync<dynamic>(@"
                     SELECT
-                        COALESCE(NULLIF(cm.name, ''), '') AS patientname,
+                        TRIM(CONCAT_WS(' ', NULLIF(TRIM(cm.name), ''), NULLIF(TRIM(cm.initial), ''))) AS patientname,
                         COALESCE(NULLIF(cm.custcode::text, ''), NULLIF(cm.bhcustcode::text, ''), NULLIF(cm.custid::text, ''), '') AS patientid,
                         COALESCE(NULLIF(cm.gender, ''), '') AS gender,
                         COALESCE(
@@ -375,7 +375,7 @@ namespace medico_backend.Class
                 using var custDb = new NpgsqlConnection(_cust_conn);
                 string custDemoSql = @"
                     SELECT 
-                        c.name AS patientname,
+                        TRIM(CONCAT_WS(' ', NULLIF(TRIM(c.name), ''), NULLIF(TRIM(c.initial), ''))) AS patientname,
                         COALESCE(NULLIF(c.custcode::text, ''), NULLIF(c.bhcustcode::text, ''), c.custid::text) AS patientid,
                         c.gender AS gender,
                         COALESCE(NULLIF(TRIM(CONCAT(NULLIF(c.ageyears::text, ''), ' Y / ', NULLIF(c.agemonths::text, ''), ' M / ', NULLIF(c.agedays::text, ''), ' D')), 'Y /  M /  D'), '') AS age,
@@ -717,11 +717,29 @@ namespace medico_backend.Class
                 }
             }
 
+            string printPatientName = !string.IsNullOrWhiteSpace(pds.PatientName) ? pds.PatientName : pds.Master.patient_name;
+            try
+            {
+                using var custDbPrint = new NpgsqlConnection(_cust_conn);
+                string patLookup = !string.IsNullOrWhiteSpace(pds.Master.patcode) ? pds.Master.patcode : (pds.PatientId ?? "");
+                string? fullNameWithInitial = await custDbPrint.QueryFirstOrDefaultAsync<string?>(@"
+                    SELECT TRIM(CONCAT_WS(' ', NULLIF(TRIM(cm.name), ''), NULLIF(TRIM(cm.initial), '')))
+                    FROM customer_master cm
+                    WHERE (@custid > 0 AND cm.custid = @custid)
+                       OR (@patLookup <> '' AND (cm.custcode = @patLookup OR cm.bhcustcode = @patLookup OR cm.customermanualcode = @patLookup OR cm.custid::text = @patLookup))
+                    LIMIT 1", new { custid = pds.Master.custid, patLookup });
+                if (!string.IsNullOrWhiteSpace(fullNameWithInitial))
+                {
+                    printPatientName = fullNameWithInitial.Trim();
+                }
+            }
+            catch { }
+
             var payload = new
             {
                 pds_id = pds.Master.pds_id,
                 patcode = !string.IsNullOrWhiteSpace(pds.Master.patcode) ? pds.Master.patcode : pds.PatientId,
-                patient_name = !string.IsNullOrWhiteSpace(pds.PatientName) ? pds.PatientName : pds.Master.patient_name,
+                patient_name = printPatientName,
                 patient_id = !string.IsNullOrWhiteSpace(pds.PatientId) ? pds.PatientId : (!string.IsNullOrWhiteSpace(pds.Master.patcode) ? pds.Master.patcode : pds.Master.custid.ToString()),
                 gender = !string.IsNullOrWhiteSpace(pds.Gender) ? pds.Gender : pds.Master.gender,
                 age = !string.IsNullOrWhiteSpace(pds.Age) ? pds.Age : pds.Master.age,

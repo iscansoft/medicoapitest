@@ -186,12 +186,13 @@ namespace medico_backend.Class
                     SELECT 1 FROM medical_template_master
                     WHERE tenant_code = @tenant_code
                       AND COALESCE(isdeleted, false) = false
+                      AND COALESCE(medicalcategoryid, 0) = COALESCE(@medicalcategoryid, 0)
                       AND LOWER(TRIM(template_name)) = LOWER(@cleanName)
                 )",
-                new { tenant_code, cleanName });
+                new { tenant_code, req.medicalcategoryid, cleanName });
 
             if (exists)
-                return ("Template name already exists", null);
+                return ("Template name already exists in this category", null);
 
             int newId = await db.ExecuteScalarAsync<int>(
                 @"INSERT INTO medical_template_master
@@ -238,18 +239,20 @@ namespace medico_backend.Class
             string cleanName = req.template_name.Trim();
             using var db = GetConnection();
 
+            int? targetCategoryId = req.medicalcategoryid ?? existing.medicalcategoryid;
             bool exists = await db.ExecuteScalarAsync<bool>(
                 @"SELECT EXISTS (
                     SELECT 1 FROM medical_template_master
                     WHERE tenant_code = @tenant_code
                       AND COALESCE(isdeleted, false) = false
                       AND medicaltemplateid <> @id
+                      AND COALESCE(medicalcategoryid, 0) = COALESCE(@targetCategoryId, 0)
                       AND LOWER(TRIM(template_name)) = LOWER(@cleanName)
                 )",
-                new { tenant_code, id = req.medicaltemplateid, cleanName });
+                new { tenant_code, id = req.medicaltemplateid, targetCategoryId, cleanName });
 
             if (exists)
-                return ("Template name already exists", null);
+                return ("Template name already exists in this category", null);
 
             string? newPath = existing.template_path;
             if (req.file != null && req.file.Length > 0)

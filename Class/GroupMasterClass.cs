@@ -28,6 +28,53 @@ namespace Medico_Backend.Class
             return await db.ExecuteScalarAsync<decimal>(sql, new { tenant_code });
         }
 
+        private static async Task<string?> ValidateGroupAsync(
+            IDbConnection db, GroupMasterModel data, string tenant_code, decimal? excludeGcode)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Group name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order number cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM group_master
+                    WHERE (tenant_code = @tenant_code OR tenant_code IS NULL OR tenant_code = '0')
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeGcode IS NULL OR gcode <> @excludeGcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeGcode, cleanName });
+
+            if (nameExists)
+                return $"Group name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM group_master
+                    WHERE (tenant_code = @tenant_code OR tenant_code IS NULL OR tenant_code = '0')
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeGcode IS NULL OR gcode <> @excludeGcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { tenant_code, excludeGcode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -36,6 +83,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateGroupAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.entereddate = DateTime.UtcNow;
@@ -106,6 +157,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateGroupAsync(db, data, tenant_code, data.gcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;

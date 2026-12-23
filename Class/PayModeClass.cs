@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -13,6 +13,59 @@ namespace Medico_Backend.Class
         public PaymodeMasterClass(IConfiguration configuration)
         {
             db_conn = configuration.GetConnectionString("conn");
+        }
+
+        private static async Task<string?> ValidatePaymodeAsync(
+            IDbConnection db, PaymodeMasterModel data, decimal? excludePmcode, IDbTransaction? tx = null)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Payment mode name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.tenant_code))
+                return "tenant_code is required";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            if (data.durationtime < 0)
+                return "Duration time cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.paymode_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludePmcode IS NULL OR pmcode <> @excludePmcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { data.tenant_code, excludePmcode, cleanName }, tx);
+
+            if (nameExists)
+                return $"Payment mode name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.paymode_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludePmcode IS NULL OR pmcode <> @excludePmcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { data.tenant_code, excludePmcode, cleanShort }, tx);
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
         }
 
         // ─────────────────────────────────────────
@@ -30,15 +83,11 @@ namespace Medico_Backend.Class
 
             try
             {
-                if (string.IsNullOrWhiteSpace(data.name))
+                string? validationError = await ValidatePaymodeAsync(db, data, null, tx);
+                if (validationError != null)
                 {
                     tx.Rollback();
-                    return "name is required";
-                }
-                if (string.IsNullOrWhiteSpace(data.tenant_code))
-                {
-                    tx.Rollback();
-                    return "tenant_code is required";
+                    return validationError;
                 }
 
                 await db.ExecuteAsync(
@@ -81,6 +130,10 @@ namespace Medico_Backend.Class
                     return "tenant_code is required";
 
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidatePaymodeAsync(db, data, data.pmcode);
+                if (validationError != null)
+                    return validationError;
 
                 var existing = await db.QueryFirstOrDefaultAsync<PaymodeMasterModel>(
                     @"SELECT * FROM public.paymode_master

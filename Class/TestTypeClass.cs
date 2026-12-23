@@ -14,6 +14,50 @@ namespace Medico_Backend.Class
             db_conn = configuration.GetConnectionString("conn");
         }
 
+        private static async Task<string?> ValidateTestTypeAsync(
+            IDbConnection db, TestTypeMasterModel data, string tenant_code, long? excludeTtid)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Test type name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM test_type_master
+                    WHERE (tenant_code = @tenant_code OR tenant_code IS NULL OR tenant_code = '0')
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeTtid IS NULL OR ttid <> @excludeTtid)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeTtid, cleanName });
+
+            if (nameExists)
+                return $"Test type name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM test_type_master
+                    WHERE (tenant_code = @tenant_code OR tenant_code IS NULL OR tenant_code = '0')
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeTtid IS NULL OR ttid <> @excludeTtid)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { tenant_code, excludeTtid, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -22,6 +66,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateTestTypeAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.entereddate = DateTime.UtcNow;
@@ -69,6 +117,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateTestTypeAsync(db, data, tenant_code, data.ttid);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;

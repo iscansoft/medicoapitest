@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -15,6 +15,59 @@ namespace Medico_Backend.Class
             db_conn = configuration.GetConnectionString("conn")!;
         }
 
+        internal static async Task<string?> ValidateTestMasterAsync(
+            IDbConnection db, TestMasterModel data, string tenant_code, long? excludeTcode, IDbTransaction? tx = null)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Test name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.ttid <= 0)
+                return "Test type is required.";
+
+            if (data.orderno < 0)
+                return "Order number cannot be negative.";
+
+            if (data.amount < 0)
+                return "Amount cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM test_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeTcode IS NULL OR tcode <> @excludeTcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeTcode, cleanName }, tx);
+
+            if (nameExists)
+                return $"Test name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM test_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeTcode IS NULL OR tcode <> @excludeTcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { tenant_code, excludeTcode, cleanShort }, tx);
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -23,6 +76,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateTestMasterAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return (validationError, null);
 
                 data.tenant_code = tenant_code;
                 data.entereddate = DateTimeOffset.UtcNow;
@@ -46,6 +103,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateTestMasterAsync(db, data, tenant_code, data.tcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTimeOffset.UtcNow;

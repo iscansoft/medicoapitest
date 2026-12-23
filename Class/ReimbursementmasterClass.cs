@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -28,6 +28,78 @@ namespace Medico_Backend.Class
             return await db.ExecuteScalarAsync<decimal>(sql, new { tenant_code });
         }
 
+        private static bool IsDigitsOnly(string value) =>
+            value.Trim().All(char.IsDigit);
+
+        private static async Task<string?> ValidateReimbursementAsync(
+            IDbConnection db, ReimbursementCompanyMasterModel data, string tenant_code, decimal? excludeRicode)
+        {
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.areacode.HasValue && data.areacode.Value < 0)
+                return "Area code cannot be negative.";
+
+            if (!string.IsNullOrWhiteSpace(data.lcode)
+                && decimal.TryParse(data.lcode.Trim(), out var lcodeVal) && lcodeVal < 0)
+                return "Location code cannot be negative.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            if (data.ftcode < 0)
+                return "Fee type code cannot be negative.";
+
+            if (!string.IsNullOrWhiteSpace(data.mobile) && !IsDigitsOnly(data.mobile))
+                return "Mobile number must contain only digits.";
+
+            if (!string.IsNullOrWhiteSpace(data.phone) && !IsDigitsOnly(data.phone))
+                return "Phone number must contain only digits.";
+
+            if (!string.IsNullOrWhiteSpace(data.fax) && !IsDigitsOnly(data.fax))
+                return "Fax number must contain only digits.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+            data.mobile = data.mobile?.Trim();
+            data.phone = data.phone?.Trim();
+            data.fax = data.fax?.Trim();
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM reimbursement_company_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeRicode IS NULL OR ricode <> @excludeRicode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeRicode, cleanName });
+
+            if (nameExists)
+                return $"Reimbursement name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM reimbursement_company_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeRicode IS NULL OR ricode <> @excludeRicode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { tenant_code, excludeRicode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -36,6 +108,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateReimbursementAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ricode = await GetNextRiCode(tenant_code);
@@ -80,6 +156,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateReimbursementAsync(db, data, tenant_code, data.ricode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;
