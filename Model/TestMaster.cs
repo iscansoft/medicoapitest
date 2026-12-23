@@ -18,7 +18,7 @@ namespace Medico_Backend.Model
         public string name { get; set; } = string.Empty;
         public string shortname { get; set; } = string.Empty;
         public string qty { get; set; } = string.Empty;
-        public double amount { get; set; }
+        public double? amount { get; set; }
 
         // Replaces: textcontent, culturereport, Routine, outlab
         public int ttid { get; set; }

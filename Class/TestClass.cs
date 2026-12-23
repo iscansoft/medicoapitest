@@ -30,7 +30,10 @@ namespace Medico_Backend.Class
             if (data.orderno < 0)
                 return "Order number cannot be negative.";
 
-            if (data.amount < 0)
+            if (!data.amount.HasValue)
+                return "Amount is required.";
+
+            if (data.amount.Value < 0)
                 return "Amount cannot be negative.";
 
             string cleanName = data.name.Trim();

@@ -96,7 +96,6 @@ namespace Medico_Backend.Class
                     return validationError;
 
                 data.tenant_code = tenant_code;
-                data.rtmcode = await GetNextRtmCode(tenant_code);
                 data.entereddate = DateTime.UtcNow;
                 data.ibsdate = DateTime.UtcNow;
                 data.deleted = false;
@@ -104,7 +103,6 @@ namespace Medico_Backend.Class
                 string sql = @"
                     INSERT INTO report_method
                     (
-                        rtmcode,
                         tenant_code,
                         orderno,
                         shortname,
@@ -121,7 +119,6 @@ namespace Medico_Backend.Class
                     )
                     VALUES
                     (
-                        @rtmcode,
                         @tenant_code,
                         @orderno,
                         @shortname,
@@ -135,9 +132,10 @@ namespace Medico_Backend.Class
                         @computercode,
                         @entereddate,
                         @ibsdate
-                    )";
+                    )
+                    RETURNING rtmcode";
 
-                await db.ExecuteAsync(sql, data);
+                data.rtmcode = await db.ExecuteScalarAsync<decimal>(sql, data);
 
                 return "Success";
             }

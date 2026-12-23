@@ -23,6 +23,9 @@ namespace Medico_Backend.Class
             if (string.IsNullOrWhiteSpace(data.shortname))
                 return "Short name is required.";
 
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
             string cleanName = data.name.Trim();
             string cleanShort = data.shortname.Trim();
             data.name = cleanName;
