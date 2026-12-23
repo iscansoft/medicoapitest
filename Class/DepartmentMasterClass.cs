@@ -29,7 +29,7 @@ namespace Medico_Backend.Class
         }
 
         private static async Task<string?> ValidateDepartmentAsync(
-            IDbConnection db, DepartmentMasterModel data, string tenant_code, long? excludeDptcode)
+            IDbConnection db, DepartmentMasterModel data, string tenant_code, decimal? excludeDptcode)
         {
             if (string.IsNullOrWhiteSpace(data.name))
                 return "Department name is required.";

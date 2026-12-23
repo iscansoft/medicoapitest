@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Medico_Backend.Model;
 using Npgsql;
@@ -60,6 +60,57 @@ namespace Medico_Backend.Class
                 sql, new { mccode, tenant_code });
         }
 
+        // ─── Validate ─────────────────────────────────────────────────
+        private static async Task<string?> ValidateMachineAsync(IDbConnection db, MachineMasterModel? data, string tenant_code, int? excludeMccode)
+        {
+            if (data == null)
+                return "Invalid request data.";
+
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Machine name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+
+            var duplicateName = await db.QueryFirstOrDefaultAsync<int?>(@"
+                SELECT mccode
+                FROM machine_master
+                WHERE tenant_code = @tenant_code
+                  AND COALESCE(deleted, false) = false
+                  AND (@excludeMccode IS NULL OR mccode <> @excludeMccode)
+                  AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                LIMIT 1;",
+                new { tenant_code, excludeMccode, cleanName });
+
+            if (duplicateName.HasValue)
+                return $"Machine name '{cleanName}' already exists.";
+
+            var duplicateShort = await db.QueryFirstOrDefaultAsync<int?>(@"
+                SELECT mccode
+                FROM machine_master
+                WHERE tenant_code = @tenant_code
+                  AND COALESCE(deleted, false) = false
+                  AND (@excludeMccode IS NULL OR mccode <> @excludeMccode)
+                  AND shortname IS NOT NULL
+                  AND TRIM(shortname) <> ''
+                  AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                LIMIT 1;",
+                new { tenant_code, excludeMccode, cleanShort });
+
+            if (duplicateShort.HasValue)
+                return $"Short name '{cleanShort}' already exists.";
+
+            data.name = cleanName;
+            data.shortname = cleanShort;
+            return null;
+        }
+
         // ─── Insert ───────────────────────────────────────────────────
 
         public async Task<string> Insert(MachineMasterModel data)
@@ -67,6 +118,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = Connection();
+
+                var validationError = await ValidateMachineAsync(db, data, data?.tenant_code ?? "", null);
+                if (validationError != null)
+                    return validationError;
 
                 data.mccode = await GetNextMccode(data.tenant_code!);
                 data.entereddate = DateTime.UtcNow;
@@ -89,6 +144,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = Connection();
+
+                var validationError = await ValidateMachineAsync(db, data, data?.tenant_code ?? "", data?.mccode);
+                if (validationError != null)
+                    return validationError;
 
                 data.ibsdate = DateTime.UtcNow;
 
