@@ -25,7 +25,7 @@ var env = builder.Configuration["Environment"] ?? "live";
 var envConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:conn"];
 var envInventoryConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:inventory_conn"];
 var envReportServer = builder.Configuration[$"Environments:{env}:ConnectionStrings:reportserver"];
-
+var inventory=builder.Configuration[$"Environments:{env}:ConnectionStrings:inventory_conn"];
 if (!string.IsNullOrWhiteSpace(envConn))
 {
     builder.Configuration["ConnectionStrings:conn"] = envConn;
@@ -37,6 +37,10 @@ if (!string.IsNullOrWhiteSpace(envInventoryConn))
 if (!string.IsNullOrWhiteSpace(envReportServer))
 {
     builder.Configuration["ConnectionStrings:reportserver"] = envReportServer;
+}
+if(!string.IsNullOrWhiteSpace(inventory))
+{
+    builder.Configuration["ConnectionStrings:inventory_conn"] = inventory;
 }
 SqlMapper.AddTypeHandler(typeof(TimeOnly), new TimeOnlyTypeHandler());
 SqlMapper.AddTypeHandler(typeof(TimeOnly?), new NullableTimeOnlyTypeHandler());
