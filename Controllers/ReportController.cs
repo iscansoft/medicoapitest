@@ -1466,5 +1466,83 @@ namespace medico_backend.Controllers
                 return BadRequest(new { Status = "Failed", Message = ex.Message });
             }
         }
+
+        [HttpGet("getstockexpiryreport")]
+        public async Task<IActionResult> GetStockExpiryReport(
+            [FromQuery] string? status = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] long? categorycode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetStockExpiryDataAsync(T, status, warehousecode, itemcode, categorycode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.StockExpiryReportPDF(T, status, warehousecode, itemcode, categorycode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Stock Expiry Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"StockExpiry_{DateTime.Today:yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getstockmovementclassificationreport")]
+        public async Task<IActionResult> GetStockMovementClassificationReport(
+            [FromQuery] string? classification = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] long? categorycode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetStockMovementClassificationDataAsync(T, classification, warehousecode, categorycode, itemcode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.StockMovementClassificationReportPDF(T, classification, warehousecode, categorycode, itemcode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Stock Movement Classification Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"StockMovementClassification_{DateTime.Today:yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
     }
 }

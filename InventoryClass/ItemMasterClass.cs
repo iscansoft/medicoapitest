@@ -1395,11 +1395,15 @@ namespace medico_backend.InventoryClass
             }
         }
 
-        public async Task<IEnumerable<stock_master>> GetAllStocks(string tenantcode)
+        public async Task<IEnumerable<stock_master>> GetAllStocks(
+            string tenantcode,
+            bool? isexpiry = null,
+            bool? instock = null,
+            long? warehousecode = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
-            return await db.QueryAsync<stock_master>(@"
+            var sql = new System.Text.StringBuilder(@"
         SELECT 
             stockcode,
             itemcode,
@@ -1431,9 +1435,22 @@ namespace medico_backend.InventoryClass
             companycode
         FROM public.stock_master
         WHERE deleted = false
-          AND tenantcode = @tenantcode
-        ORDER BY stockcode DESC;",
-                new { tenantcode });
+          AND tenantcode = @tenantcode");
+
+            if (isexpiry == false)
+                sql.Append(" AND (expirydate IS NULL OR expirydate::date >= CURRENT_DATE)");
+
+            if (instock == true)
+                sql.Append(" AND COALESCE(closingstock, 0) > 0");
+
+            if (warehousecode.HasValue)
+                sql.Append(" AND warehousecode = @warehousecode");
+
+            sql.Append(" ORDER BY stockcode DESC;");
+
+            return await db.QueryAsync<stock_master>(
+                sql.ToString(),
+                new { tenantcode, warehousecode });
         }
 
         public async Task<stock_master?> GetStockByCode(long stockcode, string tenantcode)

@@ -401,14 +401,17 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getallstocks")]
-        public async Task<IActionResult> GetAllStocks()
+        public async Task<IActionResult> GetAllStocks(
+            [FromQuery] bool? isexpiry = null,
+            [FromQuery] bool? instock = null,
+            [FromQuery] long? warehousecode = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllStocks(tenantcode);
+                var result = await itemclass.GetAllStocks(tenantcode, isexpiry, instock, warehousecode);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)

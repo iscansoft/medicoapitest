@@ -33,13 +33,33 @@ namespace medico_backend.Class
             {
                 using IDbConnection db = new NpgsqlConnection(_db_conn);
 
+                if (f == null) return "Invalid request data";
+
                 f.data_type = (f.data_type ?? "").Trim().ToUpper();
 
                 if (string.IsNullOrWhiteSpace(f.field_name)) return "field_name is required";
+                if (string.IsNullOrWhiteSpace(f.data_type)) return "data_type is required";
                 if (!AllowedTypes.Contains(f.data_type))
                     return "Invalid data_type. Allowed: " + string.Join(", ", AllowedTypes);
+                if (f.display_order < 0)
+                    return "display_order cannot be negative";
                 if (f.normal_min.HasValue && f.normal_max.HasValue && f.normal_min > f.normal_max)
                     return "normal_min cannot be greater than normal_max";
+
+                string cleanFieldName = f.field_name.Trim();
+                int? excludeFieldId = f.field_id > 0 ? f.field_id : null;
+                bool nameExists = await db.ExecuteScalarAsync<bool>(@"
+                    SELECT EXISTS (
+                        SELECT 1 FROM vitals_field_master
+                        WHERE tenant_code = @tenant_code
+                          AND COALESCE(isdeleted, false) = false
+                          AND (@excludeFieldId IS NULL OR field_id <> @excludeFieldId)
+                          AND LOWER(TRIM(field_name)) = LOWER(@cleanFieldName)
+                    )",
+                    new { tenant_code, excludeFieldId, cleanFieldName });
+
+                if (nameExists)
+                    return $"field_name '{cleanFieldName}' already exists";
 
                 // ── UPDATE ──
                 if (f.field_id > 0)

@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -29,6 +29,59 @@ namespace Medico_Backend.Class
         }
 
         // ─────────────────────────────────────────
+        // VALIDATE
+        // ─────────────────────────────────────────
+        private static async Task<string?> ValidateDoctorSpecialtyAsync(
+            IDbConnection db, DoctorSpecialtyMasterModel? data, string tenant_code, int? excludeSpcode)
+        {
+            if (data == null)
+                return "Invalid request data.";
+
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Doctor specialty name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(@"
+                SELECT EXISTS (
+                    SELECT 1 FROM doctor_specialty_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeSpcode IS NULL OR spcode <> @excludeSpcode)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeSpcode, cleanName });
+
+            if (nameExists)
+                return $"Doctor specialty name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(@"
+                SELECT EXISTS (
+                    SELECT 1 FROM doctor_specialty_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeSpcode IS NULL OR spcode <> @excludeSpcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { tenant_code, excludeSpcode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
+        // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
         public async Task<string> Insert(DoctorSpecialtyMasterModel data, string tenant_code)
@@ -36,6 +89,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateDoctorSpecialtyAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.spcode = await GetNextSpCode(tenant_code);
@@ -90,6 +147,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateDoctorSpecialtyAsync(db, data, tenant_code, data?.spcode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;

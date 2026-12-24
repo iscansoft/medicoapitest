@@ -578,4 +578,78 @@ namespace medico_backend.Model
         public decimal total_net_amount { get; set; }
         public decimal total_refund_amount { get; set; }
     }
+
+    public class StockExpiryRowDto
+    {
+        public long stockcode { get; set; }
+        public long warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public string uomname { get; set; } = string.Empty;
+        public string batchno { get; set; } = string.Empty;
+        public DateTime expirydate { get; set; }
+        public decimal closingstock { get; set; }
+        public decimal unitcost { get; set; }
+        public decimal mrpunit { get; set; }
+        public decimal cost_value { get; set; }
+        public decimal mrp_value { get; set; }
+        public int days_left { get; set; }
+        public string status { get; set; } = string.Empty;
+        public string supplier_name { get; set; } = string.Empty;
+        public string invoice_no { get; set; } = string.Empty;
+    }
+
+    public class StockExpiryReportResponse
+    {
+        public DateTime as_of_date { get; set; }
+        public string status_filter { get; set; } = "ALL";
+        public List<StockExpiryRowDto> rows { get; set; } = new();
+        public int total_count { get; set; }
+        public decimal total_closing_qty { get; set; }
+        public decimal total_cost_value { get; set; }
+        public decimal total_mrp_value { get; set; }
+        public int expired_count { get; set; }
+        public int critical_count { get; set; }
+        public int high_risk_count { get; set; }
+        public int warning_count { get; set; }
+        public int upcoming_count { get; set; }
+        public int good_count { get; set; }
+    }
+
+    public class StockMovementRowDto
+    {
+        public long stockcode { get; set; }
+        public long itemcode { get; set; }
+        public string sku_code { get; set; } = string.Empty;
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public long warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+        public string batchno { get; set; } = string.Empty;
+        public DateTime? expirydate { get; set; }
+        public decimal openingstock { get; set; }
+        public decimal qty_sold_period { get; set; }
+        public decimal closingstock { get; set; }
+        public decimal unitcost { get; set; }
+        public decimal stock_value { get; set; }
+        public DateTime? last_sale_date { get; set; }
+        public int? days_since_last_sale { get; set; }
+        public string fsn_class { get; set; } = string.Empty;
+    }
+
+    public class StockMovementReportResponse
+    {
+        public DateTime as_of_date { get; set; }
+        public string classification_filter { get; set; } = "ALL";
+        public List<StockMovementRowDto> rows { get; set; } = new();
+        public int total_count { get; set; }
+        public decimal total_closing_qty { get; set; }
+        public decimal total_qty_sold_period { get; set; }
+        public decimal total_stock_value { get; set; }
+        public int fast_moving_count { get; set; }
+        public int slow_moving_count { get; set; }
+        public int non_moving_count { get; set; }
+    }
 }

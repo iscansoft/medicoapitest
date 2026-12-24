@@ -370,6 +370,14 @@ namespace medico_backend.Class
                 "o.tenant_code = @tenant_code"
             };
 
+            if (!from_date.HasValue && !to_date.HasValue)
+            {
+                var today = DateOnly.FromDateTime(
+                    TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+                from_date = today;
+                to_date = today;
+            }
+
             if (dcode.HasValue)
                 where.Add("o.dcode = @dcode");
 

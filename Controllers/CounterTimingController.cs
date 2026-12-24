@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Medico_Backend.Class;
 using Medico_Backend.Model;
 
@@ -21,13 +21,21 @@ namespace Medico_Backend.Controllers
         }
 
         [HttpGet("get")]
-        public async Task<IActionResult> Get()
+        public async Task<IActionResult> Get(
+            [FromQuery] DateTime? from_date = null,
+            [FromQuery] DateTime? to_date = null,
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] DateTime? date = null)
         {
             var tenant_code = GetTenantCode();
             if (string.IsNullOrEmpty(tenant_code))
                 return BadRequest("tenant_code header is required");
 
-            var data = await cls.Get(tenant_code);
+            var effectiveFrom = from_date ?? fromdate ?? date;
+            var effectiveTo = to_date ?? todate ?? date;
+
+            var data = await cls.Get(tenant_code, effectiveFrom, effectiveTo);
             return Ok(data);
         }
 
