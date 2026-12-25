@@ -1577,4 +1577,34 @@ namespace medico_backend.Model
         public double upi_amount { get; set; }
         public int count { get; set; }
     }
+
+    public class PatientBillSummaryDto
+    {
+        public string requestguid { get; set; } = string.Empty;
+        public string bill_no { get; set; } = string.Empty;
+        public DateTime? bill_date { get; set; }
+        public string? op_id { get; set; }
+        public string? ip_id { get; set; }
+        public decimal gross_amount { get; set; }
+        public decimal bill_amount { get; set; }
+        public decimal paid_amount { get; set; }
+        public List<PatientBillItemDto> items { get; set; } = new();
+    }
+
+    public class PatientBillItemDto
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string requestguid { get; set; } = string.Empty;
+        public string requestdetailsid { get; set; } = string.Empty;
+        public long? tcode { get; set; }
+        public string? charge_type { get; set; }
+        public string item_name { get; set; } = string.Empty;
+        public decimal qty { get; set; }
+        public decimal unit_rate { get; set; }
+        public decimal amount { get; set; }
+        public decimal discount { get; set; }
+        public decimal final_amount { get; set; }
+        public decimal gst_per { get; set; }
+        public decimal gst_amount { get; set; }
+    }
 }

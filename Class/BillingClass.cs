@@ -6304,5 +6304,67 @@ namespace medico_backend.Class
                 return new HmsDoctorCashAdviceSummary();
             }
         }
+
+        public async Task<List<PatientBillSummaryDto>> GetPatientBillsByCustId(decimal custid, string tenantCode)
+        {
+            using var db = GetConnection();
+
+            var masters = (await db.QueryAsync<PatientBillSummaryDto>(@"
+                SELECT
+                    lrm.requestguid,
+                    COALESCE(NULLIF(TRIM(lrm.requestsno::text), ''), '') AS bill_no,
+                    lrm.requestdatetime AS bill_date,
+                    lrm.opvisitid AS op_id,
+                    lrm.ip_id::text AS ip_id,
+                    COALESCE(lrm.requestamount, 0)::numeric AS gross_amount,
+                    COALESCE(lrm.totalamount, 0)::numeric AS bill_amount,
+                    COALESCE(lrm.paidamount, 0)::numeric AS paid_amount
+                FROM lab_request_master lrm
+                WHERE lrm.custid = @custid
+                  AND lrm.tenant_code = @tenantCode
+                  AND COALESCE(lrm.isdeleted, false) = false
+                  AND COALESCE(lrm.deleted, false) = false
+                ORDER BY lrm.requestdatetime DESC",
+                new { custid, tenantCode })).ToList();
+
+            if (masters.Count == 0)
+                return masters;
+
+            var guids = masters.Select(m => m.requestguid).Distinct().ToArray();
+
+            var details = (await db.QueryAsync<PatientBillItemDto>(@"
+                SELECT
+                    lrd.requestguid,
+                    lrd.requestdetailsid,
+                    lrd.tcode,
+                    lrd.chargetype AS charge_type,
+                    COALESCE(NULLIF(TRIM(lrd.item_name), ''), tm.name, '') AS item_name,
+                    COALESCE(lrd.qty, 1)::numeric AS qty,
+                    COALESCE(lrd.testrate, 0)::numeric AS unit_rate,
+                    COALESCE(lrd.testamount, 0)::numeric AS amount,
+                    COALESCE(lrd.discount, 0)::numeric AS discount,
+                    COALESCE(lrd.newamount, lrd.testamount, 0)::numeric AS final_amount,
+                    COALESCE(lrd.gstper, 0)::numeric AS gst_per,
+                    COALESCE(lrd.gstamount, 0)::numeric AS gst_amount
+                FROM lab_request_details lrd
+                LEFT JOIN test_master tm ON tm.tcode = lrd.tcode
+                WHERE lrd.requestguid = ANY(@guids)
+                  AND lrd.tenant_code = @tenantCode
+                  AND COALESCE(lrd.isdeleted, false) = false
+                ORDER BY lrd.testsno ASC",
+                new { guids, tenantCode })).ToList();
+
+            var byGuid = details
+                .GroupBy(x => x.requestguid)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            foreach (var m in masters)
+            {
+                if (byGuid.TryGetValue(m.requestguid, out var items))
+                    m.items = items;
+            }
+
+            return masters;
+        }
     }
 }

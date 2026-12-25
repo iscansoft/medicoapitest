@@ -478,12 +478,40 @@ namespace medico_backend.Controllers
             [FromQuery] long? itemcode,
             [FromQuery] string? search,
             [FromQuery] long? categorycode = null,
-            [FromQuery] bool? categorywise = null)
+            [FromQuery] bool? categorywise = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int pagesize = 100,
+            [FromQuery] string? format = "base64")
         {
             if (string.IsNullOrWhiteSpace(T))
                 return BadRequest(new { success = false, message = "tenant_code header required" });
 
-            var res = await _reportClass.StockReportPDF(T, warehousecode, date, fromdate, todate, itemcode, search, categorycode, categorywise);
+            if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                var paged = await _reportClass.GetStockReportPagedDataAsync(T, warehousecode, date, fromdate, todate, itemcode, search, categorycode, categorywise, page, pagesize);
+                return Ok(new
+                {
+                    Status = "Success",
+                    page = paged.Page,
+                    pagesize = paged.PageSize,
+                    totalCount = paged.TotalCount,
+                    totalPages = paged.TotalPages,
+                    items = paged.Items
+                });
+            }
+
+            bool isStream = string.Equals(format, "stream", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase);
+
+            var res = await _reportClass.StockReportPDF(T, warehousecode, date, fromdate, todate, itemcode, search, categorycode, categorywise, page, pagesize, allPages: isStream);
+            if (isStream && !string.IsNullOrWhiteSpace(res))
+            {
+                var clean = res.Trim('"', ' ', '\r', '\n');
+                var bytes = Convert.FromBase64String(clean);
+                var stream = new MemoryStream(bytes);
+                return File(stream, "application/pdf", $"StockReport_{DateTime.Today:yyyyMMdd}.pdf");
+            }
             return Ok(res);
         }
 
