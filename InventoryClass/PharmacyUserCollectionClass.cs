@@ -189,7 +189,7 @@ namespace medico_backend.InventoryClass
                        {smTxTimeSelect} AS tx_time,
                        COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH') AS raw_paymode,
                        COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount, 0)))::float8 AS gross_amount,
-                       ABS(COALESCE(sm.discountamount, 0))::float8 AS discount_amount,
+                       (ABS(COALESCE(sm.discountamount, 0)) + COALESCE(sdisc.item_discount, 0))::float8 AS discount_amount,
                        COALESCE(sm.roundoff, 0)::float8 AS roundoff,
                        COALESCE(sm.netamount, 0)::float8 AS net_amount,
                        ({paidExpr})::float8 AS paid_amount,
@@ -202,6 +202,12 @@ namespace medico_backend.InventoryClass
                        COALESCE(sm.pmc3_amount, 0)::float8 AS pmc3_amt
                   FROM public.sales_master sm
                   {futureDueJoin}
+                  LEFT JOIN (
+                      SELECT sd.salescode, COALESCE(SUM(ABS(COALESCE(sd.discountamount, 0))), 0) AS item_discount
+                        FROM public.sales_detail sd
+                       WHERE sd.tenantcode = @t
+                       GROUP BY sd.salescode
+                  ) sdisc ON sdisc.salescode = sm.salescode
                  WHERE COALESCE(sm.deleted, false) = false
                    AND sm.tenantcode = @t
                    AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal

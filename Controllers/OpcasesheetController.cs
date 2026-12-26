@@ -515,5 +515,24 @@ namespace medico_backend.Controllers
             var result = await cls.GetVisitBillingStatus(op_id, ip_id, status, tenant);
             return Ok(result);
         }
+
+        // GET api/CaseSheet/clinical-summary?op_id=...&ip_id=...&sheet_id=...
+        [HttpGet("clinical-summary")]
+        public async Task<IActionResult> GetClinicalSummary(
+            [FromQuery] string? op_id = null,
+            [FromQuery] string? ip_id = null,
+            [FromQuery] string? sheet_id = null)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            if (string.IsNullOrWhiteSpace(op_id) && string.IsNullOrWhiteSpace(ip_id) && string.IsNullOrWhiteSpace(sheet_id))
+                return BadRequest("op_id, ip_id, or sheet_id is required");
+
+            var data = await cls.GetClinicalSummary(op_id, ip_id, sheet_id, tenant);
+            if (data == null)
+                return NotFound("No case sheet found for this visit");
+
+            return Ok(data);
+        }
     }
 }

@@ -2477,5 +2477,120 @@ ORDER BY im.created_at DESC;";
             };
         }
 
+        public async Task<CaseSheetClinicalSummaryViewModel?> GetClinicalSummary(
+            string? op_id, string? ip_id, string? sheet_id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            bool hasSheet = !string.IsNullOrWhiteSpace(sheet_id);
+            bool hasOp = !string.IsNullOrWhiteSpace(op_id);
+            bool hasIp = !string.IsNullOrWhiteSpace(ip_id);
+
+            if (!hasSheet && !hasOp && !hasIp)
+                return null;
+
+            var sheet = await db.QueryFirstOrDefaultAsync<OpCaseSheetModel>(@"
+                SELECT sheet_id, op_id, ip_id, custid, dcode,
+                       visit_date::timestamp AS visit_date,
+                       advise,
+                       followup_date::timestamp AS followup_date,
+                       followup_notes,
+                       sheet_status
+                FROM   op_case_sheet
+                WHERE  (
+                           (@sheet_id IS NOT NULL AND sheet_id = CAST(@sheet_id AS uuid))
+                        OR (@sheet_id IS NULL AND @op_id IS NOT NULL AND op_id = CAST(@op_id AS uuid))
+                        OR (@sheet_id IS NULL AND @ip_id IS NOT NULL AND ip_id = CAST(@ip_id AS uuid))
+                       )
+                  AND  tenant_code = @tenant_code
+                  AND  isdeleted   = false
+                ORDER BY created_at DESC
+                LIMIT 1",
+                new
+                {
+                    sheet_id = hasSheet ? sheet_id!.Trim() : null,
+                    op_id = hasOp ? op_id!.Trim() : null,
+                    ip_id = hasIp ? ip_id!.Trim() : null,
+                    tenant_code
+                });
+
+            if (sheet == null) return null;
+
+            var diagnosisList = (await db.QueryAsync<OpCaseSheetDiagnosisModel>(@"
+                SELECT diag_id, sheet_id, op_id, ip_id, custid, dcode,
+                       visit_date::timestamp AS visit_date,
+                       sno, icd_code, icd_description, diagnosis_text,
+                       diagnosis_type, condition_type, severity, status,
+                       tenant_code, isdeleted, created_at
+                FROM   op_case_sheet_diagnosis
+                WHERE  sheet_id  = @sheet_id
+                  AND  isdeleted = false
+                ORDER BY sno",
+                new { sheet_id = sheet.sheet_id })).ToList();
+
+            var prescriptionList = await GetPrescriptionList(
+                sheet.op_id?.ToString(), sheet.ip_id?.ToString(), tenant_code);
+
+            var vm = new CaseSheetClinicalSummaryViewModel
+            {
+                sheet_id = sheet.sheet_id.ToString(),
+                op_id = sheet.op_id?.ToString(),
+                ip_id = sheet.ip_id?.ToString(),
+                custid = sheet.custid,
+                dcode = sheet.dcode,
+                visit_date = sheet.visit_date,
+                sheet_status = sheet.sheet_status,
+                advise = sheet.advise,
+                followup_date = sheet.followup_date,
+                followup_notes = sheet.followup_notes,
+                diagnosis_list = diagnosisList,
+                prescription_list = prescriptionList
+            };
+
+            if (sheet.custid > 0 && !string.IsNullOrWhiteSpace(_cust_conn))
+            {
+                using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+                var cust = await custDb.QueryFirstOrDefaultAsync<dynamic>(@"
+                    SELECT
+                        c.initial,
+                        TRIM(CONCAT_WS(' ', NULLIF(TRIM(c.initial), ''), NULLIF(TRIM(c.name), ''))) AS patient_name,
+                        c.gender,
+                        c.ageyears,
+                        c.agemonths,
+                        c.agedays,
+                        c.dateofbirth,
+                        c.mobile,
+                        crm.custcode
+                    FROM customer_master c
+                    LEFT JOIN LATERAL (
+                        SELECT r.custcode
+                        FROM customer_registration_master r
+                        WHERE r.custid = c.custid
+                          AND r.tenant_code = @tenant_code
+                        ORDER BY r.regid
+                        LIMIT 1
+                    ) crm ON true
+                    WHERE c.custid = @custid
+                      AND COALESCE(c.deleted, false) = false
+                    LIMIT 1;",
+                    new { custid = (long)sheet.custid, tenant_code });
+
+                if (cust != null)
+                {
+                    vm.initial = (string?)cust.initial;
+                    vm.patient_name = (string?)cust.patient_name;
+                    vm.gender = (string?)cust.gender;
+                    vm.ageyears = (int?)cust.ageyears;
+                    vm.agemonths = (int?)cust.agemonths;
+                    vm.agedays = (int?)cust.agedays;
+                    vm.dateofbirth = (DateTime?)cust.dateofbirth;
+                    vm.mobile = (string?)cust.mobile;
+                    vm.custcode = (string?)cust.custcode;
+                }
+            }
+
+            return vm;
+        }
+
     }
 }

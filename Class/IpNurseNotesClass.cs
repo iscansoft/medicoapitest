@@ -1541,5 +1541,431 @@ namespace medico_backend.Class
 
             return $"Success|Authorized:{authorizedRows}" + pharmacyTag;
         }
+
+        // ═════════════════════════════════════════════════════════
+        // DRUG ALLERGY & CURRENT MEDICATION
+        // ═════════════════════════════════════════════════════════
+        public async Task<string> SaveDrugAllergy(
+            NurseDrugAllergyModel.AddDrugAllergyRequest req, string tenant_code)
+        {
+            using var db = new NpgsqlConnection(_db_conn);
+            await db.OpenAsync();
+
+            if (!await IpExists(db, req.ip_id, tenant_code))
+                return "IP Registration not found";
+
+            if (req.items != null)
+            {
+                foreach (var item in req.items)
+                {
+                    if (string.IsNullOrWhiteSpace(item.drug_name))
+                        return "drug_name is required for all items";
+                }
+            }
+
+            using var tx = await db.BeginTransactionAsync();
+            try
+            {
+                var headerId = Guid.NewGuid();
+                var now = DateTime.UtcNow;
+
+                await db.ExecuteAsync(@"
+                    INSERT INTO ip_nurse_note_drug_allergy
+                    (drug_allergy_id, ip_id, custid, presenting_symptoms, provisional_diagnosis,
+                     old_diagnosis, other_diagnosis, current_treatment_plan,
+                     usercode, tenant_code, isdeleted, entereddate, ibsdate)
+                    VALUES
+                    (@drug_allergy_id, @ip_id, @custid, @presenting_symptoms, @provisional_diagnosis,
+                     @old_diagnosis, @other_diagnosis, @current_treatment_plan,
+                     @usercode, @tenant_code, false, @now, @now);",
+                    new
+                    {
+                        drug_allergy_id = headerId,
+                        req.ip_id,
+                        req.custid,
+                        req.presenting_symptoms,
+                        req.provisional_diagnosis,
+                        req.old_diagnosis,
+                        req.other_diagnosis,
+                        req.current_treatment_plan,
+                        req.usercode,
+                        tenant_code,
+                        now
+                    }, tx);
+
+                if (req.items != null && req.items.Count > 0)
+                {
+                    foreach (var item in req.items)
+                    {
+                        await db.ExecuteAsync(@"
+                            INSERT INTO ip_nurse_note_drug_allergy_detail
+                            (drug_detail_id, drug_allergy_id, ip_id, entry_type, drug_name,
+                             dose, frequency, allergy_reaction, allergy_severity,
+                             continue_medication, remarks, usercode, tenant_code, isdeleted,
+                             entereddate, ibsdate)
+                            VALUES
+                            (@drug_detail_id, @drug_allergy_id, @ip_id, @entry_type, @drug_name,
+                             @dose, @frequency, @allergy_reaction, @allergy_severity,
+                             @continue_medication, @remarks, @usercode, @tenant_code, false,
+                             @now, @now);",
+                            new
+                            {
+                                drug_detail_id = Guid.NewGuid(),
+                                drug_allergy_id = headerId,
+                                req.ip_id,
+                                entry_type = string.IsNullOrWhiteSpace(item.entry_type) ? "CURRENT_MEDICATION" : item.entry_type.Trim(),
+                                drug_name = item.drug_name.Trim(),
+                                item.dose,
+                                item.frequency,
+                                item.allergy_reaction,
+                                item.allergy_severity,
+                                item.continue_medication,
+                                item.remarks,
+                                req.usercode,
+                                tenant_code,
+                                now
+                            }, tx);
+                    }
+                }
+
+                await tx.CommitAsync();
+                return $"Success|DrugAllergyId:{headerId}";
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        public async Task<string> UpdateDrugAllergy(
+            NurseDrugAllergyModel.UpdateDrugAllergyRequest req, string tenant_code)
+        {
+            if (req.drug_allergy_id == Guid.Empty)
+                return "drug_allergy_id is required";
+
+            if (req.items != null)
+            {
+                foreach (var item in req.items)
+                {
+                    if (string.IsNullOrWhiteSpace(item.drug_name))
+                        return "drug_name is required for all items";
+                }
+            }
+
+            using var db = new NpgsqlConnection(_db_conn);
+            await db.OpenAsync();
+
+            var existingIpId = await db.ExecuteScalarAsync<Guid?>(@"
+                SELECT ip_id
+                FROM ip_nurse_note_drug_allergy
+                WHERE drug_allergy_id = @drug_allergy_id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false;",
+                new { req.drug_allergy_id, tenant_code });
+
+            if (!existingIpId.HasValue)
+                return "Record not found";
+
+            using var tx = await db.BeginTransactionAsync();
+            try
+            {
+                var now = DateTime.UtcNow;
+
+                await db.ExecuteAsync(@"
+                    UPDATE ip_nurse_note_drug_allergy
+                    SET presenting_symptoms    = @presenting_symptoms,
+                        provisional_diagnosis  = @provisional_diagnosis,
+                        old_diagnosis          = @old_diagnosis,
+                        other_diagnosis        = @other_diagnosis,
+                        current_treatment_plan = @current_treatment_plan,
+                        usercode               = @usercode,
+                        ibsdate                = @now
+                    WHERE drug_allergy_id = @drug_allergy_id
+                      AND tenant_code = @tenant_code
+                      AND isdeleted = false;",
+                    new
+                    {
+                        req.drug_allergy_id,
+                        req.presenting_symptoms,
+                        req.provisional_diagnosis,
+                        req.old_diagnosis,
+                        req.other_diagnosis,
+                        req.current_treatment_plan,
+                        req.usercode,
+                        tenant_code,
+                        now
+                    }, tx);
+
+                await db.ExecuteAsync(@"
+                    UPDATE ip_nurse_note_drug_allergy_detail
+                    SET isdeleted = true,
+                        ibsdate = @now
+                    WHERE drug_allergy_id = @drug_allergy_id
+                      AND tenant_code = @tenant_code
+                      AND isdeleted = false;",
+                    new { req.drug_allergy_id, tenant_code, now }, tx);
+
+                if (req.items != null && req.items.Count > 0)
+                {
+                    foreach (var item in req.items)
+                    {
+                        await db.ExecuteAsync(@"
+                            INSERT INTO ip_nurse_note_drug_allergy_detail
+                            (drug_detail_id, drug_allergy_id, ip_id, entry_type, drug_name,
+                             dose, frequency, allergy_reaction, allergy_severity,
+                             continue_medication, remarks, usercode, tenant_code, isdeleted,
+                             entereddate, ibsdate)
+                            VALUES
+                            (@drug_detail_id, @drug_allergy_id, @ip_id, @entry_type, @drug_name,
+                             @dose, @frequency, @allergy_reaction, @allergy_severity,
+                             @continue_medication, @remarks, @usercode, @tenant_code, false,
+                             @now, @now);",
+                            new
+                            {
+                                drug_detail_id = Guid.NewGuid(),
+                                req.drug_allergy_id,
+                                ip_id = existingIpId.Value,
+                                entry_type = string.IsNullOrWhiteSpace(item.entry_type) ? "CURRENT_MEDICATION" : item.entry_type.Trim(),
+                                drug_name = item.drug_name.Trim(),
+                                item.dose,
+                                item.frequency,
+                                item.allergy_reaction,
+                                item.allergy_severity,
+                                item.continue_medication,
+                                item.remarks,
+                                req.usercode,
+                                tenant_code,
+                                now
+                            }, tx);
+                    }
+                }
+
+                await tx.CommitAsync();
+                return "Success";
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        public async Task<List<NurseDrugAllergyModel.DrugAllergyModel>> GetDrugAllergies(Guid ip_id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            var headers = (await db.QueryAsync<NurseDrugAllergyModel.DrugAllergyModel>(@"
+                SELECT *
+                FROM ip_nurse_note_drug_allergy
+                WHERE ip_id = @ip_id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false
+                ORDER BY entereddate DESC;",
+                new { ip_id, tenant_code })).ToList();
+
+            if (headers.Count == 0) return headers;
+
+            var ids = headers.Select(h => h.drug_allergy_id).ToArray();
+            var details = (await db.QueryAsync<NurseDrugAllergyModel.DrugAllergyDetailModel>(@"
+                SELECT *
+                FROM ip_nurse_note_drug_allergy_detail
+                WHERE drug_allergy_id = ANY(@ids)
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false
+                ORDER BY entereddate ASC;",
+                new { ids, tenant_code })).ToList();
+
+            var map = details.GroupBy(d => d.drug_allergy_id).ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var h in headers)
+            {
+                if (map.TryGetValue(h.drug_allergy_id, out var list))
+                    h.items = list;
+            }
+
+            return headers;
+        }
+
+        public async Task<NurseDrugAllergyModel.DrugAllergyModel?> GetDrugAllergyById(Guid id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            var header = await db.QueryFirstOrDefaultAsync<NurseDrugAllergyModel.DrugAllergyModel>(@"
+                SELECT *
+                FROM ip_nurse_note_drug_allergy
+                WHERE drug_allergy_id = @id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false;",
+                new { id, tenant_code });
+
+            if (header == null) return null;
+
+            header.items = (await db.QueryAsync<NurseDrugAllergyModel.DrugAllergyDetailModel>(@"
+                SELECT *
+                FROM ip_nurse_note_drug_allergy_detail
+                WHERE drug_allergy_id = @id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false
+                ORDER BY entereddate ASC;",
+                new { id, tenant_code })).ToList();
+
+            return header;
+        }
+
+        public async Task<string> DeleteDrugAllergy(Guid id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            var now = DateTime.UtcNow;
+
+            int rows = await db.ExecuteAsync(@"
+                UPDATE ip_nurse_note_drug_allergy
+                SET isdeleted = true, ibsdate = @now
+                WHERE drug_allergy_id = @id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false;",
+                new { id, tenant_code, now });
+
+            if (rows <= 0) return "Record not found";
+
+            await db.ExecuteAsync(@"
+                UPDATE ip_nurse_note_drug_allergy_detail
+                SET isdeleted = true, ibsdate = @now
+                WHERE drug_allergy_id = @id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false;",
+                new { id, tenant_code, now });
+
+            return "Success";
+        }
+
+        // ═════════════════════════════════════════════════════════
+        // FAMILY HISTORY
+        // ═════════════════════════════════════════════════════════
+        public async Task<string> SaveFamilyHistory(
+            NurseFamilyHistoryModel.AddFamilyHistoryRequest req, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            if (!await IpExists(db, req.ip_id, tenant_code))
+                return "IP Registration not found";
+
+            if (req.items == null || req.items.Count == 0)
+                return "At least one family history item is required";
+
+            foreach (var item in req.items)
+            {
+                if (string.IsNullOrWhiteSpace(item.relationship))
+                    return "relationship is required for all items";
+            }
+
+            var now = DateTime.UtcNow;
+            int saved = 0;
+
+            foreach (var item in req.items)
+            {
+                await db.ExecuteAsync(@"
+                    INSERT INTO ip_nurse_note_family_history
+                    (family_history_id, ip_id, custid, relationship, disease,
+                     age_of_occurrence, duration, age_if_alive, age_at_death,
+                     remarks, usercode, tenant_code, isdeleted, entereddate, ibsdate)
+                    VALUES
+                    (@family_history_id, @ip_id, @custid, @relationship, @disease,
+                     @age_of_occurrence, @duration, @age_if_alive, @age_at_death,
+                     @remarks, @usercode, @tenant_code, false, @now, @now);",
+                    new
+                    {
+                        family_history_id = Guid.NewGuid(),
+                        req.ip_id,
+                        req.custid,
+                        relationship = item.relationship.Trim(),
+                        item.disease,
+                        item.age_of_occurrence,
+                        item.duration,
+                        item.age_if_alive,
+                        item.age_at_death,
+                        item.remarks,
+                        req.usercode,
+                        tenant_code,
+                        now
+                    });
+                saved++;
+            }
+
+            return $"Success|Saved:{saved}";
+        }
+
+        public async Task<string> UpdateFamilyHistory(
+            NurseFamilyHistoryModel.UpdateFamilyHistoryRequest req, string tenant_code)
+        {
+            if (req.family_history_id == Guid.Empty)
+                return "family_history_id is required";
+
+            if (string.IsNullOrWhiteSpace(req.relationship))
+                return "relationship is required";
+
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            int rows = await db.ExecuteAsync(@"
+                UPDATE ip_nurse_note_family_history
+                SET relationship      = @relationship,
+                    disease           = @disease,
+                    age_of_occurrence = @age_of_occurrence,
+                    duration          = @duration,
+                    age_if_alive      = @age_if_alive,
+                    age_at_death      = @age_at_death,
+                    remarks           = @remarks,
+                    usercode          = @usercode,
+                    ibsdate           = @now
+                WHERE family_history_id = @family_history_id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false;",
+                new
+                {
+                    req.family_history_id,
+                    relationship = req.relationship.Trim(),
+                    req.disease,
+                    req.age_of_occurrence,
+                    req.duration,
+                    req.age_if_alive,
+                    req.age_at_death,
+                    req.remarks,
+                    req.usercode,
+                    tenant_code,
+                    now = DateTime.UtcNow
+                });
+
+            return rows > 0 ? "Success" : "Record not found";
+        }
+
+        public async Task<List<NurseFamilyHistoryModel.FamilyHistoryModel>> GetFamilyHistories(Guid ip_id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            var rows = await db.QueryAsync<NurseFamilyHistoryModel.FamilyHistoryModel>(@"
+                SELECT *
+                FROM ip_nurse_note_family_history
+                WHERE ip_id = @ip_id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false
+                ORDER BY entereddate DESC;",
+                new { ip_id, tenant_code });
+
+            return rows.ToList();
+        }
+
+        public async Task<string> DeleteFamilyHistory(Guid id, string tenant_code)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            int rows = await db.ExecuteAsync(@"
+                UPDATE ip_nurse_note_family_history
+                SET isdeleted = true, ibsdate = @now
+                WHERE family_history_id = @id
+                  AND tenant_code = @tenant_code
+                  AND isdeleted = false;",
+                new { id, tenant_code, now = DateTime.UtcNow });
+
+            return rows > 0 ? "Success" : "Record not found";
+        }
     }
 }

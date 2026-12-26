@@ -2639,6 +2639,15 @@ namespace medico_backend.Model
         public string? height { get; set; }
         public string? weight { get; set; }
 
+        public List<CasesheetCustomVitalDto> CustomVitalsList { get; set; } = new();
+
+    }
+
+    public class CasesheetCustomVitalDto
+    {
+        public string FieldName { get; set; } = "";
+        public string Value { get; set; } = "";
+        public bool IsAbnormal { get; set; }
     }
 
 
@@ -2714,6 +2723,8 @@ namespace medico_backend.Model
 
         public string? MedicineName { get; set; }
 
+        public string? Category { get; set; }
+
         public string Morning { get; set; } = "0";
 
         public string Afternoon { get; set; } = "0";
@@ -2721,6 +2732,18 @@ namespace medico_backend.Model
         public string Evening { get; set; } = "0";
 
         public string Night { get; set; } = "0";
+
+        public decimal? MorningDose { get; set; }
+
+        public decimal? AfternoonDose { get; set; }
+
+        public decimal? EveningDose { get; set; }
+
+        public decimal? NightDose { get; set; }
+
+        public string? Dosage { get; set; }
+
+        public string? Time { get; set; }
 
         public string? Frequency { get; set; }
         public string? frequency { get => Frequency; set => Frequency = value; }

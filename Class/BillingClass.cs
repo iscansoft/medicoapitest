@@ -5875,13 +5875,19 @@ namespace medico_backend.Class
                     SELECT COUNT(*)::int AS bill_count,
                            COUNT(DISTINCT COALESCE(NULLIF(sm.patientid,''), sm.salescode::text))::int AS visit_count,
                            COALESCE(SUM(COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)))),0)::float8 AS gross_amount,
-                           COALESCE(SUM(ABS(COALESCE(sm.discountamount,0))),0)::float8 AS discount_amount,
+                           COALESCE(SUM(ABS(COALESCE(sm.discountamount,0)) + COALESCE(sdisc.item_discount,0)),0)::float8 AS discount_amount,
                            COALESCE(SUM(COALESCE(sm.roundoff,0)),0)::float8 AS roundoff,
                            COALESCE(SUM(sm.netamount),0)::float8 AS net_amount,
                            COALESCE(SUM({PaidExpr}),0)::float8   AS collected_amount,
                            COALESCE(SUM({DueExpr}),0)::float8    AS due_amount
                       FROM public.sales_master sm
                       {futureDueJoin}
+                      LEFT JOIN (
+                          SELECT sd.salescode, COALESCE(SUM(ABS(COALESCE(sd.discountamount,0))),0) AS item_discount
+                            FROM public.sales_detail sd
+                           WHERE sd.tenantcode = @t
+                           GROUP BY sd.salescode
+                      ) sdisc ON sdisc.salescode = sm.salescode
                      WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
                        AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
                        AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)", p);
@@ -6313,6 +6319,7 @@ namespace medico_backend.Class
                 SELECT
                     lrm.requestguid,
                     COALESCE(NULLIF(TRIM(lrm.requestsno::text), ''), '') AS bill_no,
+                    lrm.requestsnoprint,
                     lrm.requestdatetime AS bill_date,
                     lrm.opvisitid AS op_id,
                     lrm.ip_id::text AS ip_id,

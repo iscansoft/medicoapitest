@@ -4330,12 +4330,17 @@ WHERE stockcode=@stockcode;";
                     totalDue += due;
                 }
 
+                var activeSalesCodes = activeMasters.Select(m => m.salescode).ToHashSet();
+                decimal activeItemDiscount = details
+                    .Where(d => activeSalesCodes.Contains(d.salescode))
+                    .Sum(d => Math.Abs(d.discountamount));
+
                 decimal netTotal = activeMasters.Sum(m => m.netamount);
                 var summary = new
                 {
                     bill_count = activeMasters.Count,
                     gross_amount = activeMasters.Sum(m => m.grossamount > 0 ? m.grossamount : m.netamount + Math.Abs(m.discountamount)),
-                    discount_amount = activeMasters.Sum(m => Math.Abs(m.discountamount)),
+                    discount_amount = activeMasters.Sum(m => Math.Abs(m.discountamount)) + activeItemDiscount,
                     tax_amount = activeMasters.Sum(m => m.taxamount),
                     roundoff = activeMasters.Sum(m => m.roundoff),
                     net_amount = netTotal,
@@ -12255,7 +12260,7 @@ AND COALESCE(billed_status, false) = false",
                     COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
                     COALESCE(NULLIF(sm.patientid,''), sm.salescode::text) AS visit_key,
                     COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)), 0)::float8 AS gross_amount,
-                    ABS(COALESCE(sm.discountamount,0))::float8 AS discount_amount,
+                    (ABS(COALESCE(sm.discountamount,0)) + COALESCE(sdisc.item_discount, 0))::float8 AS discount_amount,
                     COALESCE(sm.roundoff,0)::float8 AS roundoff,
                     COALESCE(sm.netamount,0)::float8 AS net_amount,
                     ({PaidExpr})::float8 AS paid_amt,
@@ -12271,6 +12276,12 @@ AND COALESCE(billed_status, false) = false",
                   FROM public.sales_master sm
                   {futureDueJoin}
                   {storeJoin}
+                  LEFT JOIN (
+                      SELECT sd.salescode, COALESCE(SUM(ABS(COALESCE(sd.discountamount, 0))), 0) AS item_discount
+                        FROM public.sales_detail sd
+                       WHERE sd.tenantcode = @t
+                       GROUP BY sd.salescode
+                  ) sdisc ON sdisc.salescode = sm.salescode
                  WHERE COALESCE(sm.deleted,false) = false
                    AND sm.tenantcode = @t
                    AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal

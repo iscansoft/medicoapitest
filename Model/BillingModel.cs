@@ -1582,6 +1582,7 @@ namespace medico_backend.Model
     {
         public string requestguid { get; set; } = string.Empty;
         public string bill_no { get; set; } = string.Empty;
+        public string? requestsnoprint { get; set; }
         public DateTime? bill_date { get; set; }
         public string? op_id { get; set; }
         public string? ip_id { get; set; }
