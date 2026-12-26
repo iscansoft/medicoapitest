@@ -251,6 +251,8 @@ builder.Services.AddScoped<CustomVitalsClass>();
 builder.Services.AddScoped<CustomVitalsController>();
 builder.Services.AddScoped<BentoDashboardClass>();
 builder.Services.AddScoped<medico_backend.Class.OpDashboardClass>();
+builder.Services.AddScoped<medico_backend.Class.IpDashboardClass>();
+builder.Services.AddScoped<medico_backend.InventoryClass.InventoryDashboardClass>();
 builder.Services.AddScoped<MedicalCertificateClass>();
 
 builder.Services.AddSingleton<IAmazonS3>(sp =>
