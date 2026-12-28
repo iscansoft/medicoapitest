@@ -288,5 +288,8 @@ public class LabSettingModel
 
         // Billing portal: true = Net Payable is required/shown, false = not required
         public bool? is_net_payable_required { get; set; } = true;
+
+        // Doctor consumption: true = doctor consumption is required/enabled, false = not required
+        public bool? is_doctor_consumption_required { get; set; } = false;
     }
 }

@@ -2553,14 +2553,15 @@ namespace medico_backend.InventoryController
         [HttpGet("getallsalesreturn")]
         public async Task<IActionResult> GetAllSalesReturns(
             [FromQuery] DateTime? fromdate = null,
-            [FromQuery] DateTime? todate = null)
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] string? salestype = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllSalesReturns(tenantcode, fromdate, todate);
+                var result = await itemclass.GetAllSalesReturns(tenantcode, fromdate, todate, salestype);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -2627,7 +2628,8 @@ namespace medico_backend.InventoryController
             string? paymentstatus,
             DateTime? fromdate,
             DateTime? todate,
-            bool? isdraft = null)
+            bool? isdraft = null,
+            long? warehousecode = null)
         {
             try
             {
@@ -2635,7 +2637,7 @@ namespace medico_backend.InventoryController
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
                 var result = await itemclass.FilterPurchases(
-                    vendorname, billno, invoiceno, paymentstatus, fromdate, todate, tenantcode, isdraft);
+                    vendorname, billno, invoiceno, paymentstatus, fromdate, todate, tenantcode, isdraft, warehousecode);
 
                 return Ok(new { Status = "Success", Data = result });
             }

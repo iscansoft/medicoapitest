@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace medico_backend.Model
 {
@@ -116,7 +116,32 @@ namespace medico_backend.Model
             public int? service_id { get; set; }
             public int? usercode { get; set; }
             public string? walkin_time { get; set; }
+            public int? enteredbhcode { get; set; }
+            public int? cntcode { get; set; }
+            public List<int>? dcodes { get; set; }
+            public List<DirectWalkinDoctorItem>? doctors { get; set; }
+        }
 
+        public class DirectWalkinDoctorItem
+        {
+            public int dcode { get; set; }
+            public int? department_code { get; set; }
+            public Guid? slot_detail_id { get; set; }
+        }
+
+        public class AddDoctorsToOpRequest
+        {
+            public Guid? op_id { get; set; }
+            public decimal? custid { get; set; }
+            public List<int> dcodes { get; set; } = new();
+            public List<DirectWalkinDoctorItem>? doctors { get; set; }
+            public int? department_code { get; set; }
+            public string visit_type { get; set; } = "NEWVISIT";
+            public string? notes { get; set; }
+            public int? usercode { get; set; }
+            public string? walkin_time { get; set; }
+            public int? enteredbhcode { get; set; }
+            public int? cntcode { get; set; }
         }
 
         // Transfer to another doctor after duty doctor consultation

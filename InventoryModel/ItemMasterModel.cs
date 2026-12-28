@@ -1276,6 +1276,8 @@ public long? customercode { get; set; }
         public string? accountno { get; set; }
         public bool isdraft { get; set; }
         public DateTime createddate { get; set; }
+        public long? warehousecode { get; set; }
+        public string? warehousename { get; set; }
     }
 
     // ─── PURCHASE BULK STATUS UPDATE ──────────────────────────────────────────────

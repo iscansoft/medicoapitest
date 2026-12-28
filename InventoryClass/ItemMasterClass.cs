@@ -7843,14 +7843,15 @@ stock_transfer_partial_reject_request request)
 
         // ─── GET ALL — SALES RETURN ────────────────────────────────────────────────────
         public async Task<IEnumerable<sales_return_master>> GetAllSalesReturns(
-            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null, string? salestype = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
             DateTime? fromDt = fromdate?.Date;
             DateTime? toDtEnd = todate?.Date.AddDays(1);
+            string? normalizedType = NormalizeDueType(salestype);
 
-            string query = @"
+            string query = $@"
                 SELECT
                     r.salesreturncode,
                     r.salesdetailcode,
@@ -7891,13 +7892,15 @@ stock_transfer_partial_reject_request request)
                   AND r.tenantcode = @tenantcode
                   AND (@fromdate::timestamp IS NULL OR r.createddate >= @fromdate::timestamp)
                   AND (@todate::timestamp   IS NULL OR r.createddate <  @todate::timestamp)
+                  AND (@salestype::text     IS NULL OR ({SalesTypeCaseSql}) = @salestype::text)
                 ORDER BY r.salesreturncode DESC;";
 
             return await db.QueryAsync<sales_return_master>(query, new
             {
                 tenantcode,
                 fromdate = fromDt,
-                todate = toDtEnd
+                todate = toDtEnd,
+                salestype = normalizedType
             });
         }
         public async Task<IEnumerable<sales_return_customer_summary>> GetSalesRefundCustomerSummary(
@@ -8309,7 +8312,8 @@ AND deleted = false;";
     DateTime? fromdate,
     DateTime? todate,
     string tenantcode,
-    bool? isdraft = null)
+    bool? isdraft = null,
+    long? warehousecode = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
@@ -8331,9 +8335,22 @@ AND deleted = false;";
             m.chequeno,
             m.accountno,
             m.isdraft,
-            m.createddate::timestamp AS createddate
+            m.createddate::timestamp AS createddate,
+            st.warehousecode,
+            st.warehousename
         FROM public.purchase_master m
         LEFT JOIN public.vendor_master v ON v.vendorcode = m.vendorcode
+        LEFT JOIN LATERAL (
+            SELECT d.warehousecode, w.warehousename
+            FROM public.purchase_detail d
+            LEFT JOIN public.warehouse_master w
+                   ON w.warehousecode = d.warehousecode
+                  AND w.tenantcode = m.tenantcode
+            WHERE d.purchasecode = m.purchasecode
+              AND COALESCE(d.warehousecode, 0) > 0
+            ORDER BY d.purchasedetailcode ASC
+            LIMIT 1
+        ) st ON true
         WHERE m.deleted = false
           AND m.tenantcode = @tenantcode
           AND (@vendorname IS NULL OR v.vendorname ILIKE '%' || @vendorname || '%')
@@ -8343,6 +8360,11 @@ AND deleted = false;";
           AND (@fromdate IS NULL OR m.createddate::date >= @fromdate)
           AND (@todate IS NULL OR m.createddate::date <= @todate)
           AND (@isdraft::boolean IS NULL OR COALESCE(m.isdraft,false) = @isdraft::boolean)
+          AND (@warehousecode IS NULL OR EXISTS (
+              SELECT 1 FROM public.purchase_detail pd
+              WHERE pd.purchasecode = m.purchasecode
+                AND pd.warehousecode = @warehousecode
+          ))
         ORDER BY m.purchasecode DESC;";
 
             return await db.QueryAsync<purchase_filter_result>(query, new
@@ -8354,7 +8376,8 @@ AND deleted = false;";
                 paymentstatus,
                 fromdate,
                 todate,
-                isdraft
+                isdraft,
+                warehousecode
             });
         }
 

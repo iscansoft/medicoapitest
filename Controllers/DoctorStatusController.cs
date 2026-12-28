@@ -21,13 +21,16 @@ namespace Medico_Backend.Controllers
         }
 
         [HttpGet("get")]
-        public async Task<IActionResult> Get()
+        public async Task<IActionResult> Get(
+            [FromQuery] DateOnly? from_date = null,
+            [FromQuery] DateOnly? to_date = null,
+            [FromQuery] DateOnly? date = null)
         {
             var tenant_code = GetTenantCode();
             if (string.IsNullOrEmpty(tenant_code))
                 return BadRequest("tenant_code header is required");
 
-            var data = await cls.Get(tenant_code);
+            var data = await cls.Get(tenant_code, from_date ?? date, to_date ?? date);
             return Ok(data);
         }
 
@@ -100,6 +103,21 @@ namespace Medico_Backend.Controllers
 
             var targetDate = (date ?? DateTime.Today).Date;
             var result = await cls.CheckLeaveByDate(dcode, targetDate, tenant_code);
+            return Ok(result);
+        }
+
+        [HttpGet("get-leave")]
+        public async Task<IActionResult> GetLeave(
+            [FromQuery] long? dcode = null,
+            [FromQuery] DateOnly? from_date = null,
+            [FromQuery] DateOnly? to_date = null,
+            [FromQuery] DateOnly? date = null)
+        {
+            var tenant_code = GetTenantCode();
+            if (string.IsNullOrEmpty(tenant_code))
+                return BadRequest("tenant_code header is required");
+
+            var result = await cls.GetLeaveList(tenant_code, dcode, from_date ?? date, to_date ?? date);
             return Ok(result);
         }
     }

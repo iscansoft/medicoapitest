@@ -823,7 +823,8 @@ namespace medico_backend.Class
         public async Task<CaseSheetViewModel?> GetCaseSheetByVisit(
             string? op_id, string? ip_id, string tenant_code)
         {
-            using IDbConnection db = new NpgsqlConnection(_db_conn);
+            using var db = new NpgsqlConnection(_db_conn);
+            await db.OpenAsync();
 
             bool hasOp = !string.IsNullOrWhiteSpace(op_id);
             bool hasIp = !string.IsNullOrWhiteSpace(ip_id);
@@ -831,8 +832,12 @@ namespace medico_backend.Class
             if (!hasOp && !hasIp)
                 return null;
 
+            string sheetWhere = hasOp
+                ? "op_id = CAST(@op_id AS uuid)"
+                : "ip_id = CAST(@ip_id AS uuid)";
+
             var sheet = await db.QueryFirstOrDefaultAsync<OpCaseSheetModel>(
-    @"SELECT sheet_id, op_id, ip_id, custid, dcode,
+    $@"SELECT sheet_id, op_id, ip_id, custid, dcode,
              visit_date::timestamp AS visit_date,
              chief_complaint, symptoms, examination,
              advise, notes,
@@ -841,8 +846,7 @@ namespace medico_backend.Class
              referred_to_visiting_doctor, referred_to_operation, ot_procedure_name,
              tenant_code, isdeleted, created_at, updated_at
       FROM   op_case_sheet
-      WHERE  ((@op_id IS NOT NULL AND op_id = CAST(@op_id AS uuid))
-              OR (@ip_id IS NOT NULL AND ip_id = CAST(@ip_id AS uuid)))
+      WHERE  {sheetWhere}
       AND    tenant_code = @tenant_code
       AND    isdeleted   = false
       ORDER  BY created_at DESC
@@ -874,7 +878,9 @@ namespace medico_backend.Class
                 sheet_status = sheet.sheet_status
             };
             vm.visiting_doctor_list = (await db.QueryAsync<OpCaseSheetVisitingDoctorModel>(
-    @"SELECT * FROM op_case_sheet_visiting_doctors
+    @"SELECT visiting_doc_id, sheet_id, op_id, ip_id, custid, sno,
+             doctor_name, dcode, notes, tenant_code, created_at
+      FROM   op_case_sheet_visiting_doctors
       WHERE  sheet_id = @sheet_id
       ORDER  BY sno",
     new { sheet_id = sheet.sheet_id })).ToList();

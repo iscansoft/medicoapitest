@@ -127,7 +127,49 @@ namespace medico_backend.Controllers
         {
             var tenant = Request.Headers["tenant_code"].ToString();
             var res = await cls.DirectWalkinRegistration(req, tenant);
-            return Ok(res);
+
+            if (res.StartsWith("Success", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = res.Split('|');
+                string GetVal(string prefix) =>
+                    parts.FirstOrDefault(p => p.StartsWith(prefix + ":"))?.Substring(prefix.Length + 1) ?? "";
+                string[] SplitCsv(string val) =>
+                    string.IsNullOrEmpty(val) ? Array.Empty<string>() : val.Split(',');
+
+                var countStr = GetVal("Count");
+                if (!string.IsNullOrEmpty(countStr))
+                {
+                    return Ok(new
+                    {
+                        Status = "Success",
+                        Count = int.TryParse(countStr, out int c) ? c : 0,
+                        OpNos = SplitCsv(GetVal("OpNos")),
+                        OpIds = SplitCsv(GetVal("OpIds")),
+                        Tokens = SplitCsv(GetVal("Tokens")),
+                        AutoBilled = string.Equals(GetVal("AutoBilled"), "true", StringComparison.OrdinalIgnoreCase),
+                        BillNos = SplitCsv(GetVal("BillNos")),
+                        BillGuids = SplitCsv(GetVal("BillGuids")),
+                        Balances = SplitCsv(GetVal("Balances")),
+                        AutoBillErrors = GetVal("AutoBillErrors")
+                    });
+                }
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    OpNo = GetVal("OpNo"),
+                    OpId = GetVal("OpId"),
+                    Token = GetVal("Token"),
+                    ServiceId = GetVal("ServiceId"),
+                    AutoBilled = string.Equals(GetVal("AutoBilled"), "true", StringComparison.OrdinalIgnoreCase),
+                    BillNo = GetVal("BillNo"),
+                    BillGuid = GetVal("BillGuid"),
+                    Balance = GetVal("Balance"),
+                    AutoBillError = GetVal("AutoBillError")
+                });
+            }
+
+            return Ok(new { Status = "Error", Message = res });
         }
 
         // POST api/OpRegistration/transfer-doctor
@@ -302,6 +344,23 @@ namespace medico_backend.Controllers
 
             if (status != "Success")
                 return BadRequest(new { message = status });
+
+            return Ok(data);
+        }
+
+        // POST api/OpRegistration/add-doctors
+        // Add 1 or multiple doctors for an existing OP visit (or custid),
+        // generating doctor-wise tokens and pushing consultation charges to unbilled.
+        [HttpPost("add-doctors")]
+        public async Task<IActionResult> AddDoctorsToOp([FromBody] AddDoctorsToOpRequest req)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant))
+                return BadRequest(new { message = "tenant_code header is required" });
+
+            var (status, data) = await cls.AddDoctorsToOp(req, tenant);
+            if (status != "Success")
+                return BadRequest(new { Status = "Error", Message = status });
 
             return Ok(data);
         }
