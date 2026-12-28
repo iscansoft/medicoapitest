@@ -414,7 +414,7 @@ uc_agg AS (
     GROUP BY uc.opvisitid
 ),
 op_bill_links AS (
-    SELECT DISTINCT
+    SELECT
         b.op_id::text AS op_id_text,
         b.tenant_code,
         lrm.requestguid,
@@ -422,20 +422,43 @@ op_bill_links AS (
         LEAST(COALESCE(lrm.totalamount, 0), COALESCE(lrm.paidamount, 0))::float8 AS paidamount
     FROM base_ops b
     JOIN lab_request_master lrm
-      ON lrm.tenant_code = b.tenant_code
+      ON lrm.opvisitid = b.op_id::text
+     AND lrm.tenant_code = b.tenant_code
      AND COALESCE(lrm.isdeleted, false) = false
      AND COALESCE(lrm.deleted, false) = false
-     AND (
-            lrm.opvisitid = b.op_id::text
-         OR lrm.sheet_id = b.op_id::text
-         OR EXISTS (
-                SELECT 1
-                FROM unbilledcharges uc2
-                WHERE uc2.opvisitid = b.op_id::text
-                  AND uc2.tenant_code = b.tenant_code
-                  AND uc2.billid = lrm.requestguid
-            )
-     )
+
+    UNION
+
+    SELECT
+        b.op_id::text AS op_id_text,
+        b.tenant_code,
+        lrm.requestguid,
+        COALESCE(lrm.totalamount, 0)::float8 AS totalamount,
+        LEAST(COALESCE(lrm.totalamount, 0), COALESCE(lrm.paidamount, 0))::float8 AS paidamount
+    FROM base_ops b
+    JOIN lab_request_master lrm
+      ON lrm.sheet_id = b.op_id::text
+     AND lrm.tenant_code = b.tenant_code
+     AND COALESCE(lrm.isdeleted, false) = false
+     AND COALESCE(lrm.deleted, false) = false
+
+    UNION
+
+    SELECT
+        b.op_id::text AS op_id_text,
+        b.tenant_code,
+        lrm.requestguid,
+        COALESCE(lrm.totalamount, 0)::float8 AS totalamount,
+        LEAST(COALESCE(lrm.totalamount, 0), COALESCE(lrm.paidamount, 0))::float8 AS paidamount
+    FROM base_ops b
+    JOIN unbilledcharges uc2
+      ON uc2.opvisitid = b.op_id::text
+     AND uc2.tenant_code = b.tenant_code
+    JOIN lab_request_master lrm
+      ON lrm.requestguid = uc2.billid
+     AND lrm.tenant_code = b.tenant_code
+     AND COALESCE(lrm.isdeleted, false) = false
+     AND COALESCE(lrm.deleted, false) = false
 ),
 bill_agg AS (
     SELECT
