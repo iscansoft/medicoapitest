@@ -281,11 +281,16 @@ namespace medico_backend.Class
         public async Task<List<IpRegistrationListModel>> GetAll(
             string tenant_code, string? ip_status = null, int? dcode = null,
             DateTime? from_date = null, DateTime? to_date = null,
-            int? rmtcode = null, int? wrdcode = null)
+            int? rmtcode = null, int? wrdcode = null,
+            string? admission_type = null)
         {
             using IDbConnection db = new NpgsqlConnection(_db_conn);
 
             string? normalizedStatus = ip_status?.Trim().ToUpperInvariant();
+            string? normalizedAdmissionType = string.IsNullOrWhiteSpace(admission_type) ||
+                admission_type.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : admission_type.Trim().ToUpperInvariant();
             string dateCol = normalizedStatus == "DISCHARGED"
                 ? "COALESCE(i.dischargedate, i.admitdate)"
                 : "i.admitdate";
@@ -303,6 +308,7 @@ namespace medico_backend.Class
                FROM ip_registration i
                WHERE i.isdeleted = false AND i.tenant_code = @tenant_code
                AND (@ip_status IS NULL OR i.ip_status = @ip_status)
+               AND (@admission_type::text IS NULL OR UPPER(COALESCE(i.admission_type, '')) = @admission_type::text)
                AND (@dcode IS NULL OR i.dcode = @dcode)
                AND (@rmtcode IS NULL OR i.rmtcode = @rmtcode)
                AND (@wrdcode IS NULL OR i.wrdcode = @wrdcode)
@@ -315,6 +321,7 @@ namespace medico_backend.Class
                 {
                     tenant_code,
                     ip_status = normalizedStatus,
+                    admission_type = normalizedAdmissionType,
                     dcode,
                     rmtcode,
                     wrdcode,
@@ -914,7 +921,6 @@ namespace medico_backend.Class
             string tenant_code,
             string? summary_year = null,
             string? summary_period = null,
-            string? ip_status = null,
             int? dcode = null,
             DateTime? from_date = null,
             DateTime? to_date = null)
@@ -988,16 +994,10 @@ namespace medico_backend.Class
                 labelExpr = "TO_CHAR(DATE_TRUNC('month', i.admitdate), 'Mon YYYY')";
             }
 
-            string? normalizedStatus = string.IsNullOrWhiteSpace(ip_status) ||
-                ip_status.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
-                ? null
-                : ip_status.Trim().ToUpperInvariant();
-
             int? doctorFilter = dcode.HasValue && dcode.Value > 0 ? dcode : null;
 
             var p = new DynamicParameters();
             p.Add("tenant_code", tenant_code);
-            p.Add("ip_status", normalizedStatus);
             p.Add("dcode", doctorFilter);
             p.Add("from_date", rangeFrom);
             p.Add("to_date", rangeToExcl);
@@ -1005,7 +1005,6 @@ namespace medico_backend.Class
             string where = @"
                 WHERE i.isdeleted = false
                   AND i.tenant_code = @tenant_code
-                  AND (@ip_status::text IS NULL OR UPPER(COALESCE(i.ip_status, '')) = @ip_status::text)
                   AND (@dcode::int IS NULL OR i.dcode = @dcode::int)
                   AND (@from_date::timestamp IS NULL OR i.admitdate >= @from_date::timestamp)
                   AND (@to_date::timestamp   IS NULL OR i.admitdate <  @to_date::timestamp)";
@@ -1015,7 +1014,10 @@ namespace medico_backend.Class
                     COUNT(*)::int AS total_admissions,
                     COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'ADMITTED')::int AS admitted_count,
                     COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'DISCHARGED')::int AS discharged_count,
-                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'CANCELLED')::int AS cancelled_count
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'CANCELLED')::int AS cancelled_count,
+                    COUNT(*) FILTER (WHERE COALESCE(i.isinsurancepatient, false) = true)::int AS insurance_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'PLANNED')::int AS planned_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'EMERGENCY')::int AS emergency_count
                 FROM ip_registration i
                 {where};", p);
 
@@ -1026,11 +1028,23 @@ namespace medico_backend.Class
                     COUNT(*)::int AS total_count,
                     COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'ADMITTED')::int AS admitted_count,
                     COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'DISCHARGED')::int AS discharged_count,
-                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'CANCELLED')::int AS cancelled_count
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'CANCELLED')::int AS cancelled_count,
+                    COUNT(*) FILTER (WHERE COALESCE(i.isinsurancepatient, false) = true)::int AS insurance_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'PLANNED')::int AS planned_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'EMERGENCY')::int AS emergency_count
                 FROM ip_registration i
                 {where}
                 GROUP BY DATE_TRUNC('{truncUnit}', i.admitdate), {labelExpr}
                 ORDER BY DATE_TRUNC('{truncUnit}', i.admitdate) ASC;", p)).ToList();
+
+            var admissionTypeBreakdown = (await db.QueryAsync<dynamic>($@"
+                SELECT
+                    COALESCE(NULLIF(UPPER(TRIM(i.admission_type)), ''), 'UNKNOWN') AS admission_type,
+                    COUNT(*)::int AS count
+                FROM ip_registration i
+                {where}
+                GROUP BY COALESCE(NULLIF(UPPER(TRIM(i.admission_type)), ''), 'UNKNOWN')
+                ORDER BY count DESC;", p)).ToList();
 
             return new
             {
@@ -1038,9 +1052,9 @@ namespace medico_backend.Class
                 summary_period = periodNorm,
                 from_date = rangeFrom?.ToString("yyyy-MM-dd"),
                 to_date = rangeToExcl?.AddDays(-1).ToString("yyyy-MM-dd"),
-                ip_status = normalizedStatus,
                 dcode = doctorFilter,
                 totals,
+                admission_type_breakdown = admissionTypeBreakdown,
                 period_summary = periodSummary
             };
         }

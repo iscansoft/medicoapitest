@@ -41,10 +41,14 @@ namespace medico_backend.Controllers
         public async Task<IActionResult> GetAll(
             string? ip_status, int? dcode, DateTime? from_date = null, DateTime? to_date = null,
             DateTime? fromdate = null, DateTime? todate = null,
-            int? rmtcode = null, int? wrdcode = null, int? roomtype = null, int? ward = null)
+            int? rmtcode = null, int? wrdcode = null, int? roomtype = null, int? ward = null,
+            string? admission_type = null, string? plannedtype = null, string? planned_type = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
-            var res = await cls.GetAll(tenant, ip_status, dcode, from_date ?? fromdate, to_date ?? todate, rmtcode ?? roomtype, wrdcode ?? ward);
+            var res = await cls.GetAll(
+                tenant, ip_status, dcode, from_date ?? fromdate, to_date ?? todate,
+                rmtcode ?? roomtype, wrdcode ?? ward,
+                admission_type ?? plannedtype ?? planned_type);
             return Ok(res);
         }
 
@@ -103,13 +107,13 @@ namespace medico_backend.Controllers
         public async Task<IActionResult> GetSummary(
             [FromQuery] string? summary_year = null,
             [FromQuery] string? summary_period = null,
-            [FromQuery] string? ip_status = null,
             [FromQuery] int? dcode = null,
             [FromQuery] DateTime? from_date = null,
             [FromQuery] DateTime? to_date = null)
         {
             var tenant = Request.Headers["tenant_code"].ToString();
-            var res = await cls.GetSummary(tenant, summary_year, summary_period, ip_status, dcode, from_date, to_date);
+            var res = await cls.GetSummary(
+                tenant, summary_year, summary_period, dcode, from_date, to_date);
             return Ok(res);
         }
     }

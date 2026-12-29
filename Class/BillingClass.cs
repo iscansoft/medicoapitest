@@ -1784,9 +1784,17 @@ namespace medico_backend.Class
         {
             using var db = GetConnection();
             var master = await db.QueryFirstOrDefaultAsync<dynamic>(
-                @"SELECT rm.*, bm.name as countername 
+                @"SELECT rm.*, bm.name as countername, dm.name as doctor_name 
                   FROM lab_request_master rm 
                   LEFT JOIN billno_master bm ON rm.bncode = bm.bncode AND rm.tenant_code = bm.tenant_code
+                  LEFT JOIN LATERAL (
+                      SELECT d.name
+                      FROM doctor_master d
+                      WHERE d.dcode = rm.dcode
+                        AND d.tenant_code = rm.tenant_code
+                        AND COALESCE(d.deleted, false) = false
+                      LIMIT 1
+                  ) dm ON true
                   WHERE rm.requestguid = @requestGuid AND rm.tenant_code = @tenantCode", new { requestGuid, tenantCode });
 
             if (master == null) return null;
@@ -1822,6 +1830,7 @@ namespace medico_backend.Class
                 mobileno = master.mobileno,
                 ageyears = master.ageyears,
                 dcode = (int?)master.dcode,
+                doctor_name = (string?)master.doctor_name,
                 enteredbhcode = master.enteredbhcode,
                 cntcode = (int?)master.cntcode,
                 cnttid = master.cnttid,
@@ -1923,7 +1932,7 @@ namespace medico_backend.Class
            (COALESCE(m.discountamount,0) + COALESCE(m.specialdiscount,0)) as discount_amount,
            m.totalamount as net_amount, m.paidamount as paid_amount, 
            m.enteredbhcode, m.cntcode,
-           m.opvisitid, m.dateofbirth, m.dcode, m.usercode,
+           m.opvisitid, m.dateofbirth, m.dcode, dm.name as doctor_name, m.usercode,
            (COALESCE(m.isdeleted, false) = true OR COALESCE(m.deleted, false) = true) AS is_cancelled,
            m.cancel_reason,
            CASE 
@@ -1932,6 +1941,14 @@ namespace medico_backend.Class
              ELSE 'LAB' 
            END as type
     FROM lab_request_master m
+    LEFT JOIN LATERAL (
+        SELECT d.name
+        FROM doctor_master d
+        WHERE d.dcode = m.dcode
+          AND d.tenant_code = m.tenant_code
+          AND COALESCE(d.deleted, false) = false
+        LIMIT 1
+    ) dm ON true
     {queryConditions}
     ORDER BY m.requestdatetime DESC 
     LIMIT @limit OFFSET @offset";
@@ -2035,7 +2052,7 @@ namespace medico_backend.Class
            (COALESCE(m.discountamount,0) + COALESCE(m.specialdiscount,0)) as discount_amount,
            m.totalamount as net_amount, m.paidamount as paid_amount, 
            m.enteredbhcode, m.cntcode,
-           m.opvisitid, m.dateofbirth, m.dcode, m.usercode,
+           m.opvisitid, m.dateofbirth, m.dcode, dm.name as doctor_name, m.usercode,
            (COALESCE(m.isdeleted, false) = true OR COALESCE(m.deleted, false) = true) AS is_cancelled,
            m.cancel_reason,
            CASE 
@@ -2044,6 +2061,14 @@ namespace medico_backend.Class
              ELSE 'LAB' 
            END as type
     FROM lab_request_master m
+    LEFT JOIN LATERAL (
+        SELECT d.name
+        FROM doctor_master d
+        WHERE d.dcode = m.dcode
+          AND d.tenant_code = m.tenant_code
+          AND COALESCE(d.deleted, false) = false
+        LIMIT 1
+    ) dm ON true
     {queryConditions}
     ORDER BY m.requestdatetime DESC 
     LIMIT @limit OFFSET @offset";

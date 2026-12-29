@@ -254,6 +254,8 @@ builder.Services.AddScoped<medico_backend.Class.OpDashboardClass>();
 builder.Services.AddScoped<medico_backend.Class.IpDashboardClass>();
 builder.Services.AddScoped<medico_backend.InventoryClass.InventoryDashboardClass>();
 builder.Services.AddScoped<MedicalCertificateClass>();
+builder.Services.AddScoped<HmsEstimateClass>();
+builder.Services.AddScoped<HmsEstimateController>();
 
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {

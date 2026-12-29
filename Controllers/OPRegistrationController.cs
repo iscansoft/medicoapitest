@@ -364,5 +364,24 @@ namespace medico_backend.Controllers
 
             return Ok(data);
         }
+
+        // GET api/OpRegistration/by-customer?custid=1001
+        [HttpGet("by-customer")]
+        public async Task<IActionResult> GetByCustomer(
+            [FromQuery] decimal custid,
+            [FromQuery] DateOnly? from_date = null,
+            [FromQuery] DateOnly? to_date = null,
+            [FromQuery] string? visit_status = null)
+        {
+            if (custid <= 0)
+                return BadRequest(new { message = "Valid custid is required" });
+
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant))
+                return BadRequest(new { message = "tenant_code header is required" });
+
+            var data = await cls.GetOpRegistrationsByCustomer(custid, tenant, from_date, to_date, visit_status);
+            return Ok(data);
+        }
     }
 }

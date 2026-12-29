@@ -1143,6 +1143,48 @@ namespace medico_backend.Controllers
             }
         }
 
+        [AllowAnonymous]
+        [HttpGet("getestimatebill")]
+        public async Task<IActionResult> GetEstimateBill(
+            [FromQuery] long estimateid,
+            [FromQuery] bool? isletterhead = false,
+            [FromQuery] string? format = "base64",
+            [FromQuery] string? tenantcode = null,
+            [FromQuery] string? tenant_code = null)
+        {
+            try
+            {
+                string t = !string.IsNullOrEmpty(tenantcode) ? tenantcode : (!string.IsNullOrEmpty(tenant_code) ? tenant_code : T);
+                if (string.IsNullOrWhiteSpace(t))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (estimateid <= 0)
+                    return BadRequest(new { Status = "Failed", Message = "Valid 'estimateid' is required." });
+
+                var pdfBase64 = await _reportClass.EstimateBillPDF(estimateid, t, isletterhead);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Estimate not found." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase) ||
+                    (Request.Headers.Accept.ToString().Contains("text/html") && !Request.Headers.ContainsKey("tenantcode")))
+                {
+                    try
+                    {
+                        var clean = pdfBase64.Trim('"', ' ', '\r', '\n');
+                        var bytes = Convert.FromBase64String(clean);
+                        return File(bytes, "application/pdf", $"Estimate_{estimateid}.pdf");
+                    }
+                    catch { }
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
         [HttpGet("getconsolidateddepartmentreport")]
         public async Task<IActionResult> GetConsolidatedDepartmentReport(
             [FromQuery] DateTime fromdate,

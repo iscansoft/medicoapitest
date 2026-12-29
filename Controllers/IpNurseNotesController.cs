@@ -698,5 +698,34 @@ namespace medico_backend.Controllers
             var res = await cls.DeleteFamilyHistory(targetId, tenant);
             return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
         }
+
+        // GET api/NurseNotes/prescription/last-visit?custid=1001
+        // GET api/IpBedsideChart/prescription/last-visit?custid=1001
+        // Optional: &op_id=<uuid> &ip_id=<uuid> &exclude_op_id=<uuid> &exclude_ip_id=<uuid>
+        [HttpGet("prescription/last-visit")]
+        public async Task<IActionResult> GetLastVisitPrescription(
+            [FromQuery] decimal? custid = null,
+            [FromQuery] string? op_id = null,
+            [FromQuery] string? ip_id = null,
+            [FromQuery] string? exclude_op_id = null,
+            [FromQuery] string? exclude_ip_id = null)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant))
+                return BadRequest("tenant_code header is required");
+
+            if ((!custid.HasValue || custid.Value <= 0)
+                && string.IsNullOrWhiteSpace(op_id)
+                && string.IsNullOrWhiteSpace(ip_id))
+                return BadRequest("custid, op_id, or ip_id is required");
+
+            var data = await cls.GetLastVisitPrescription(
+                custid, tenant, op_id, ip_id, exclude_op_id, exclude_ip_id);
+
+            if (data == null)
+                return NotFound("No previous prescription found for this patient");
+
+            return Ok(data);
+        }
     }
 }

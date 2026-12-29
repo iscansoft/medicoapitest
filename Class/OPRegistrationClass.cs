@@ -3481,6 +3481,98 @@ AND b.tenant_code = @tenant_code
                 return $"|AutoBilled:false|AutoBillError:{ex.Message}";
             }
         }
+
+        public async Task<List<OpRegistrationListModel>> GetOpRegistrationsByCustomer(
+            decimal custid,
+            string tenant_code,
+            DateOnly? from_date = null,
+            DateOnly? to_date = null,
+            string? visit_status = null)
+        {
+            await using var db = new NpgsqlConnection(_db_conn);
+            await db.OpenAsync();
+
+            DateOnly? toDateExclusive = to_date?.AddDays(1);
+            string? status = string.IsNullOrWhiteSpace(visit_status) ? null : visit_status.Trim().ToUpperInvariant();
+
+            string sql = @"
+                SELECT
+                    o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
+                    o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
+                    o.visit_date, o.token_no, o.queue_no, o.visit_status, o.notes, o.walkin_time,
+                    o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
+                    o.is_dressing, o.tenant_code, o.usercode, o.isdeleted, o.created_at, o.updated_at, o.service_id,
+                    dm.name AS doctor_name,
+                    sd.slot_start_time,
+                    sd.slot_end_time
+                FROM op_registration o
+                LEFT JOIN doctor_master dm
+                       ON dm.dcode = o.dcode AND dm.tenant_code = o.tenant_code AND dm.deleted = false
+                LEFT JOIN doctor_appointment_slot_details sd
+                       ON sd.slot_detail_id = o.slot_detail_id AND sd.tenant_code = o.tenant_code
+                WHERE o.isdeleted = false
+                  AND o.tenant_code = @tenant_code
+                  AND o.custid = @custid
+                  AND (@from_date::date IS NULL OR o.visit_date >= @from_date::date)
+                  AND (@to_date_exclusive::date IS NULL OR o.visit_date < @to_date_exclusive::date)
+                  AND (@status::text IS NULL OR UPPER(COALESCE(o.visit_status, '')) = @status::text)
+                ORDER BY o.visit_date DESC, o.created_at DESC;";
+
+            var list = (await db.QueryAsync<OpRegistrationListModel>(sql, new
+            {
+                custid,
+                tenant_code,
+                from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                to_date_exclusive = toDateExclusive.HasValue ? toDateExclusive.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                status
+            })).ToList();
+
+            if (list.Count == 0) return list;
+
+            using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+            var cust = await custDb.QueryFirstOrDefaultAsync<dynamic>(@"
+                SELECT
+                    c.custid,
+                    c.name AS patient_name,
+                    c.mobile,
+                    c.isvip,
+                    c.gender,
+                    c.ageyears,
+                    c.agemonths,
+                    c.agedays,
+                    c.dateofbirth,
+                    crm.custcode
+                FROM customer_master c
+                LEFT JOIN LATERAL (
+                    SELECT r.custcode
+                    FROM customer_registration_master r
+                    WHERE r.custid = c.custid
+                      AND TRIM(r.tenant_code) = TRIM(@tenant_code)
+                    ORDER BY r.regid
+                    LIMIT 1
+                ) crm ON true
+                WHERE c.custid = @custid
+                LIMIT 1;",
+                new { custid = (long)custid, tenant_code });
+
+            if (cust != null)
+            {
+                foreach (var item in list)
+                {
+                    item.patient_name = (string?)cust.patient_name;
+                    item.mobile = (string?)cust.mobile;
+                    item.isvip = (bool?)cust.isvip;
+                    item.gender = (string?)cust.gender;
+                    item.ageyears = (int?)cust.ageyears;
+                    item.agemonths = (int?)cust.agemonths;
+                    item.agedays = (int?)cust.agedays;
+                    item.dateofbirth = (DateTime?)cust.dateofbirth;
+                    item.custcode = (string?)cust.custcode;
+                }
+            }
+
+            return list;
+        }
     }
 }
 

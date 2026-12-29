@@ -1967,5 +1967,131 @@ namespace medico_backend.Class
 
             return rows > 0 ? "Success" : "Record not found";
         }
+
+        public async Task<LastVisitPrescriptionViewModel?> GetLastVisitPrescription(
+            decimal? custid,
+            string tenant_code,
+            string? op_id = null,
+            string? ip_id = null,
+            string? exclude_op_id = null,
+            string? exclude_ip_id = null)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            decimal resolvedCustId = custid ?? 0;
+
+            if (resolvedCustId <= 0 && !string.IsNullOrWhiteSpace(ip_id) && Guid.TryParse(ip_id, out var ipGuid))
+            {
+                resolvedCustId = await db.QueryFirstOrDefaultAsync<decimal?>(@"
+                    SELECT custid::numeric FROM ip_registration
+                    WHERE ip_id = @ip_id AND tenant_code = @tenant_code AND isdeleted = false
+                    LIMIT 1;",
+                    new { ip_id = ipGuid, tenant_code }) ?? 0;
+            }
+
+            if (resolvedCustId <= 0 && !string.IsNullOrWhiteSpace(op_id) && Guid.TryParse(op_id, out var opGuid))
+            {
+                resolvedCustId = await db.QueryFirstOrDefaultAsync<decimal?>(@"
+                    SELECT custid::numeric FROM op_registration
+                    WHERE op_id = @op_id AND tenant_code = @tenant_code AND isdeleted = false
+                    LIMIT 1;",
+                    new { op_id = opGuid, tenant_code }) ?? 0;
+            }
+
+            if (resolvedCustId <= 0)
+                return null;
+
+            var last = await db.QueryFirstOrDefaultAsync(
+                @"SELECT p.op_id, p.ip_id,
+                         p.visit_date::timestamp AS visit_date,
+                         p.dcode,
+                         d.name AS doctor_name
+                  FROM   op_prescription_master p
+                  LEFT JOIN doctor_master d
+                         ON d.dcode = p.dcode AND d.tenant_code = p.tenant_code
+                  WHERE  p.custid      = @custid
+                  AND    p.tenant_code = @tenant_code
+                  AND    p.isdeleted   = false
+                  AND    (@exclude_op_id IS NULL
+                          OR p.op_id IS DISTINCT FROM CAST(@exclude_op_id AS uuid))
+                  AND    (@exclude_ip_id IS NULL
+                          OR p.ip_id IS DISTINCT FROM CAST(@exclude_ip_id AS uuid))
+                  ORDER  BY p.visit_date DESC, p.created_at DESC
+                  LIMIT  1",
+                new
+                {
+                    custid = resolvedCustId,
+                    tenant_code,
+                    exclude_op_id = string.IsNullOrWhiteSpace(exclude_op_id) ? null : exclude_op_id,
+                    exclude_ip_id = string.IsNullOrWhiteSpace(exclude_ip_id) ? null : exclude_ip_id
+                });
+
+            if (last == null) return null;
+
+            string? lastOpId = last.op_id?.ToString();
+            string? lastIpId = last.ip_id?.ToString();
+            bool hasOp = !string.IsNullOrWhiteSpace(lastOpId);
+            bool hasIp = !string.IsNullOrWhiteSpace(lastIpId);
+            if (!hasOp && !hasIp) return null;
+
+            string masterWhere = hasOp
+                ? "op_id = CAST(@op_id AS uuid)"
+                : "ip_id = CAST(@ip_id AS uuid)";
+
+            var masters = (await db.QueryAsync<OpPrescriptionMasterModel>(
+                $@"SELECT pr_id, pr_code, sheet_id, op_id, ip_id, custid, dcode,
+                          visit_date::timestamp AS visit_date,
+                          pr_date, topremarks, bottonremarks,
+                          is_dispensed, tenant_code, isdeleted, created_at, updated_at
+                   FROM op_prescription_master
+                   WHERE {masterWhere}
+                     AND tenant_code = @tenant_code
+                     AND isdeleted = false
+                   ORDER BY created_at DESC",
+                new { op_id = hasOp ? lastOpId : null, ip_id = hasIp ? lastIpId : null, tenant_code })).ToList();
+
+            var prescriptionList = new List<CaseSheetPrescriptionViewModel>();
+            foreach (var m in masters)
+            {
+                var items = (await db.QueryAsync<OpPrescriptionDetailModel>(
+                    @"SELECT pr_det_id, pr_id, pr_code, diag_id, sno,
+                             drug_name, drug_code, generic_name, drug_category,
+                             morning, afternoon, evening, night,
+                             morning_dose, afternoon_dose, evening_dose, night_dose, dose_unit,
+                             before_food, after_food, days, frequency, qty, route,
+                             category, dosage, time,
+                             rate, mrp, is_billed,
+                             batch_no,
+                             batch_expiry_date::timestamp AS batch_expiry_date,
+                             stockcode, warehousecode,
+                             notes, tenant_code, isdeleted, created_at
+                      FROM op_prescription_detail
+                      WHERE pr_id = @pr_id AND isdeleted = false
+                      ORDER BY sno",
+                    new { pr_id = m.pr_id })).ToList();
+
+                prescriptionList.Add(new CaseSheetPrescriptionViewModel
+                {
+                    pr_id = m.pr_id.ToString(),
+                    pr_code = m.pr_code,
+                    pr_date = m.pr_date,
+                    topremarks = m.topremarks,
+                    bottonremarks = m.bottonremarks,
+                    is_dispensed = m.is_dispensed,
+                    items = items
+                });
+            }
+
+            return new LastVisitPrescriptionViewModel
+            {
+                custid = resolvedCustId,
+                op_id = lastOpId,
+                ip_id = lastIpId,
+                visit_date = last.visit_date,
+                dcode = last.dcode == null ? 0 : (int)last.dcode,
+                doctor_name = last.doctor_name,
+                prescription_list = prescriptionList
+            };
+        }
     }
 }
