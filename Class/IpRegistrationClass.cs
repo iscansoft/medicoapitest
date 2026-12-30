@@ -111,6 +111,7 @@ namespace medico_backend.Class
                     billing_type = req.billing_type,
                     bedcode = req.bedcode,
                     ip_status = "ADMITTED",
+                    patient_status = string.IsNullOrWhiteSpace(req.patient_status) ? null : req.patient_status.Trim(),
                     isreimbursementpatient = req.isreimbursementpatient,
                     isinsurancepatient = req.isinsurancepatient,
                     insurance_company = req.insurance_company,
@@ -137,7 +138,7 @@ namespace medico_backend.Class
                     INSERT INTO ip_registration
                     (ip_id, ip_no, custid, booking_id, op_id, dcode, referring_dcode, department_code,
                      admission_type, admission_reason, admitdate, expected_dischargedate,
-                     branchcode, blockcode, flrcode, wrdcode, rmtcode, billing_rmtcode, billing_type,bedcode, ip_status,isreimbursementpatient,
+                     branchcode, blockcode, flrcode, wrdcode, rmtcode, billing_rmtcode, billing_type,bedcode, ip_status, patient_status, isreimbursementpatient,
                      isinsurancepatient, insurance_company, policyno, authorizationno, tpa_name,
                      insurance_approved_amount, insurance_status,
                      guardian_name, guardian_relation, guardian_contact,
@@ -146,7 +147,7 @@ namespace medico_backend.Class
                     VALUES
                     (@ip_id, @ip_no, @custid, @booking_id, @op_id, @dcode, @referring_dcode, @department_code,
                      @admission_type, @admission_reason, @admitdate, @expected_dischargedate,
-                     @branchcode, @blockcode, @flrcode, @wrdcode, @rmtcode,@billing_rmtcode, @billing_type, @bedcode, @ip_status,@isreimbursementpatient,
+                     @branchcode, @blockcode, @flrcode, @wrdcode, @rmtcode,@billing_rmtcode, @billing_type, @bedcode, @ip_status, @patient_status, @isreimbursementpatient,
                      @isinsurancepatient, @insurance_company, @policyno, @authorizationno, @tpa_name,
                      @insurance_approved_amount, @insurance_status,
                      @guardian_name, @guardian_relation, @guardian_contact,
@@ -509,6 +510,7 @@ namespace medico_backend.Class
                 id_proof_id                = @id_proof_id,
                 identification_mark        = @identification_mark,
                 notes                      = @notes,
+                patient_status             = @patient_status,
                 billing_rmtcode = @billing_rmtcode,
                 billing_type    = @billing_type,
                 usercode        = COALESCE(@usercode, usercode),
@@ -542,6 +544,7 @@ namespace medico_backend.Class
                 req.id_proof_id,
                 req.identification_mark,
                 req.notes,
+                patient_status = string.IsNullOrWhiteSpace(req.patient_status) ? existing.patient_status : req.patient_status.Trim(),
                 // Update() params object — add
                 req.billing_rmtcode,
                 req.billing_type,

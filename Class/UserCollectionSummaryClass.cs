@@ -84,7 +84,7 @@ namespace medico_backend.Class
                         JOIN receipt_master rm
                           ON rm.receiptguid = rd.receiptguid
                          AND rm.tenant_code = rd.tenant_code
-                       WHERE rd.requestguid::text = lrm.requestguid::text
+                       WHERE rd.requestguid = lrm.requestguid
                          AND rd.tenant_code = lrm.tenant_code
                          AND COALESCE(rd.deleted, false) = false
                          AND COALESCE(rm.isdeleted, false) = false
@@ -92,6 +92,7 @@ namespace medico_backend.Class
                   ) lp ON true
                  WHERE lrm.tenant_code = @t
                    AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                   AND lrm.requestdatetime >= @fromUtc
                    AND lrm.requestdatetime <  @toUtc
                    AND (@bh  IS NULL OR lrm.enteredbhcode = @bh)
                    AND (@cnt IS NULL OR lrm.cntcode = @cnt)
@@ -447,7 +448,7 @@ namespace medico_backend.Class
                         JOIN receipt_master rm
                           ON rm.receiptguid = rd.receiptguid
                          AND rm.tenant_code = rd.tenant_code
-                       WHERE rd.requestguid::text = lrm.requestguid::text
+                       WHERE rd.requestguid = lrm.requestguid
                          AND rd.tenant_code = lrm.tenant_code
                          AND COALESCE(rd.deleted, false) = false
                          AND COALESCE(rm.isdeleted, false) = false
@@ -455,6 +456,7 @@ namespace medico_backend.Class
                   ) lp ON true
                  WHERE lrm.tenant_code = @t
                    AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
+                   AND (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc)
                    AND (@cnttid IS NOT NULL OR lrm.requestdatetime < @toUtc)
                    AND (@cnttid IS NULL OR lrm.cnttid = @cnttid)
                    AND (@bh  IS NULL OR lrm.enteredbhcode = @bh)
