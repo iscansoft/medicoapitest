@@ -60,16 +60,18 @@ namespace Medico_Backend.Class
             var (startDt, endExcl, startDo, endDo) = ResolveRange(date, fromDate, toDate);
             using IDbConnection db = new NpgsqlConnection(db_conn);
 
-            int totalOps = 0, completed = 0, waiting = 0, booked = 0, walkIn = 0, avgWaitMins = 0, liveDoctors = 0;
+            int totalOps = 0, completed = 0, waiting = 0, booked = 0, rescheduled = 0, walkIn = 0, avgWaitMins = 0, liveDoctors = 0;
             var doctorWise = new List<object>();
 
             try
             {
                 var summary = await db.QueryFirstOrDefaultAsync<dynamic>(@"
                     SELECT
-                        COUNT(*)::int AS total_ops,
-                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) IN ('COMPLETED', 'DONE', 'CHECKED_OUT'))::int AS completed,
-                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) NOT IN ('COMPLETED', 'DONE', 'CHECKED_OUT', 'CANCELLED'))::int AS waiting,
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) <> 'CANCELLED')::int AS total_ops,
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) IN ('COMPLETED', 'DONE', 'CHECKED_OUT', 'REVIEWED'))::int AS completed,
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) IN ('WAITING', 'IN_CONSULTATION', 'ARRIVED', 'REPORT', 'TRANSFERRED', ''))::int AS waiting,
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) = 'BOOKED')::int AS op_booked,
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) = 'RESCHEDULED')::int AS op_rescheduled,
                         COUNT(*) FILTER (WHERE UPPER(COALESCE(reg_type, '')) = 'WALKIN' OR COALESCE(is_direct_walkin, false) = true)::int AS walk_in,
                         COALESCE(AVG(
                             CASE
@@ -98,6 +100,8 @@ namespace Medico_Backend.Class
                     totalOps = (int)(summary.total_ops ?? 0);
                     completed = (int)(summary.completed ?? 0);
                     waiting = (int)(summary.waiting ?? 0);
+                    booked = (int)(summary.op_booked ?? 0);
+                    rescheduled = (int)(summary.op_rescheduled ?? 0);
                     walkIn = (int)(summary.walk_in ?? 0);
                     avgWaitMins = Math.Max(0, (int)(summary.avg_wait ?? 0));
                 }
@@ -106,14 +110,21 @@ namespace Medico_Backend.Class
 
             try
             {
-                booked = await db.ExecuteScalarAsync<int>(@"
-                    SELECT COUNT(*)::int
+                var apptAgg = await db.QueryFirstOrDefaultAsync<dynamic>(@"
+                    SELECT
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(booking_status, '')) NOT IN ('CANCELLED', 'RESCHEDULED'))::int AS booked_cnt,
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(booking_status, '')) = 'RESCHEDULED')::int AS resched_cnt
                     FROM appointment_booking
                     WHERE tenant_code = @tenant_code
                       AND COALESCE(isdeleted, false) = false
-                      AND appointment_date >= @startDt::date AND appointment_date <= @endDoDt::date
-                      AND UPPER(COALESCE(booking_status, '')) NOT IN ('CANCELLED')",
+                      AND appointment_date >= @startDt::date AND appointment_date <= @endDoDt::date",
                     new { tenant_code, startDt, endDoDt = endDo.ToDateTime(TimeOnly.MinValue) });
+
+                if (apptAgg != null)
+                {
+                    booked += (int)(apptAgg.booked_cnt ?? 0);
+                    rescheduled += (int)(apptAgg.resched_cnt ?? 0);
+                }
             }
             catch (Exception ex) { Console.WriteLine($"[BentoDashboard] OpSummary appointment_booking error: {ex.Message}"); }
 
@@ -185,6 +196,7 @@ namespace Medico_Backend.Class
                 completed,
                 waiting,
                 booked_appointments = booked,
+                rescheduled,
                 walk_in_count = walkIn,
                 avg_wait_mins = avgWaitMins,
                 live_doctors_count = liveDoctors,
@@ -276,15 +288,15 @@ namespace Medico_Backend.Class
                            ON dcs.dcode = dm.dcode AND dcs.tenant_code = dm.tenant_code
                     WHERE dm.tenant_code = @tenant_code
                       AND COALESCE(dm.deleted, false) = false
-                    ORDER BY dm.name
-                    LIMIT 30",
+                    ORDER BY (dcs.status IS NOT NULL) DESC, dm.name
+                    LIMIT 100",
                     new { tenant_code })).ToList();
 
                 var opStats = (await db.QueryAsync<dynamic>(@"
                     SELECT
                         dcode,
-                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) IN ('COMPLETED', 'DONE', 'CHECKED_OUT'))::int AS done_cnt,
-                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) NOT IN ('COMPLETED', 'DONE', 'CHECKED_OUT', 'CANCELLED'))::int AS wait_cnt
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) IN ('COMPLETED', 'DONE', 'CHECKED_OUT', 'REVIEWED'))::int AS done_cnt,
+                        COUNT(*) FILTER (WHERE UPPER(COALESCE(visit_status, '')) IN ('WAITING', 'IN_CONSULTATION', 'ARRIVED', 'REPORT', 'TRANSFERRED', ''))::int AS wait_cnt
                     FROM op_registration
                     WHERE tenant_code = @tenant_code
                       AND COALESCE(isdeleted, false) = false
@@ -354,18 +366,22 @@ namespace Medico_Backend.Class
             using IDbConnection db = new NpgsqlConnection(db_conn);
 
             int totalBeds = 0, occupiedBeds = 0, dischargedToday = 0;
+            int inHospitalVisited = 0, outsideVisited = 0, totalVisitingEntries = 0;
             string icuBeds = "0/0", generalBeds = "0/0", deluxeBeds = "0/0";
+            var roomTypes = new List<object>();
             var visitedDoctors = new List<object>();
+            var visitedDoctorPatients = new List<object>();
             var admissionsDischarges = new List<object>();
 
             try
             {
                 var wardRows = (await db.QueryAsync<dynamic>(@"
                     SELECT
-                        COALESCE(wm.name, 'General') AS ward_name,
+                        COALESCE(NULLIF(TRIM(rm.name), ''), COALESCE(NULLIF(TRIM(wm.name), ''), 'General')) AS ward_name,
                         COUNT(DISTINCT bm.bedcode)::int AS total_cnt,
                         COUNT(DISTINCT bm.bedcode) FILTER (WHERE UPPER(COALESCE(bs.status, '')) = 'OCCUPIED')::int AS occ_cnt
                     FROM public.bed_master bm
+                    LEFT JOIN public.roomtype_master rm ON rm.rmtcode = bm.rmtcode AND rm.tenant_code = bm.tenant_code AND COALESCE(rm.deleted, false) = false
                     LEFT JOIN public.ward_master wm ON wm.wrdcode = bm.wrdcode AND wm.tenant_code = bm.tenant_code AND COALESCE(wm.deleted, false) = false
                     LEFT JOIN LATERAL (
                         SELECT status
@@ -375,11 +391,18 @@ namespace Medico_Backend.Class
                         LIMIT 1
                     ) bs ON true
                     WHERE bm.tenant_code = @tenant_code AND COALESCE(bm.deleted, false) = false
-                    GROUP BY wm.name",
+                    GROUP BY COALESCE(NULLIF(TRIM(rm.name), ''), COALESCE(NULLIF(TRIM(wm.name), ''), 'General'))
+                    ORDER BY COUNT(DISTINCT bm.bedcode) DESC",
                     new { tenant_code })).ToList();
 
                 totalBeds = wardRows.Sum(w => (int)(w.total_cnt ?? 0));
                 occupiedBeds = wardRows.Sum(w => (int)(w.occ_cnt ?? 0));
+                roomTypes = wardRows.Select(w => (object)new
+                {
+                    name = (string)w.ward_name,
+                    occupied = (int)(w.occ_cnt ?? 0),
+                    total = (int)(w.total_cnt ?? 0)
+                }).ToList();
 
                 var icu = wardRows.Where(w => ((string)w.ward_name).Contains("ICU", StringComparison.OrdinalIgnoreCase)).ToList();
                 var del = wardRows.Where(w => ((string)w.ward_name).Contains("DELUXE", StringComparison.OrdinalIgnoreCase) || ((string)w.ward_name).Contains("PRIVATE", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -429,12 +452,75 @@ namespace Medico_Backend.Class
                     };
                 }).ToList();
 
-                visitedDoctors = ipRows
-                    .Select(r => (string)(r.doctor_name ?? "Consultant"))
-                    .Distinct()
-                    .Take(4)
-                    .Select(doc => (object)new { doctor_name = doc, status = "Visited" })
-                    .ToList();
+                // Query actual IP visiting doctor entries (In-Hospital vs Outside + Patient-wise)
+                try
+                {
+                    var visitRows = (await db.QueryAsync<dynamic>(@"
+                        SELECT v.custid::bigint AS custid,
+                               TRIM(v.doctor_name) AS doctor_name,
+                               COALESCE(v.specialization, '') AS specialization,
+                               COALESCE(to_char(v.visit_time, 'HH12:MI AM'), to_char(v.entry_time, 'HH12:MI AM')) AS visit_time_str,
+                               CASE WHEN dm.dcode IS NOT NULL THEN 'In-Hospital' ELSE 'Outside' END AS doctor_type
+                        FROM public.ip_nurse_note_visiting_doctor v
+                        LEFT JOIN public.doctor_master dm
+                               ON LOWER(TRIM(dm.name)) = LOWER(TRIM(v.doctor_name))
+                              AND dm.tenant_code = v.tenant_code
+                              AND COALESCE(dm.deleted, false) = false
+                        WHERE v.tenant_code = @tenant_code
+                          AND COALESCE(v.isdeleted, false) = false
+                          AND v.entry_date >= @startDt::date AND v.entry_date < @endExcl::date
+                        ORDER BY v.entry_date DESC, v.entry_time DESC
+                        LIMIT 50",
+                        new { tenant_code, startDt, endExcl })).ToList();
+
+                    totalVisitingEntries = visitRows.Count;
+                    var vCustMap = await LoadCustomerNamesAsync(visitRows.Select(r => (long)(r.custid ?? 0L)));
+
+                    var groupedDocs = visitRows
+                        .GroupBy(r => ((string)r.doctor_name, (string)r.doctor_type))
+                        .ToList();
+
+                    inHospitalVisited = groupedDocs.Count(g => g.Key.Item2 == "In-Hospital");
+                    outsideVisited = groupedDocs.Count(g => g.Key.Item2 == "Outside");
+
+                    visitedDoctors = groupedDocs
+                        .OrderByDescending(g => g.Count())
+                        .Take(6)
+                        .Select(g => (object)new
+                        {
+                            doctor_name = g.Key.Item1,
+                            doctor_type = g.Key.Item2,
+                            patient_count = g.Select(x => (long)(x.custid ?? 0L)).Distinct().Count(),
+                            visit_count = g.Count(),
+                            status = $"{g.Key.Item2} ({g.Count()})"
+                        }).ToList();
+
+                    visitedDoctorPatients = visitRows.Select(r =>
+                    {
+                        long cid = (long)(r.custid ?? 0L);
+                        string pName = vCustMap.TryGetValue(cid, out var found) ? found : $"Patient #{cid}";
+                        return (object)new
+                        {
+                            patient_name = pName,
+                            doctor_name = (string)r.doctor_name,
+                            doctor_type = (string)r.doctor_type,
+                            visit_time = (string)(r.visit_time_str ?? "-"),
+                            status = (string)r.doctor_type
+                        };
+                    }).ToList();
+                }
+                catch (Exception vex) { Console.WriteLine($"[BentoDashboard] IpSummary visiting doctors error: {vex.Message}"); }
+
+                if (visitedDoctors.Count == 0)
+                {
+                    visitedDoctors = ipRows
+                        .Select(r => (string)(r.doctor_name ?? "Consultant"))
+                        .Distinct()
+                        .Take(4)
+                        .Select(doc => (object)new { doctor_name = doc, doctor_type = "In-Hospital", patient_count = 1, visit_count = 1, status = "Visited" })
+                        .ToList();
+                    inHospitalVisited = visitedDoctors.Count;
+                }
             }
             catch (Exception ex) { Console.WriteLine($"[BentoDashboard] IpSummary ip_registration error: {ex.Message}"); }
 
@@ -445,13 +531,18 @@ namespace Medico_Backend.Class
                 available_beds = Math.Max(0, totalBeds - occupiedBeds),
                 discharged_today = dischargedToday,
                 ward_beds = new { icu = icuBeds, general = generalBeds, deluxe = deluxeBeds },
+                room_types = roomTypes,
                 critical_count = 0,
                 stable_count = occupiedBeds,
                 critical_percent = 0,
                 stable_percent = occupiedBeds > 0 ? 100 : 0,
                 visited_rounds = visitedDoctors.Count,
                 total_rounds = visitedDoctors.Count,
+                visiting_total_entries = totalVisitingEntries,
+                in_hospital_visited_count = inHospitalVisited,
+                outside_visited_count = outsideVisited,
                 visited_doctors = visitedDoctors,
+                visited_doctor_patients = visitedDoctorPatients,
                 admissions_discharges = admissionsDischarges
             };
         }
@@ -465,11 +556,29 @@ namespace Medico_Backend.Class
             int completed = 0, inProgress = 0, scheduled = 0;
             string currentProc = "No active surgery", otRoomName = "OT-1", otRoomStatus = "Idle", otSurgeon = "-", otCompletedTime = "-", otInProgressTime = "-", otScheduledTime = "-";
             var otRows = new List<object>();
+            var otRooms = new List<object>();
 
             try
             {
+                var masterRooms = (await db.QueryAsync<dynamic>(@"
+                    SELECT ot_id, COALESCE(ot_name, 'OT-1') AS ot_name
+                    FROM ot_master
+                    WHERE tenant_code = @tenant_code AND COALESCE(isdeleted, false) = false
+                    ORDER BY ot_name",
+                    new { tenant_code })).ToList();
+
                 var rows = (await db.QueryAsync<dynamic>(@"
-                    SELECT s.schedule_id, COALESCE(s.status, 'BOOKED') AS status,
+                    SELECT s.schedule_id,
+                           s.ot_id,
+                           CASE
+                               WHEN UPPER(COALESCE(s.status, '')) IN ('COMPLETED', 'DONE', 'FINISHED')
+                                 OR UPPER(COALESCE(r.status, '')) IN ('COMPLETED', 'DONE', 'FINISHED') THEN 'COMPLETED'
+                               WHEN UPPER(COALESCE(s.status, '')) IN ('IN_PROGRESS', 'IN PROGRESS', 'STARTED')
+                                 OR UPPER(COALESCE(r.status, '')) IN ('IN_PROGRESS', 'IN PROGRESS', 'STARTED') THEN 'IN_PROGRESS'
+                               WHEN UPPER(COALESCE(s.status, '')) = 'CANCELLED'
+                                 OR UPPER(COALESCE(r.status, '')) = 'CANCELLED' THEN 'CANCELLED'
+                               ELSE COALESCE(NULLIF(s.status, ''), r.status, 'BOOKED')
+                           END AS status,
                            COALESCE(to_char(s.scheduled_time, 'HH12:MI AM'), '-') AS from_time,
                            COALESCE(m.ot_name, 'OT-1') AS ot_name,
                            COALESCE(r.procedure_name, 'Surgery') AS procedure_name,
@@ -485,16 +594,15 @@ namespace Medico_Backend.Class
                     ORDER BY s.scheduled_date, s.scheduled_time",
                     new { tenant_code, startDt, endDoDt = endDo.ToDateTime(TimeOnly.MinValue) })).ToList();
 
-                var compRow = rows.FirstOrDefault(r => string.Equals((string?)r.status, "COMPLETED", StringComparison.OrdinalIgnoreCase));
-                var liveRow = rows.FirstOrDefault(r => string.Equals((string?)r.status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals((string?)r.status, "IN PROGRESS", StringComparison.OrdinalIgnoreCase));
-                var nextRow = rows.FirstOrDefault(r => !string.Equals((string?)r.status, "COMPLETED", StringComparison.OrdinalIgnoreCase)
+                var activeRows = rows.Where(r => !string.Equals((string?)r.status, "CANCELLED", StringComparison.OrdinalIgnoreCase)).ToList();
+                var compRow = activeRows.FirstOrDefault(r => string.Equals((string?)r.status, "COMPLETED", StringComparison.OrdinalIgnoreCase));
+                var liveRow = activeRows.FirstOrDefault(r => string.Equals((string?)r.status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase));
+                var nextRow = activeRows.FirstOrDefault(r => !string.Equals((string?)r.status, "COMPLETED", StringComparison.OrdinalIgnoreCase)
                     && !string.Equals((string?)r.status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase));
 
-                completed = rows.Count(r => string.Equals((string?)r.status, "COMPLETED", StringComparison.OrdinalIgnoreCase));
-                inProgress = rows.Count(r => string.Equals((string?)r.status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals((string?)r.status, "IN PROGRESS", StringComparison.OrdinalIgnoreCase));
-                scheduled = Math.Max(0, rows.Count - completed - inProgress);
+                completed = activeRows.Count(r => string.Equals((string?)r.status, "COMPLETED", StringComparison.OrdinalIgnoreCase));
+                inProgress = activeRows.Count(r => string.Equals((string?)r.status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase));
+                scheduled = Math.Max(0, activeRows.Count - completed - inProgress);
 
                 if (compRow != null) otCompletedTime = (string)compRow.from_time;
                 if (liveRow != null)
@@ -502,24 +610,55 @@ namespace Medico_Backend.Class
                     otInProgressTime = (string)liveRow.from_time;
                     currentProc = $"{liveRow.ot_name} • {liveRow.procedure_name}";
                     otRoomName = (string)liveRow.ot_name;
-                    otRoomStatus = (string)liveRow.status;
+                    otRoomStatus = "In Progress";
                     otSurgeon = (string)liveRow.surgeon_name;
                 }
                 if (nextRow != null) otScheduledTime = (string)nextRow.from_time;
 
-                var custMap = await LoadCustomerNamesAsync(rows.Select(r => (long)(r.custid ?? 0L)));
-                otRows = rows.Select(r =>
+                var custMap = await LoadCustomerNamesAsync(activeRows.Select(r => (long)(r.custid ?? 0L)));
+                otRows = activeRows.Select(r =>
                 {
                     long cid = (long)(r.custid ?? 0L);
                     string pName = cid > 0 && custMap.TryGetValue(cid, out var found) ? $"{found} (UHID: {cid})" : (string)r.procedure_name;
                     return (object)new
                     {
                         patient_name = pName,
+                        procedure_name = (string)r.procedure_name,
                         ot_name = (string)r.ot_name,
                         surgeon_name = (string)r.surgeon_name,
+                        scheduled_time = (string)r.from_time,
                         status = (string)r.status
                     };
                 }).ToList();
+
+                foreach (var mr in masterRooms)
+                {
+                    Guid otId = (Guid)mr.ot_id;
+                    string rName = (string)mr.ot_name;
+                    var roomSched = activeRows.Where(x => x.ot_id != null && (Guid)x.ot_id == otId).ToList();
+                    var rLive = roomSched.FirstOrDefault(x => string.Equals((string?)x.status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase))
+                        ?? roomSched.FirstOrDefault(x => !string.Equals((string?)x.status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+                        ?? roomSched.FirstOrDefault();
+
+                    string rStatus = roomSched.Any(x => string.Equals((string?)x.status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase))
+                        ? "In Progress"
+                        : (roomSched.Any(x => !string.Equals((string?)x.status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+                            ? "Scheduled"
+                            : (roomSched.Count > 0 ? "Completed" : "Idle"));
+
+                    long rCid = rLive != null ? (long)(rLive.custid ?? 0L) : 0L;
+                    string rPat = rCid > 0 && custMap.TryGetValue(rCid, out var pn) ? pn : "-";
+                    otRooms.Add(new
+                    {
+                        ot_name = rName,
+                        status = rStatus,
+                        surgeon_name = rLive != null ? (string)rLive.surgeon_name : "-",
+                        procedure_name = rLive != null ? (string)rLive.procedure_name : "No surgery",
+                        patient_name = rPat,
+                        total_count = roomSched.Count,
+                        completed_count = roomSched.Count(x => string.Equals((string?)x.status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+                    });
+                }
             }
             catch (Exception ex) { Console.WriteLine($"[BentoDashboard] OtLive error: {ex.Message}"); }
 
@@ -535,6 +674,7 @@ namespace Medico_Backend.Class
                 room_name = otRoomName,
                 room_status = otRoomStatus,
                 room_surgeon = otSurgeon,
+                rooms = otRooms,
                 schedule = otRows
             };
         }
@@ -650,8 +790,9 @@ namespace Medico_Backend.Class
                         COUNT(*) FILTER (WHERE expirydate > @d30 AND expirydate <= @d60)::int AS exp60_cnt,
                         COUNT(*) FILTER (WHERE expirydate > @d60 AND expirydate <= @d90)::int AS exp90_cnt
                     FROM public.stock_master
-                    WHERE tenantcode = @tenant_code
+                    WHERE (tenantcode = @tenant_code OR TRIM(tenantcode) = TRIM(@tenant_code))
                       AND COALESCE(deleted, false) = false
+                      AND COALESCE(isactive, true) = true
                       AND COALESCE(closingstock, 0) > 0",
                     new { tenant_code, today, d30 = today.AddDays(30), d60 = today.AddDays(60), d90 = today.AddDays(90) });
 
@@ -669,14 +810,15 @@ namespace Medico_Backend.Class
                            COALESCE(sm.closingstock, 0)::int AS qty,
                            sm.expirydate
                     FROM public.stock_master sm
-                    LEFT JOIN public.item_master im ON im.itemcode = sm.itemcode AND im.tenantcode = sm.tenantcode
-                    WHERE sm.tenantcode = @tenant_code
+                    LEFT JOIN public.item_master im ON im.itemcode = sm.itemcode AND TRIM(im.tenantcode) = TRIM(sm.tenantcode) AND COALESCE(im.deleted, false) = false
+                    WHERE (sm.tenantcode = @tenant_code OR TRIM(sm.tenantcode) = TRIM(@tenant_code))
                       AND COALESCE(sm.deleted, false) = false
+                      AND COALESCE(sm.isactive, true) = true
                       AND COALESCE(sm.closingstock, 0) > 0
                       AND sm.expirydate IS NOT NULL
                       AND sm.expirydate <= @d90
                     ORDER BY sm.expirydate ASC
-                    LIMIT 15",
+                    LIMIT 100",
                     new { tenant_code, d90 = today.AddDays(90) });
 
                 expiryItems = items.Select(i =>
@@ -729,12 +871,12 @@ namespace Medico_Backend.Class
                 var lab = await db.QueryFirstOrDefaultAsync<dynamic>(@"
                     SELECT
                         COUNT(*)::int AS total_cases,
-                        COUNT(*) FILTER (WHERE UPPER(COALESCE(status, '')) IN ('COMPLETED', 'REPORT_RECEIVED', 'VERIFIED'))::int AS completed_cases
+                        COUNT(*) FILTER (WHERE COALESCE(resultstatus, false) = true OR COALESCE(isverified, false) = true)::int AS completed_cases
                     FROM lab_request_master
                     WHERE tenant_code = @tenant_code
                       AND COALESCE(isdeleted, false) = false
                       AND COALESCE(deleted, false) = false
-                      AND requestdate >= @startDt AND requestdate < @endExcl",
+                      AND requestdatetime >= @startDt AND requestdatetime < @endExcl",
                     new { tenant_code, startDt, endExcl });
 
                 if (lab != null)
