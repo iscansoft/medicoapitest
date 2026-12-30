@@ -291,5 +291,9 @@ public class LabSettingModel
 
         // Doctor consumption: true = doctor consumption is required/enabled, false = not required
         public bool? is_doctor_consumption_required { get; set; } = false;
+
+        // Test name filter options
+        public bool? test_filter_by_shortname_required { get; set; } = false;
+        public bool? test_filter_by_name_required { get; set; } = false;
     }
 }

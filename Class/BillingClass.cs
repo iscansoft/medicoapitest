@@ -6336,11 +6336,23 @@ namespace medico_backend.Class
             }
         }
 
-        public async Task<List<PatientBillSummaryDto>> GetPatientBillsByCustId(decimal custid, string tenantCode)
+        public async Task<(List<PatientBillSummaryDto> data, int totalCount)> GetPatientBillsByCustId(
+            decimal custid, string tenantCode, int page = 1, int pagesize = 20)
         {
             using var db = GetConnection();
 
-            var masters = (await db.QueryAsync<PatientBillSummaryDto>(@"
+            page = Math.Max(page, 1);
+            pagesize = Math.Clamp(pagesize, 1, 200);
+            int offset = (page - 1) * pagesize;
+
+            string sql = @"
+                SELECT COUNT(*)::int
+                FROM lab_request_master lrm
+                WHERE lrm.custid = @custid
+                  AND lrm.tenant_code = @tenantCode
+                  AND COALESCE(lrm.isdeleted, false) = false
+                  AND COALESCE(lrm.deleted, false) = false;
+
                 SELECT
                     lrm.requestguid,
                     COALESCE(NULLIF(TRIM(lrm.requestsno::text), ''), '') AS bill_no,
@@ -6356,11 +6368,15 @@ namespace medico_backend.Class
                   AND lrm.tenant_code = @tenantCode
                   AND COALESCE(lrm.isdeleted, false) = false
                   AND COALESCE(lrm.deleted, false) = false
-                ORDER BY lrm.requestdatetime DESC",
-                new { custid, tenantCode })).ToList();
+                ORDER BY lrm.requestdatetime DESC
+                LIMIT @limit OFFSET @offset;";
+
+            using var multi = await db.QueryMultipleAsync(sql, new { custid, tenantCode, limit = pagesize, offset });
+            int totalCount = await multi.ReadFirstAsync<int>();
+            var masters = (await multi.ReadAsync<PatientBillSummaryDto>()).ToList();
 
             if (masters.Count == 0)
-                return masters;
+                return (masters, totalCount);
 
             var guids = masters.Select(m => m.requestguid).Distinct().ToArray();
 
@@ -6396,7 +6412,7 @@ namespace medico_backend.Class
                     m.items = items;
             }
 
-            return masters;
+            return (masters, totalCount);
         }
     }
 }

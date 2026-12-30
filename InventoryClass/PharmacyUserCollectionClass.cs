@@ -187,6 +187,7 @@ namespace medico_backend.InventoryClass
                        {smCntExpr} AS cntcode,
                        {smCnttidSelect} AS cnttid,
                        {smTxTimeSelect} AS tx_time,
+                       UPPER(COALESCE(NULLIF(TRIM(sm.salestype), ''), '')) AS salestype,
                        COALESCE(NULLIF(TRIM(sm.paymentmode), ''), 'CASH') AS raw_paymode,
                        COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount, 0)))::float8 AS gross_amount,
                        (ABS(COALESCE(sm.discountamount, 0)) + COALESCE(sdisc.item_discount, 0))::float8 AS discount_amount,
@@ -231,8 +232,8 @@ namespace medico_backend.InventoryClass
                     ? $"AND (@wh IS NULL OR {dueWhSelect} = @wh)"
                     : "AND (@wh IS NULL OR @wh = 0)";
                 string dueCnttidSelect = dcmHasCnttid
-                    ? (smHasCnttid ? "COALESCE(NULLIF(TRIM(m.cnttid::text), ''), NULLIF(TRIM(sm.cnttid::text), ''), '')" : "COALESCE(NULLIF(TRIM(m.cnttid::text), ''), '')")
-                    : (smHasCnttid ? "COALESCE(NULLIF(TRIM(sm.cnttid::text), ''), '')" : "''");
+                    ? "COALESCE(NULLIF(TRIM(m.cnttid::text), ''), '')"
+                    : "''";
 
                 string dueSql = $@"
                     SELECT d.salescode,
@@ -271,8 +272,8 @@ namespace medico_backend.InventoryClass
                     ? $"AND (@wh IS NULL OR {retWhSelect} = @wh)"
                     : "AND (@wh IS NULL OR @wh = 0)";
                 string retCnttidSelect = srmHasCnttid
-                    ? (smHasCnttid ? "COALESCE(NULLIF(TRIM(r.cnttid::text), ''), NULLIF(TRIM(sm.cnttid::text), ''), '')" : "COALESCE(NULLIF(TRIM(r.cnttid::text), ''), '')")
-                    : (smHasCnttid ? "COALESCE(NULLIF(TRIM(sm.cnttid::text), ''), '')" : "''");
+                    ? "COALESCE(NULLIF(TRIM(r.cnttid::text), ''), '')"
+                    : "''";
                 string retDateCol = srmHasCreated ? "r.createddate" : "r.billdate";
 
                 string retSql = $@"
@@ -491,6 +492,10 @@ namespace medico_backend.InventoryClass
                 b.roundoff += r.roundoff;
                 b.net_amount += r.net_amount;
                 b.due_amount += r.due_amount;
+                if (r.salestype.StartsWith("OP") || r.salestype.StartsWith("OUTPATIENT"))
+                    b.op_balance += r.due_amount;
+                else if (r.salestype.StartsWith("IP") || r.salestype.StartsWith("INPATIENT"))
+                    b.ip_balance += r.due_amount;
 
                 var st = GetStore(r.warehousecode);
                 st.bill_count++;
@@ -499,6 +504,10 @@ namespace medico_backend.InventoryClass
                 st.roundoff += r.roundoff;
                 st.net_amount += r.net_amount;
                 st.due_amount += r.due_amount;
+                if (r.salestype.StartsWith("OP") || r.salestype.StartsWith("OUTPATIENT"))
+                    st.op_balance += r.due_amount;
+                else if (r.salestype.StartsWith("IP") || r.salestype.StartsWith("INPATIENT"))
+                    st.ip_balance += r.due_amount;
 
                 if (r.paid_amount > 0.004)
                 {
@@ -588,6 +597,9 @@ namespace medico_backend.InventoryClass
                 b.net_amount = R(b.net_amount);
                 b.old_due_collected = R(b.old_due_collected);
                 b.due_amount = R(b.due_amount);
+                b.op_balance = R(b.op_balance);
+                b.ip_balance = R(b.ip_balance);
+                b.balance = R(b.due_amount);
                 b.sales_return = R(b.sales_return);
                 return b;
             }).OrderByDescending(b => b.net_amount).ToList();
@@ -597,6 +609,12 @@ namespace medico_backend.InventoryClass
                 c.today_bill_collected = R(c.today_bill_collected);
                 c.old_due_collected = R(c.old_due_collected);
                 c.total_collected = R(c.today_bill_collected + c.old_due_collected);
+                if (billMap.TryGetValue(c.usercode, out var ub))
+                {
+                    c.op_balance = ub.op_balance;
+                    c.ip_balance = ub.ip_balance;
+                    c.balance = ub.balance;
+                }
                 c.sales_return = R(c.sales_return);
                 c.net_cash_in = R(c.total_collected - c.sales_return);
                 c.paymodes = userPmMap.TryGetValue(c.usercode, out var upm) ? FinalizePaymodes(upm) : new List<PharmacyPaymodeSummary>();
@@ -613,6 +631,9 @@ namespace medico_backend.InventoryClass
                 s.old_due_collected = R(s.old_due_collected);
                 s.total_collected = R(s.today_bill_collected + s.old_due_collected);
                 s.due_amount = R(s.due_amount);
+                s.op_balance = R(s.op_balance);
+                s.ip_balance = R(s.ip_balance);
+                s.balance = R(s.due_amount);
                 s.sales_return = R(s.sales_return);
                 s.net_cash_in = R(s.total_collected - s.sales_return);
                 s.paymodes = storePmMap.TryGetValue(s.warehousecode, out var spm) ? FinalizePaymodes(spm) : new List<PharmacyPaymodeSummary>();
@@ -629,6 +650,9 @@ namespace medico_backend.InventoryClass
                 roundoff = R(bills.Sum(x => x.roundoff)),
                 net_amount = R(bills.Sum(x => x.net_amount)),
                 due_amount = R(bills.Sum(x => x.due_amount)),
+                op_balance = R(bills.Sum(x => x.op_balance)),
+                ip_balance = R(bills.Sum(x => x.ip_balance)),
+                balance = R(bills.Sum(x => x.balance)),
                 today_bill_collected = R(cash.Sum(x => x.today_bill_collected)),
                 old_due_collected = R(cash.Sum(x => x.old_due_collected)),
                 total_collected = R(cash.Sum(x => x.total_collected)),
@@ -817,6 +841,7 @@ namespace medico_backend.InventoryClass
             public int cntcode { get; set; }
             public string cnttid { get; set; } = string.Empty;
             public DateTime tx_time { get; set; }
+            public string salestype { get; set; } = string.Empty;
             public string raw_paymode { get; set; } = string.Empty;
             public double gross_amount { get; set; }
             public double discount_amount { get; set; }

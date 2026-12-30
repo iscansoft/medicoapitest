@@ -70,14 +70,26 @@ namespace medico_backend.Class
                        COALESCE(SUM(COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS concession_amount,
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS net_amount,
                        COALESCE(SUM(COALESCE(lrm.advanceamount, 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS advance_used,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)) - COALESCE(lp.later_paid, 0)), 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)) - COALESCE(lp.later_paid, 0)), 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)) - COALESCE(lp.later_paid, 0)), 0)) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
                        COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true))::int AS cancelled_count,
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)), 0)::float8 AS cancelled_amount,
                        COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL)::int AS edited_count,
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE lrm.requestdatetime >= @fromUtc AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL), 0)::float8 AS edited_amount
                   FROM lab_request_master lrm
+                  LEFT JOIN LATERAL (
+                      SELECT COALESCE(SUM(rd.receiptamount), 0)::float8 AS later_paid
+                        FROM receipt_details rd
+                        JOIN receipt_master rm
+                          ON rm.receiptguid = rd.receiptguid
+                         AND rm.tenant_code = rd.tenant_code
+                       WHERE rd.requestguid::text = lrm.requestguid::text
+                         AND rd.tenant_code = lrm.tenant_code
+                         AND COALESCE(rd.deleted, false) = false
+                         AND COALESCE(rm.isdeleted, false) = false
+                         AND rm.receiptdate >= @toUtc
+                  ) lp ON true
                  WHERE lrm.tenant_code = @t
                    AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
                    AND lrm.requestdatetime <  @toUtc
@@ -85,8 +97,7 @@ namespace medico_backend.Class
                    AND (@cnt IS NULL OR lrm.cntcode = @cnt)
                    AND (@uc  IS NULL OR COALESCE(lrm.usercode, 0) = @uc)
                  GROUP BY COALESCE(lrm.usercode, 0)
-                 HAVING COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc) > 0
-                     OR COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0) > 0.05";
+                 HAVING COUNT(*) FILTER (WHERE lrm.requestdatetime >= @fromUtc) > 0";
 
             // 2) User-wise cash collected from receipt_master (+ receipt_details -> lab_request_master for today vs old due & pmc split)
             const string cashSql = @"
@@ -422,14 +433,26 @@ namespace medico_backend.Class
                        COALESCE(SUM(COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS concession_amount,
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS net_amount,
                        COALESCE(SUM(COALESCE(lrm.advanceamount, 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS advance_used,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
-                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)) - COALESCE(lp.later_paid, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS due_amount,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)) - COALESCE(lp.later_paid, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND lrm.ip_id IS NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS op_balance,
+                       COALESCE(SUM(GREATEST(COALESCE(lrm.totalamount, 0) - GREATEST(0, LEAST(COALESCE(lrm.paidamount, 0), COALESCE(lrm.totalamount, 0)) - COALESCE(lp.later_paid, 0)), 0)) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND lrm.ip_id IS NOT NULL AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false), 0)::float8 AS ip_balance,
                        COUNT(*) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true))::int AS cancelled_count,
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND (COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)), 0)::float8 AS cancelled_amount,
                        COUNT(*) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL)::int AS edited_count,
                        COALESCE(SUM(lrm.totalamount) FILTER (WHERE (@cnttid IS NOT NULL OR lrm.requestdatetime >= @fromUtc) AND COALESCE(lrm.isdeleted, false) = false AND COALESCE(lrm.deleted, false) = false AND lrm.alteredbhcode IS NOT NULL), 0)::float8 AS edited_amount
                   FROM lab_request_master lrm
+                  LEFT JOIN LATERAL (
+                      SELECT COALESCE(SUM(rd.receiptamount), 0)::float8 AS later_paid
+                        FROM receipt_details rd
+                        JOIN receipt_master rm
+                          ON rm.receiptguid = rd.receiptguid
+                         AND rm.tenant_code = rd.tenant_code
+                       WHERE rd.requestguid::text = lrm.requestguid::text
+                         AND rd.tenant_code = lrm.tenant_code
+                         AND COALESCE(rd.deleted, false) = false
+                         AND COALESCE(rm.isdeleted, false) = false
+                         AND rm.receiptdate >= @toUtc
+                  ) lp ON true
                  WHERE lrm.tenant_code = @t
                    AND (lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))
                    AND (@cnttid IS NOT NULL OR lrm.requestdatetime < @toUtc)

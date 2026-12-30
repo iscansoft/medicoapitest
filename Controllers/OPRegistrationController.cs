@@ -365,13 +365,15 @@ namespace medico_backend.Controllers
             return Ok(data);
         }
 
-        // GET api/OpRegistration/by-customer?custid=1001
+        // GET api/OpRegistration/by-customer?custid=1001&page=1&pagesize=20
         [HttpGet("by-customer")]
         public async Task<IActionResult> GetByCustomer(
             [FromQuery] decimal custid,
             [FromQuery] DateOnly? from_date = null,
             [FromQuery] DateOnly? to_date = null,
-            [FromQuery] string? visit_status = null)
+            [FromQuery] string? visit_status = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int pagesize = 20)
         {
             if (custid <= 0)
                 return BadRequest(new { message = "Valid custid is required" });
@@ -380,8 +382,12 @@ namespace medico_backend.Controllers
             if (string.IsNullOrWhiteSpace(tenant))
                 return BadRequest(new { message = "tenant_code header is required" });
 
-            var data = await cls.GetOpRegistrationsByCustomer(custid, tenant, from_date, to_date, visit_status);
-            return Ok(data);
+            page = Math.Max(page, 1);
+            pagesize = Math.Clamp(pagesize, 1, 200);
+
+            var (data, total) = await cls.GetOpRegistrationsByCustomer(
+                custid, tenant, from_date, to_date, visit_status, page, pagesize);
+            return Ok(new { total, page, pageSize = pagesize, data });
         }
     }
 }

@@ -1574,10 +1574,16 @@ namespace medico_backend.Class
             var p = new DynamicParameters();
             p.Add("t", tenantCode);
 
-            // ── Base condition — DUE receipts only, not deleted ───────────────────────
+            DateTime todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(DateTime.UtcNow.AddHours(5.5).Date, DateTimeKind.Unspecified),
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+            p.Add("todayStart", todayStartUtc);
+
+            // ── Base condition — DUE receipts only, not deleted (exclude today) ─────
             string where = @"WHERE r.tenant_code = @t
        AND COALESCE(r.isdeleted, false) = false
-       AND r.receipttype = 'DUE' ";
+       AND r.receipttype = 'DUE'
+       AND r.receiptdate < @todayStart ";
 
             // ── Optional filters ──────────────────────────────────────────────────────
             if (filter.bhcode.HasValue) { where += " AND r.enteredbhcode = @bh "; p.Add("bh", filter.bhcode); }
@@ -1816,10 +1822,16 @@ LEFT JOIN lab_request_master lrm
             var p = new DynamicParameters();
             p.Add("t", tenantCode);
 
+            DateTime todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(DateTime.UtcNow.AddHours(5.5).Date, DateTimeKind.Unspecified),
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+            p.Add("todayStart", todayStartUtc);
+
             string where = @"WHERE lrm.tenant_code = @t
                    AND COALESCE(lrm.isdeleted, false) = false
                    AND COALESCE(lrm.deleted,   false) = false
                    AND lrm.bill_category = 'HMS'
+                   AND lrm.requestdatetime < @todayStart
                    AND (COALESCE(lrm.totalamount, 0)
                       - COALESCE(lrm.paidamount,  0)) > 0.05 ";
 
@@ -1945,7 +1957,14 @@ LEFT JOIN lab_request_master lrm
             var p = new DynamicParameters();
             p.Add("t", tenantCode);
 
-            string where = @"WHERE rm.tenant_code = @t AND COALESCE(rm.isdeleted, false) = false ";
+            DateTime todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(DateTime.UtcNow.AddHours(5.5).Date, DateTimeKind.Unspecified),
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+            p.Add("todayStart", todayStartUtc);
+
+            string where = @"WHERE rm.tenant_code = @t
+                               AND COALESCE(rm.isdeleted, false) = false
+                               AND rm.receiptdate < @todayStart ";
 
             if (filter.bhcode.HasValue) { where += " AND rm.enteredbhcode = @bh "; p.Add("bh", filter.bhcode); }
             if (filter.cntcode.HasValue) { where += " AND rm.cntcode = @cnt "; p.Add("cnt", filter.cntcode); }

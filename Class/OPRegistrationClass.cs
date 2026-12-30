@@ -3482,20 +3482,38 @@ AND b.tenant_code = @tenant_code
             }
         }
 
-        public async Task<List<OpRegistrationListModel>> GetOpRegistrationsByCustomer(
+        public async Task<(List<OpRegistrationListModel> data, int totalCount)> GetOpRegistrationsByCustomer(
             decimal custid,
             string tenant_code,
             DateOnly? from_date = null,
             DateOnly? to_date = null,
-            string? visit_status = null)
+            string? visit_status = null,
+            int page = 1,
+            int pagesize = 20)
         {
             await using var db = new NpgsqlConnection(_db_conn);
             await db.OpenAsync();
 
+            page = Math.Max(page, 1);
+            pagesize = Math.Clamp(pagesize, 1, 200);
+            int offset = (page - 1) * pagesize;
+
             DateOnly? toDateExclusive = to_date?.AddDays(1);
             string? status = string.IsNullOrWhiteSpace(visit_status) ? null : visit_status.Trim().ToUpperInvariant();
 
-            string sql = @"
+            string whereSql = @"
+                WHERE o.isdeleted = false
+                  AND o.tenant_code = @tenant_code
+                  AND o.custid = @custid
+                  AND (@from_date::date IS NULL OR o.visit_date >= @from_date::date)
+                  AND (@to_date_exclusive::date IS NULL OR o.visit_date < @to_date_exclusive::date)
+                  AND (@status::text IS NULL OR UPPER(COALESCE(o.visit_status, '')) = @status::text)";
+
+            string sql = $@"
+                SELECT COUNT(*)::int
+                FROM op_registration o
+                {whereSql};
+
                 SELECT
                     o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
                     o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
@@ -3510,24 +3528,25 @@ AND b.tenant_code = @tenant_code
                        ON dm.dcode = o.dcode AND dm.tenant_code = o.tenant_code AND dm.deleted = false
                 LEFT JOIN doctor_appointment_slot_details sd
                        ON sd.slot_detail_id = o.slot_detail_id AND sd.tenant_code = o.tenant_code
-                WHERE o.isdeleted = false
-                  AND o.tenant_code = @tenant_code
-                  AND o.custid = @custid
-                  AND (@from_date::date IS NULL OR o.visit_date >= @from_date::date)
-                  AND (@to_date_exclusive::date IS NULL OR o.visit_date < @to_date_exclusive::date)
-                  AND (@status::text IS NULL OR UPPER(COALESCE(o.visit_status, '')) = @status::text)
-                ORDER BY o.visit_date DESC, o.created_at DESC;";
+                {whereSql}
+                ORDER BY o.visit_date DESC, o.created_at DESC
+                LIMIT @limit OFFSET @offset;";
 
-            var list = (await db.QueryAsync<OpRegistrationListModel>(sql, new
+            using var multi = await db.QueryMultipleAsync(sql, new
             {
                 custid,
                 tenant_code,
                 from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
                 to_date_exclusive = toDateExclusive.HasValue ? toDateExclusive.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
-                status
-            })).ToList();
+                status,
+                limit = pagesize,
+                offset
+            });
 
-            if (list.Count == 0) return list;
+            int totalCount = await multi.ReadFirstAsync<int>();
+            var list = (await multi.ReadAsync<OpRegistrationListModel>()).ToList();
+
+            if (list.Count == 0) return (list, totalCount);
 
             using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
             var cust = await custDb.QueryFirstOrDefaultAsync<dynamic>(@"
@@ -3571,7 +3590,7 @@ AND b.tenant_code = @tenant_code
                 }
             }
 
-            return list;
+            return (list, totalCount);
         }
     }
 }

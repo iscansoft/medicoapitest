@@ -419,9 +419,12 @@ namespace medico_backend.Controller
             return Ok(data);
         }
 
-        // GET /api/Billing/patient-bills?custid=123
+        // GET /api/Billing/patient-bills?custid=123&page=1&pagesize=20
         [HttpGet("patient-bills")]
-        public async Task<IActionResult> GetPatientBillsByCustId([FromQuery] decimal custid)
+        public async Task<IActionResult> GetPatientBillsByCustId(
+            [FromQuery] decimal custid,
+            [FromQuery] int page = 1,
+            [FromQuery] int pagesize = 20)
         {
             if (custid <= 0)
                 return BadRequest(new { message = "Valid custid is required." });
@@ -430,8 +433,11 @@ namespace medico_backend.Controller
             if (string.IsNullOrEmpty(tenant))
                 return BadRequest(new { message = "tenant_code header is required." });
 
-            var result = await _billingService.GetPatientBillsByCustId(custid, tenant);
-            return Ok(result);
+            page = Math.Max(page, 1);
+            pagesize = Math.Clamp(pagesize, 1, 200);
+
+            var (data, total) = await _billingService.GetPatientBillsByCustId(custid, tenant, page, pagesize);
+            return Ok(new { total, page, pageSize = pagesize, data });
         }
     }
 }

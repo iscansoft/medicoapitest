@@ -26,6 +26,9 @@ namespace medico_backend.InventoryModel
         public double roundoff { get; set; }
         public double net_amount { get; set; }
         public double due_amount { get; set; }
+        public double op_balance { get; set; }
+        public double ip_balance { get; set; }
+        public double balance { get; set; }
         public double today_bill_collected { get; set; }
         public double old_due_collected { get; set; }
         public double total_collected { get; set; }
@@ -46,6 +49,9 @@ namespace medico_backend.InventoryModel
         public double old_due_collected { get; set; }
         public double total_collected { get; set; }
         public double due_amount { get; set; }
+        public double op_balance { get; set; }
+        public double ip_balance { get; set; }
+        public double balance { get; set; }
         public double sales_return { get; set; }
         public double net_cash_in { get; set; }
         public List<PharmacyPaymodeSummary> paymodes { get; set; } = new();
@@ -62,6 +68,9 @@ namespace medico_backend.InventoryModel
         public double net_amount { get; set; }
         public double old_due_collected { get; set; }
         public double due_amount { get; set; }
+        public double op_balance { get; set; }
+        public double ip_balance { get; set; }
+        public double balance { get; set; }
         public double sales_return { get; set; }
     }
 
@@ -73,6 +82,9 @@ namespace medico_backend.InventoryModel
         public double today_bill_collected { get; set; }
         public double old_due_collected { get; set; }
         public double total_collected { get; set; }
+        public double op_balance { get; set; }
+        public double ip_balance { get; set; }
+        public double balance { get; set; }
         public double sales_return { get; set; }
         public double net_cash_in { get; set; }
         public List<PharmacyPaymodeSummary> paymodes { get; set; } = new();

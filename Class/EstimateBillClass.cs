@@ -144,6 +144,7 @@ namespace medico_backend.Class
 
                     // Same header arithmetic as actual billing
                     double gross = req.items.Sum(x => x.amount ?? 0);
+                    double itemDiscount = req.items.Sum(x => x.discount ?? 0);
                     double discount = (req.discountamount ?? 0) + (req.specialdiscount ?? 0) + (req.ourdiscount ?? 0);
 
                     m.custid = req.custid;
@@ -161,7 +162,7 @@ namespace medico_backend.Class
                     m.ourdispercentage = req.ourdispercentage ?? 0;
                     m.ourdiscount = req.ourdiscount ?? 0;
                     m.referral_concession_reason = req.referral_concession_reason?.Trim();
-                    m.totalamount = Math.Max(gross - discount, 0);
+                    m.totalamount = Math.Max(gross - discount - itemDiscount, 0);
                     m.remarks = req.remarks;
                     m.enteredbhcode = req.enteredbhcode;
                     m.ibsdate = now;
