@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Medico_Backend.Class;
 using Medico_Backend.Model;
 
@@ -78,7 +78,7 @@ namespace Medico_Backend.Controllers
                 return BadRequest("tenant_code header is required");
 
             var result = await cls.Insert(data, tenant_code);
-            return Ok(result);
+            return result == "Success" ? Ok(result) : BadRequest(new { message = result });
         }
 
         [HttpPost("update")]
@@ -89,7 +89,7 @@ namespace Medico_Backend.Controllers
                 return BadRequest("tenant_code header is required");
 
             var result = await cls.Update(data, tenant_code);
-            return Ok(result);
+            return result == "Success" ? Ok(result) : BadRequest(new { message = result });
         }
 
         [HttpGet("delete")]

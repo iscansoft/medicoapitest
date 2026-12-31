@@ -401,14 +401,17 @@ namespace medico_backend.InventoryController
         }
 
         [HttpGet("getallstocks")]
-        public async Task<IActionResult> GetAllStocks()
+        public async Task<IActionResult> GetAllStocks(
+            [FromQuery] bool? isexpiry = null,
+            [FromQuery] bool? instock = null,
+            [FromQuery] long? warehousecode = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllStocks(tenantcode);
+                var result = await itemclass.GetAllStocks(tenantcode, isexpiry, instock, warehousecode);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -1202,26 +1205,33 @@ namespace medico_backend.InventoryController
         [HttpPost("updateledgertype")]
         public async Task<IActionResult> UpdateLedgerType([FromBody] ledger_type_master ledger)
         {
-            var tenantcode = GetTenantCode();
-
-            if (string.IsNullOrEmpty(tenantcode))
+            try
             {
-                return BadRequest(new
+                var tenantcode = GetTenantCode();
+
+                if (string.IsNullOrEmpty(tenantcode))
                 {
-                    Status = "Failed",
-                    Message = "Tenant code missing"
+                    return BadRequest(new
+                    {
+                        Status = "Failed",
+                        Message = "Tenant code missing"
+                    });
+                }
+
+                ledger.tenantcode = tenantcode;
+
+                var result = await itemclass.UpdateLedgerType(ledger);
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    Message = result
                 });
             }
-
-            ledger.tenantcode = tenantcode;
-
-            var result = await itemclass.UpdateLedgerType(ledger);
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Status = "Success",
-                Message = result
-            });
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
 
 
@@ -1263,26 +1273,33 @@ namespace medico_backend.InventoryController
         [HttpPost("insertledgergroup")]
         public async Task<IActionResult> InsertLedgerGroup([FromBody] ledger_group_master ledger)
         {
-            var tenantcode = GetTenantCode();
-
-            if (string.IsNullOrEmpty(tenantcode))
+            try
             {
-                return BadRequest(new
+                var tenantcode = GetTenantCode();
+
+                if (string.IsNullOrEmpty(tenantcode))
                 {
-                    Status = "Failed",
-                    Message = "Tenant code missing"
+                    return BadRequest(new
+                    {
+                        Status = "Failed",
+                        Message = "Tenant code missing"
+                    });
+                }
+
+                ledger.tenantcode = tenantcode;
+
+                var result = await itemclass.InsertLedgerGroup(ledger);
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    Message = result
                 });
             }
-
-            ledger.tenantcode = tenantcode;
-
-            var result = await itemclass.InsertLedgerGroup(ledger);
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Status = "Success",
-                Message = result
-            });
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
 
 
@@ -1290,26 +1307,33 @@ namespace medico_backend.InventoryController
         [HttpPost("updateledgergroup")]
         public async Task<IActionResult> UpdateLedgerGroup([FromBody] ledger_group_master ledger)
         {
-            var tenantcode = GetTenantCode();
-
-            if (string.IsNullOrEmpty(tenantcode))
+            try
             {
-                return BadRequest(new
+                var tenantcode = GetTenantCode();
+
+                if (string.IsNullOrEmpty(tenantcode))
                 {
-                    Status = "Failed",
-                    Message = "Tenant code missing"
+                    return BadRequest(new
+                    {
+                        Status = "Failed",
+                        Message = "Tenant code missing"
+                    });
+                }
+
+                ledger.tenantcode = tenantcode;
+
+                var result = await itemclass.UpdateLedgerGroup(ledger);
+
+                return Ok(new
+                {
+                    Status = "Success",
+                    Message = result
                 });
             }
-
-            ledger.tenantcode = tenantcode;
-
-            var result = await itemclass.UpdateLedgerGroup(ledger);
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Status = "Success",
-                Message = result
-            });
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
         }
 
 
@@ -1416,15 +1440,31 @@ namespace medico_backend.InventoryController
             return Ok(new { status = "Success", data = data, summary = summary });
         }
 
+        [HttpGet("getdeletedsales")]
+        public async Task<IActionResult> GetDeletedSales(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null)
+        {
+            var tenantcode = GetTenantCode();
+            if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+            var (data, summary) = await itemclass.GetDeletedSalesWithSummary(tenantcode, fromdate, todate);
+            return Ok(new { status = "Success", data = data, summary = summary });
+        }
+
         [HttpGet("deletesales")]
-        public async Task<IActionResult> DeleteSales(long salescode)
+        public async Task<IActionResult> DeleteSales(
+            long salescode,
+            [FromQuery] string? reason = null,
+            [FromQuery] string? delete_reason = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.DeleteSales(salescode, tenantcode);
+                string? finalReason = !string.IsNullOrWhiteSpace(reason) ? reason : delete_reason;
+                var result = await itemclass.DeleteSales(salescode, tenantcode, finalReason);
                 return Ok(new { Status = "Success", Message = result });
             }
             catch (Exception ex)
@@ -1441,6 +1481,13 @@ namespace medico_backend.InventoryController
 
                 if (string.IsNullOrEmpty(tenantcode))
                     return MissingTenantCode();
+
+                if (warehouse.orderno < 0)
+                    return BadRequest(new
+                    {
+                        status = false,
+                        message = "Order No must be 0 or greater."
+                    });
 
                 warehouse.tenantcode = tenantcode;
 
@@ -2506,14 +2553,15 @@ namespace medico_backend.InventoryController
         [HttpGet("getallsalesreturn")]
         public async Task<IActionResult> GetAllSalesReturns(
             [FromQuery] DateTime? fromdate = null,
-            [FromQuery] DateTime? todate = null)
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] string? salestype = null)
         {
             try
             {
                 var tenantcode = GetTenantCode();
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
-                var result = await itemclass.GetAllSalesReturns(tenantcode, fromdate, todate);
+                var result = await itemclass.GetAllSalesReturns(tenantcode, fromdate, todate, salestype);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)
@@ -2580,7 +2628,8 @@ namespace medico_backend.InventoryController
             string? paymentstatus,
             DateTime? fromdate,
             DateTime? todate,
-            bool? isdraft = null)
+            bool? isdraft = null,
+            long? warehousecode = null)
         {
             try
             {
@@ -2588,7 +2637,7 @@ namespace medico_backend.InventoryController
                 if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
 
                 var result = await itemclass.FilterPurchases(
-                    vendorname, billno, invoiceno, paymentstatus, fromdate, todate, tenantcode, isdraft);
+                    vendorname, billno, invoiceno, paymentstatus, fromdate, todate, tenantcode, isdraft, warehousecode);
 
                 return Ok(new { Status = "Success", Data = result });
             }
@@ -3725,6 +3774,24 @@ namespace medico_backend.InventoryController
                 DateTime to = (todate ?? DateTime.Today).Date;
 
                 var result = await itemclass.GetPharmacyAccountSummary(tenantcode, from, to, bhcode, cntcode, warehousecode);
+                return Ok(new { Status = "Success", Data = result });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpPost("add-payment")]
+        [HttpPost("addpayment")]
+        public async Task<IActionResult> AddSalesPayment([FromBody] sales_add_payment_request request)
+        {
+            try
+            {
+                var tenantcode = GetTenantCode();
+                if (string.IsNullOrEmpty(tenantcode)) return MissingTenantCode();
+
+                var result = await itemclass.AddSalesPayment(request, tenantcode);
                 return Ok(new { Status = "Success", Data = result });
             }
             catch (Exception ex)

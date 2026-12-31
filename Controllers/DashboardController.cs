@@ -1,4 +1,4 @@
-﻿using Medico_Backend.Class;
+using Medico_Backend.Class;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Medico_Backend.Controllers
@@ -15,10 +15,12 @@ namespace Medico_Backend.Controllers
     {
         private const string TenantHeaderName = "tenant_code";
         private readonly DashboardClass dashboard;
+        private readonly BentoDashboardClass bento;
 
-        public DashboardController(DashboardClass _dashboard)
+        public DashboardController(DashboardClass _dashboard, BentoDashboardClass _bento)
         {
             dashboard = _dashboard;
+            bento = _bento;
         }
 
         // Pulls tenant_code out of the request headers for every action below.
@@ -138,6 +140,57 @@ namespace Medico_Backend.Controllers
             if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
             var result = await dashboard.GetFullDashboard(tenant_code, trendDays);
             return Ok(result);
+        }
+
+        // ── Medico Bento Dashboard Endpoints ──────────────────────────────────
+
+        [HttpGet("op-summary")]
+        public async Task<IActionResult> OpSummary([FromQuery] DateTime? date, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? bhcode)
+        {
+            if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
+            return Ok(await bento.GetOpSummaryAsync(tenant_code, date, fromDate, toDate, bhcode));
+        }
+
+        [HttpGet("upcoming-appointments")]
+        public async Task<IActionResult> UpcomingAppointments([FromQuery] DateTime? date, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? bhcode)
+        {
+            if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
+            return Ok(await bento.GetUpcomingAppointmentsAsync(tenant_code, date, fromDate, toDate, bhcode));
+        }
+
+        [HttpGet("doctors-live-detail")]
+        public async Task<IActionResult> DoctorsLiveDetail([FromQuery] DateTime? date, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? bhcode)
+        {
+            if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
+            return Ok(await bento.GetDoctorsLiveDetailAsync(tenant_code, date, fromDate, toDate, bhcode));
+        }
+
+        [HttpGet("ip-summary")]
+        public async Task<IActionResult> IpSummary([FromQuery] DateTime? date, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? bhcode)
+        {
+            if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
+            return Ok(await bento.GetIpSummaryAsync(tenant_code, date, fromDate, toDate, bhcode));
+        }
+
+        [HttpGet("ot-live")]
+        public async Task<IActionResult> OtLive([FromQuery] DateTime? date, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? bhcode)
+        {
+            if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
+            return Ok(await bento.GetOtLiveAsync(tenant_code, date, fromDate, toDate, bhcode));
+        }
+
+        [HttpGet("pharmacy-summary")]
+        public async Task<IActionResult> PharmacySummary([FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? bhcode)
+        {
+            if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
+            return Ok(await bento.GetPharmacySummaryAsync(tenant_code, fromDate, toDate, bhcode));
+        }
+
+        [HttpGet("lab-summary")]
+        public async Task<IActionResult> LabSummary([FromQuery] DateTime? date, [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int? bhcode)
+        {
+            if (!TryGetTenantCode(out var tenant_code, out var error)) return error!;
+            return Ok(await bento.GetLabSummaryAsync(tenant_code, date, fromDate, toDate, bhcode));
         }
     }
 }

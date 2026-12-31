@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -96,6 +96,76 @@ namespace Medico_Backend.Class
         }
 
         // ═══════════════════════════════════════
+        // VALIDATE
+        // ═══════════════════════════════════════
+        private static async Task<string?> ValidateSlotTypeAsync(
+            IDbConnection db, DoctorAppointmentSlotTypeModel? data, long? excludeSlotTypeId)
+        {
+            if (data == null)
+                return "Invalid request data.";
+
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Slot type name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.name = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(@"
+                SELECT EXISTS (
+                    SELECT 1 FROM doctor_appointment_slot_type
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeSlotTypeId IS NULL OR slot_type_id <> @excludeSlotTypeId)
+                      AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                )",
+                new { data.tenant_code, excludeSlotTypeId, cleanName });
+
+            if (nameExists)
+                return $"Slot type name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(@"
+                SELECT EXISTS (
+                    SELECT 1 FROM doctor_appointment_slot_type
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeSlotTypeId IS NULL OR slot_type_id <> @excludeSlotTypeId)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { data.tenant_code, excludeSlotTypeId, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            if (!string.IsNullOrWhiteSpace(data.colorcode))
+            {
+                string cleanColor = data.colorcode.Trim();
+                data.colorcode = cleanColor;
+
+                bool colorExists = await db.ExecuteScalarAsync<bool>(@"
+                    SELECT EXISTS (
+                        SELECT 1 FROM doctor_appointment_slot_type
+                        WHERE tenant_code = @tenant_code
+                          AND COALESCE(deleted, false) = false
+                          AND (@excludeSlotTypeId IS NULL OR slot_type_id <> @excludeSlotTypeId)
+                          AND colorcode IS NOT NULL AND TRIM(colorcode) <> ''
+                          AND LOWER(TRIM(colorcode)) = LOWER(@cleanColor)
+                    )",
+                    new { data.tenant_code, excludeSlotTypeId, cleanColor });
+
+                if (colorExists)
+                    return $"Color code '{cleanColor}' already exists.";
+            }
+
+            return null;
+        }
+
+        // ═══════════════════════════════════════
         // INSERT
         // ═══════════════════════════════════════
         public async Task<string> Insert(
@@ -106,24 +176,9 @@ namespace Medico_Backend.Class
                 using IDbConnection db =
                     new NpgsqlConnection(_db_conn);
 
-                string checkSql = @"
-                SELECT COUNT(1)
-                FROM doctor_appointment_slot_type
-                WHERE LOWER(name) = LOWER(@name)
-                AND tenant_code = @tenant_code
-                AND deleted = false";
-
-                int exists =
-                    await db.ExecuteScalarAsync<int>(
-                        checkSql,
-                        new
-                        {
-                            data.name,
-                            data.tenant_code
-                        });
-
-                if (exists > 0)
-                    return "Slot Type Already Exists";
+                string? validationError = await ValidateSlotTypeAsync(db, data, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.entereddate =
                     DateTime.SpecifyKind(
@@ -183,6 +238,10 @@ namespace Medico_Backend.Class
             {
                 using IDbConnection db =
                     new NpgsqlConnection(_db_conn);
+
+                string? validationError = await ValidateSlotTypeAsync(db, data, data?.slot_type_id);
+                if (validationError != null)
+                    return validationError;
 
                 data.ibsdate =
                     DateTime.SpecifyKind(

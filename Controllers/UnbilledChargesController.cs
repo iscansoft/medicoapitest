@@ -157,5 +157,22 @@ namespace medico_backend.Controllers
                 return StatusCode(500, new { message = ex.Message });
             }
         }
+
+        // GET api/UnbilledCharges/op-ip-split?fromdate=2026-12-22&todate=2026-12-22&dept=OP
+        [HttpGet("op-ip-split")]
+        public async Task<IActionResult> GetOpIpSplit(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] string? dept = null)
+        {
+            var tenant = Request.Headers["tenant_code"].ToString();
+            if (string.IsNullOrWhiteSpace(tenant))
+                return BadRequest("tenant_code header is required");
+            if (fromdate.HasValue && todate.HasValue && todate.Value.Date < fromdate.Value.Date)
+                return BadRequest(new { message = "todate cannot be earlier than fromdate" });
+
+            var data = await cls.GetUnbilledOpIpSplit(tenant, fromdate, todate, dept);
+            return Ok(data);
+        }
     }
 }

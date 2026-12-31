@@ -75,16 +75,113 @@ namespace medico_backend.InventoryClass
         }
         // ─── ITEM MASTER ──────────────────────────────────────────────────────────────
 
+        private static void ValidatePhoneNumber(string? phone, string fieldLabel)
+        {
+            if (string.IsNullOrWhiteSpace(phone))
+                return;
+
+            string trimmed = phone.Trim();
+            string digitsOnly = new string(trimmed.Where(char.IsDigit).ToArray());
+            bool validChars = System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^\+?[0-9\s\-()]+$");
+            if (!validChars || digitsOnly.Length < 7 || digitsOnly.Length > 15)
+                throw new InvalidOperationException($"Invalid {fieldLabel}. Enter 7 to 15 digits (optional leading +).");
+        }
+
+        private static async Task EnsureNoDuplicateMasterAsync(
+            IDbConnection db,
+            string table,
+            string idCol,
+            string nameCol,
+            string? shortCol,
+            string tenantCol,
+            string deletedCol,
+            string? nameVal,
+            string? shortVal,
+            string? tenantCode,
+            long? excludeId,
+            string displayLabel)
+        {
+            string? cleanName = string.IsNullOrWhiteSpace(nameVal) ? null : nameVal.Trim();
+            string? cleanShort = string.IsNullOrWhiteSpace(shortVal) ? null : shortVal.Trim();
+
+            if (cleanName != null)
+            {
+                bool nameExists = await db.ExecuteScalarAsync<bool>(
+                    $@"SELECT EXISTS (
+                        SELECT 1 FROM public.{table}
+                        WHERE LOWER(TRIM({tenantCol})) = LOWER(TRIM(@tenantCode))
+                          AND COALESCE({deletedCol}, false) = false
+                          AND (@excludeId IS NULL OR {idCol} <> @excludeId)
+                          AND LOWER(TRIM({nameCol})) = LOWER(@cleanName)
+                    )",
+                    new { tenantCode, excludeId, cleanName });
+
+                if (nameExists)
+                    throw new InvalidOperationException($"{displayLabel} Name already exists");
+            }
+
+            if (shortCol != null && cleanShort != null)
+            {
+                bool shortExists = await db.ExecuteScalarAsync<bool>(
+                    $@"SELECT EXISTS (
+                        SELECT 1 FROM public.{table}
+                        WHERE LOWER(TRIM({tenantCol})) = LOWER(TRIM(@tenantCode))
+                          AND COALESCE({deletedCol}, false) = false
+                          AND (@excludeId IS NULL OR {idCol} <> @excludeId)
+                          AND {shortCol} IS NOT NULL AND TRIM({shortCol}) <> ''
+                          AND LOWER(TRIM({shortCol})) = LOWER(@cleanShort)
+                    )",
+                    new { tenantCode, excludeId, cleanShort });
+
+                if (shortExists)
+                    throw new InvalidOperationException("Short Name already exists");
+            }
+        }
+
+        private static void ValidateItemNumericFields(item_master item)
+        {
+            if (item.purchaserate < 0)
+                throw new InvalidOperationException("Purchase Rate cannot be negative.");
+            if (item.salesrate < 0)
+                throw new InvalidOperationException("Sales Rate cannot be negative.");
+            if (item.mrp < 0)
+                throw new InvalidOperationException("MRP Rate cannot be negative.");
+            if (item.packsize < 1)
+                throw new InvalidOperationException("Pack Size must be at least 1.");
+            if (item.hsncode < 0)
+                throw new InvalidOperationException("HSN Code cannot be negative.");
+            if (item.minstock < 0)
+                throw new InvalidOperationException("Min Stock cannot be negative.");
+            if (item.reorderlevel < 0)
+                throw new InvalidOperationException("Reorder Level cannot be negative.");
+            if (item.gstpercentage < 0)
+                throw new InvalidOperationException("GST Percentage cannot be negative.");
+            if (item.currentstock < 0)
+                throw new InvalidOperationException("Current Stock cannot be negative.");
+            if (item.expiryalertdays < 0)
+                throw new InvalidOperationException("Expiry Alert Days cannot be negative.");
+        }
+
         public async Task<string> InsertItem(item_master item)
         {
             try
             {
+                ValidateItemNumericFields(item);
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "item_master", "itemcode", "itemname", "shortname", "tenantcode", "deleted",
+                        item.itemname, item.shortname, item.tenantcode, null, "Item");
+
                     await db.InsertAsync(item);
 
                     return "Item Inserted Successfully";
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -95,14 +192,24 @@ namespace medico_backend.InventoryClass
         {
             try
             {
+                ValidateItemNumericFields(item);
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "item_master", "itemcode", "itemname", "shortname", "tenantcode", "deleted",
+                        item.itemname, item.shortname, item.tenantcode, item.itemcode, "Item");
+
                     bool result = await db.UpdateAsync(item);
 
                     return result
                         ? "Item Updated Successfully"
                         : "Item Not Found";
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -167,9 +274,17 @@ namespace medico_backend.InventoryClass
         {
             try
             {
+                ValidatePhoneNumber(vendor.phonenumber, "Phone Number");
+                ValidatePhoneNumber(vendor.alternatephonenumber, "Alternate Phone Number");
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
                     db.Open();
+
+                    long? excludeId = vendor.vendorcode == 0 ? null : vendor.vendorcode;
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "vendor_master", "vendorcode", "vendorname", "shortname", "tenantcode", "deleted",
+                        vendor.vendorname, vendor.shortname, vendor.tenantcode, excludeId, "Vendor");
 
                     if (vendor.vendorcode == 0)
                     {
@@ -189,6 +304,10 @@ namespace medico_backend.InventoryClass
                     }
                 }
             }
+            catch (InvalidOperationException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 throw new Exception("Vendor upsert failed: " + ex.Message);
@@ -199,9 +318,16 @@ namespace medico_backend.InventoryClass
         {
             try
             {
+                ValidatePhoneNumber(vendor.phonenumber, "Phone Number");
+                ValidatePhoneNumber(vendor.alternatephonenumber, "Alternate Phone Number");
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
                     db.Open();
+
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "vendor_master", "vendorcode", "vendorname", "shortname", "tenantcode", "deleted",
+                        vendor.vendorname, vendor.shortname, vendor.tenantcode, vendor.vendorcode, "Vendor");
 
                     string query = @"
                         UPDATE public.vendor_master
@@ -333,8 +459,76 @@ namespace medico_backend.InventoryClass
             return maxCode.HasValue ? maxCode.Value + 1 : prefix + 1;
         }
 
+        private static void ValidatePurchaseNonNegative(purchase_request request)
+        {
+            if (request?.master == null)
+                throw new InvalidOperationException("Purchase master details are required.");
+
+            var m = request.master;
+            if (m.grossamount < 0 || m.overalldiscount < 0 || m.discountamount < 0 ||
+                m.totalamount < 0 || m.taxamount < 0 || m.netamount < 0 || m.transportationcharges < 0)
+            {
+                throw new InvalidOperationException("Purchase master amounts cannot be negative.");
+            }
+
+            if (!m.isdraft)
+            {
+                if (string.IsNullOrWhiteSpace(m.invoiceno))
+                    throw new InvalidOperationException("Invoice No is required.");
+
+                if (request.details == null || request.details.Count == 0)
+                    throw new InvalidOperationException("At least one purchase item is required.");
+
+                if (request.details.Any(d => d.warehousecode <= 0))
+                    throw new InvalidOperationException("Store is required.");
+            }
+
+            if (request.details != null)
+            {
+                foreach (var d in request.details)
+                {
+                    if (d.quantity < 0 || d.freequantity < 0 || d.rate < 0 ||
+                        d.discountpercentage < 0 || d.discountamount < 0 ||
+                        d.taxpercentage < 0 || d.taxamount < 0 ||
+                        d.amount < 0 || d.totalamount < 0)
+                    {
+                        throw new InvalidOperationException("Purchase item quantities, rates, and amounts cannot be negative.");
+                    }
+                }
+            }
+        }
+
+        private static async Task EnsureUniquePurchaseInvoiceAsync(
+            IDbConnection db,
+            IDbTransaction tx,
+            string? invoiceno,
+            string? tenantcode,
+            long? excludePurchaseCode)
+        {
+            if (string.IsNullOrWhiteSpace(invoiceno)) return;
+
+            string cleanInvoice = invoiceno.Trim();
+            bool exists = await db.ExecuteScalarAsync<bool>(@"
+                SELECT EXISTS (
+                    SELECT 1 FROM public.purchase_master
+                    WHERE tenantcode = @tenantcode
+                      AND COALESCE(deleted, false) = false
+                      AND COALESCE(isdraft, false) = false
+                      AND (@excludePurchaseCode IS NULL OR purchasecode <> @excludePurchaseCode)
+                      AND invoiceno IS NOT NULL
+                      AND TRIM(invoiceno) <> ''
+                      AND LOWER(TRIM(invoiceno)) = LOWER(@cleanInvoice)
+                );",
+                new { tenantcode, excludePurchaseCode, cleanInvoice }, tx);
+
+            if (exists)
+                throw new InvalidOperationException("This invoice number already exists.");
+        }
+
         public async Task<long> InsertPurchase(purchase_request request)
         {
+            ValidatePurchaseNonNegative(request);
+
             using (IDbConnection db = new NpgsqlConnection(con))
             {
                 db.Open();
@@ -344,6 +538,12 @@ namespace medico_backend.InventoryClass
                     try
                     {
                         bool isDraft = request.master.isdraft;
+
+                        if (!isDraft)
+                        {
+                            await EnsureUniquePurchaseInvoiceAsync(
+                                db, transaction, request.master.invoiceno, request.master.tenantcode, null);
+                        }
 
                         if (isDraft)
                             request.master.billno = "DRAFT-" + DateTime.UtcNow.Ticks;   // real number is given when finalised
@@ -604,6 +804,8 @@ namespace medico_backend.InventoryClass
         }
         public async Task<long> UpdatePurchase(purchase_request request)
         {
+            ValidatePurchaseNonNegative(request);
+
             using (IDbConnection db = new NpgsqlConnection(con))
             {
                 db.Open();
@@ -628,6 +830,12 @@ namespace medico_backend.InventoryClass
 
                         if (!wasDraft && isDraft)
                             throw new Exception("A posted purchase cannot be changed back to draft.");
+
+                        if (!isDraft)
+                        {
+                            await EnsureUniquePurchaseInvoiceAsync(
+                                db, transaction, request.master.invoiceno, tenantcode, request.master.purchasecode);
+                        }
 
                         if (wasDraft && !isDraft)       // finalising: now it gets a real number and hits stock
                             request.master.billno = (await GetNextGrnCode(db, transaction, tenantcode)).ToString();
@@ -1187,11 +1395,15 @@ namespace medico_backend.InventoryClass
             }
         }
 
-        public async Task<IEnumerable<stock_master>> GetAllStocks(string tenantcode)
+        public async Task<IEnumerable<stock_master>> GetAllStocks(
+            string tenantcode,
+            bool? isexpiry = null,
+            bool? instock = null,
+            long? warehousecode = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
-            return await db.QueryAsync<stock_master>(@"
+            var sql = new System.Text.StringBuilder(@"
         SELECT 
             stockcode,
             itemcode,
@@ -1223,9 +1435,22 @@ namespace medico_backend.InventoryClass
             companycode
         FROM public.stock_master
         WHERE deleted = false
-          AND tenantcode = @tenantcode
-        ORDER BY stockcode DESC;",
-                new { tenantcode });
+          AND tenantcode = @tenantcode");
+
+            if (isexpiry == false)
+                sql.Append(" AND (expirydate IS NULL OR expirydate::date >= CURRENT_DATE)");
+
+            if (instock == true)
+                sql.Append(" AND COALESCE(closingstock, 0) > 0");
+
+            if (warehousecode.HasValue)
+                sql.Append(" AND warehousecode = @warehousecode");
+
+            sql.Append(" ORDER BY stockcode DESC;");
+
+            return await db.QueryAsync<stock_master>(
+                sql.ToString(),
+                new { tenantcode, warehousecode });
         }
 
         public async Task<stock_master?> GetStockByCode(long stockcode, string tenantcode)
@@ -2236,6 +2461,10 @@ string tenantcode)
                 {
                     db.Open();
 
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "category_master", "categorycode", "categoryname", "shortname", "tenantcode", "deleted",
+                        category.categoryname, category.shortname, category.tenantcode, null, "Category");
+
                     long categorycode = await db.ExecuteScalarAsync<long>(
                         "SELECT COALESCE(MAX(categorycode),0)+1 FROM category_master");
 
@@ -2273,6 +2502,10 @@ string tenantcode)
 
                     return categorycode;
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2339,6 +2572,10 @@ string tenantcode)
             {
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "category_master", "categorycode", "categoryname", "shortname", "tenantcode", "deleted",
+                        category.categoryname, category.shortname, category.tenantcode, category.categorycode, "Category");
+
                     string query = @"
                     UPDATE category_master
                     SET
@@ -2357,6 +2594,10 @@ string tenantcode)
 
                     return rows > 0;
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2393,14 +2634,56 @@ string tenantcode)
                 throw new Exception("Delete failed : " + ex.Message);
             }
         }
+        private static void ValidateUomValues(uom_master model)
+        {
+            if (model.orderno < 0)
+                throw new InvalidOperationException("Order No must be 0 or greater.");
+
+            if (model.packsize.HasValue && model.packsize.Value < 1)
+                throw new InvalidOperationException("Pack Size must be 1 or greater.");
+
+            if (model.decimalplaces.HasValue && model.decimalplaces.Value < 0)
+                throw new InvalidOperationException("Decimal Places must be 0 or greater.");
+        }
+
+        private static async Task EnsureNoDuplicateUomAsync(
+            IDbConnection db, uom_master model, long? excludeUcode = null)
+        {
+            string? name = string.IsNullOrWhiteSpace(model.name) ? null : model.name.Trim();
+            string? shortname = string.IsNullOrWhiteSpace(model.shortname) ? null : model.shortname.Trim();
+
+            if (name == null && shortname == null)
+                return;
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM uom_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeUcode IS NULL OR ucode <> @excludeUcode)
+                      AND (
+                            (@name IS NOT NULL AND LOWER(TRIM(name)) = LOWER(@name))
+                         OR (@shortname IS NOT NULL AND shortname IS NOT NULL AND TRIM(shortname) <> '' AND LOWER(TRIM(shortname)) = LOWER(@shortname))
+                      )
+                )",
+                new { model.tenant_code, excludeUcode, name, shortname });
+
+            if (exists)
+                throw new InvalidOperationException("Unit already exists");
+        }
+
         // INSERT
         public async Task<long> InsertUom(uom_master model)
         {
             try
             {
+                ValidateUomValues(model);
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
                     db.Open();
+
+                    await EnsureNoDuplicateUomAsync(db, model);
 
                     string query = @"
                     INSERT INTO uom_master
@@ -2415,6 +2698,7 @@ string tenantcode)
                         entereddate,
                         ibsdate,
                         packsize,
+                        decimalplaces,
                         tenant_code
                     )
                     VALUES
@@ -2429,12 +2713,17 @@ string tenantcode)
                         CURRENT_TIMESTAMP,
                         CURRENT_TIMESTAMP,
                         @packsize,
+                        @decimalplaces,
                         @tenant_code
                     )
                     RETURNING ucode;";
 
                     return await db.ExecuteScalarAsync<long>(query, model);
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2495,8 +2784,12 @@ string tenantcode)
         {
             try
             {
+                ValidateUomValues(model);
+
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateUomAsync(db, model, excludeUcode: model.ucode);
+
                     string query = @"
                     UPDATE uom_master
                     SET
@@ -2508,6 +2801,7 @@ string tenantcode)
                         usercode = @usercode,
                         computercode = @computercode,
                         packsize = @packsize,
+                        decimalplaces = @decimalplaces,
                         tenant_code = @tenant_code
                     WHERE ucode = @ucode
                     AND tenant_code = @tenant_code";
@@ -2516,6 +2810,10 @@ string tenantcode)
 
                     return rows > 0;
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2552,6 +2850,10 @@ string tenantcode)
         {
             using (IDbConnection db = new NpgsqlConnection(con))
             {
+                await EnsureNoDuplicateMasterAsync(
+                    db, "parent_category_master", "parentcategorycode", "parentcategoryname", "shortname", "tenantcode", "deleted",
+                    model.parentcategoryname, model.shortname, model.tenantcode, null, "Parent Category");
+
                 string query = @"
         INSERT INTO parent_category_master
         (
@@ -2601,6 +2903,10 @@ string tenantcode)
         {
             using (IDbConnection db = new NpgsqlConnection(con))
             {
+                await EnsureNoDuplicateMasterAsync(
+                    db, "parent_category_master", "parentcategorycode", "parentcategoryname", "shortname", "tenantcode", "deleted",
+                    model.parentcategoryname, model.shortname, model.tenantcode, model.parentcategorycode, "Parent Category");
+
                 string query = @"
         UPDATE parent_category_master
         SET
@@ -2638,6 +2944,10 @@ string tenantcode)
         {
             using (IDbConnection db = new NpgsqlConnection(con))
             {
+                await EnsureNoDuplicateMasterAsync(
+                    db, "ledger_master", "ledgercode", "ledgername", "lcode", "tenantcode", "deleted",
+                    model.ledgername, model.lcode, model.tenantcode, null, "Ledger");
+
                 string query = @"
             INSERT INTO ledger_master
             (
@@ -2682,6 +2992,10 @@ string tenantcode)
             {
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    await EnsureNoDuplicateMasterAsync(
+                        db, "ledger_master", "ledgercode", "ledgername", "lcode", "tenantcode", "deleted",
+                        model.ledgername, model.lcode, model.tenantcode, model.ledgercode, "Ledger");
+
                     string query = @"
                 UPDATE ledger_master
                 SET
@@ -2701,6 +3015,10 @@ string tenantcode)
                     int rows = await db.ExecuteAsync(query, model);
                     return rows > 0 ? "Updated Successfully" : "Failed";
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2722,19 +3040,36 @@ string tenantcode)
                 return rows > 0;
             }
         }
+        private static void ValidateLedgerTaxPercentages(ledger_type_master ledger)
+        {
+            if (ledger.sgstpercentage < 0 || ledger.cgstpercentage < 0 || ledger.igstpercentage < 0)
+                throw new InvalidOperationException("Tax percentage cannot be negative.");
+        }
+
         // INSERT LEDGER TYPE
         public async Task<string> InsertLedgerType(ledger_type_master ledger)
         {
             try
             {
+                ValidateLedgerTaxPercentages(ledger);
+
                 using IDbConnection db = new NpgsqlConnection(con);
+                await EnsureNoDuplicateMasterAsync(
+                    db, "ledger_type_master", "ledgertypecode", "ledgertypename", "shortname", "tenantcode", "deleted",
+                    ledger.ledgertypename, ledger.shortname, ledger.tenantcode, null, "Ledger Type");
+
+                ledger.ledgertypename = ledger.ledgertypename?.Trim() ?? string.Empty;
+                ledger.shortname = ledger.shortname?.Trim() ?? string.Empty;
                 ledger.ledgertypecode = null;
                 ledger.createddate = DateTime.UtcNow;
                 ledger.deleted = false;
-                ledger.isactive = true;
 
                 await db.InsertAsync(ledger);
                 return "Inserted Successfully";
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2747,9 +3082,15 @@ string tenantcode)
         // UPDATE LEDGER TYPE
         public async Task<string> UpdateLedgerType(ledger_type_master ledger)
         {
+            ValidateLedgerTaxPercentages(ledger);
+
             using (var conn = new NpgsqlConnection(con))
             {
                 await conn.OpenAsync();
+
+                await EnsureNoDuplicateMasterAsync(
+                    conn, "ledger_type_master", "ledgertypecode", "ledgertypename", "shortname", "tenantcode", "deleted",
+                    ledger.ledgertypename, ledger.shortname, ledger.tenantcode, ledger.ledgertypecode, "Ledger Type");
 
                 string query = @"
         UPDATE ledger_type_master
@@ -2823,19 +3164,39 @@ string tenantcode)
 
 
 
+        private static void ValidateLedgerGroupRequired(ledger_group_master ledger)
+        {
+            if (string.IsNullOrWhiteSpace(ledger.ledgergroupname))
+                throw new InvalidOperationException("Group Name is required.");
+            if (string.IsNullOrWhiteSpace(ledger.shortname))
+                throw new InvalidOperationException("Short Name is required.");
+        }
+
         // INSERT LEDGER GROUP
         public async Task<string> InsertLedgerGroup(ledger_group_master ledger)
         {
             try
             {
+                ValidateLedgerGroupRequired(ledger);
+                ledger.ledgergroupname = ledger.ledgergroupname.Trim();
+                ledger.shortname = ledger.shortname.Trim();
+
                 using (var conn = new NpgsqlConnection(con))
                 {
                     await conn.OpenAsync();
+                    await EnsureNoDuplicateMasterAsync(
+                        conn, "ledger_group_master", "ledgergroupcode", "ledgergroupname", "shortname", "tenantcode", "deleted",
+                        ledger.ledgergroupname, ledger.shortname, ledger.tenantcode, null, "Ledger Group");
+
                     ledger.ledgergroupcode = null;
                     await conn.InsertAsync(ledger);
 
                     return "Inserted Successfully";
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2848,9 +3209,17 @@ string tenantcode)
         // UPDATE LEDGER GROUP
         public async Task<string> UpdateLedgerGroup(ledger_group_master ledger)
         {
+            ValidateLedgerGroupRequired(ledger);
+            ledger.ledgergroupname = ledger.ledgergroupname.Trim();
+            ledger.shortname = ledger.shortname.Trim();
+
             using (var conn = new NpgsqlConnection(con))
             {
                 await conn.OpenAsync();
+
+                await EnsureNoDuplicateMasterAsync(
+                    conn, "ledger_group_master", "ledgergroupcode", "ledgergroupname", "shortname", "tenantcode", "deleted",
+                    ledger.ledgergroupname, ledger.shortname, ledger.tenantcode, ledger.ledgergroupcode, "Ledger Group");
 
                 string query = @"
         UPDATE ledger_group_master
@@ -3909,7 +4278,7 @@ WHERE stockcode=@stockcode;";
 
                 string masterQuery = @"
             SELECT * FROM sales_master
-            WHERE deleted = false AND tenantcode = @tenantcode
+            WHERE tenantcode = @tenantcode
               AND (@fromdate::timestamp IS NULL OR billdate >= @fromdate::timestamp)
               AND (@todate::timestamp   IS NULL OR billdate <  @todate::timestamp)
             ORDER BY salescode DESC;";
@@ -3946,9 +4315,10 @@ WHERE stockcode=@stockcode;";
                 }
                 catch { }
 
+                var activeMasters = masters.Where(m => !m.deleted).ToList();
                 decimal totalCollected = 0m;
                 decimal totalDue = 0m;
-                foreach (var m in masters)
+                foreach (var m in activeMasters)
                 {
                     string st = (m.paymentstatus ?? "").Trim().ToUpperInvariant();
                     bool isOpen = st is "DUE" or "PARTIAL" or "PENDING" or "UNPAID" or "CREDIT";
@@ -3960,14 +4330,19 @@ WHERE stockcode=@stockcode;";
                     totalDue += due;
                 }
 
-                decimal netTotal = masters.Sum(m => m.netamount);
+                var activeSalesCodes = activeMasters.Select(m => m.salescode).ToHashSet();
+                decimal activeItemDiscount = details
+                    .Where(d => activeSalesCodes.Contains(d.salescode))
+                    .Sum(d => Math.Abs(d.discountamount));
+
+                decimal netTotal = activeMasters.Sum(m => m.netamount);
                 var summary = new
                 {
-                    bill_count = masters.Count,
-                    gross_amount = masters.Sum(m => m.grossamount > 0 ? m.grossamount : m.netamount + Math.Abs(m.discountamount)),
-                    discount_amount = masters.Sum(m => Math.Abs(m.discountamount)),
-                    tax_amount = masters.Sum(m => m.taxamount),
-                    roundoff = masters.Sum(m => m.roundoff),
+                    bill_count = activeMasters.Count,
+                    gross_amount = activeMasters.Sum(m => m.grossamount > 0 ? m.grossamount : m.netamount + Math.Abs(m.discountamount)),
+                    discount_amount = activeMasters.Sum(m => Math.Abs(m.discountamount)) + activeItemDiscount,
+                    tax_amount = activeMasters.Sum(m => m.taxamount),
+                    roundoff = activeMasters.Sum(m => m.roundoff),
                     net_amount = netTotal,
                     collected_amount = totalCollected,
                     due_amount = totalDue,
@@ -3985,7 +4360,63 @@ WHERE stockcode=@stockcode;";
             }
         }
 
-        public async Task<string> DeleteSales(long salescode, string tenantcode)
+        public async Task<(IEnumerable<sales_request> data, object summary)> GetDeletedSalesWithSummary(
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
+        {
+            using (var conn = new NpgsqlConnection(con))
+            {
+                await conn.OpenAsync();
+
+                DateTime? fromDt = fromdate?.Date;
+                DateTime? toDtEnd = todate?.Date.AddDays(1);
+
+                string masterQuery = @"
+            SELECT * FROM sales_master
+            WHERE deleted = true AND tenantcode = @tenantcode
+              AND (@fromdate::timestamp IS NULL OR billdate >= @fromdate::timestamp)
+              AND (@todate::timestamp   IS NULL OR billdate <  @todate::timestamp)
+            ORDER BY salescode DESC;";
+                var masters = (await conn.QueryAsync<sales_master>(masterQuery, new
+                {
+                    tenantcode,
+                    fromdate = fromDt,
+                    todate = toDtEnd
+                })).ToList();
+
+                var salesCodes = masters.Select(m => m.salescode).Distinct().ToArray();
+                var details = new List<sales_detail>();
+                if (salesCodes.Length > 0)
+                {
+                    string detailQuery = @"
+            SELECT * FROM sales_detail
+            WHERE tenantcode = @tenantcode
+              AND salescode = ANY(@salesCodes)
+            ORDER BY salesdetailcode;";
+                    details = (await conn.QueryAsync<sales_detail>(detailQuery, new { tenantcode, salesCodes })).ToList();
+                }
+
+                decimal netTotal = masters.Sum(m => m.netamount);
+                var summary = new
+                {
+                    bill_count = masters.Count,
+                    gross_amount = masters.Sum(m => m.grossamount > 0 ? m.grossamount : m.netamount + Math.Abs(m.discountamount)),
+                    discount_amount = masters.Sum(m => Math.Abs(m.discountamount)),
+                    tax_amount = masters.Sum(m => m.taxamount),
+                    roundoff = masters.Sum(m => m.roundoff),
+                    net_amount = netTotal
+                };
+
+                var data = masters.Select(master => new sales_request
+                {
+                    master = master,
+                    details = details.Where(x => x.salescode == master.salescode).ToList()
+                }).ToList();
+
+                return (data, summary);
+            }
+        }
+
+        public async Task<string> DeleteSales(long salescode, string tenantcode, string? reason = null)
         {
             using (var conn = new NpgsqlConnection(con))
             {
@@ -4016,9 +4447,9 @@ WHERE stockcode=@stockcode;";
 
                     await conn.ExecuteAsync(@"
         UPDATE sales_master
-        SET deleted = true, isactive = false, modifieddate = NOW()
+        SET deleted = true, isactive = false, delete_reason = @reason, modifieddate = NOW()
         WHERE salescode = @salescode AND tenantcode = @tenantcode",
-                        new { salescode, tenantcode }, trans);
+                        new { salescode, tenantcode, reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim() }, trans);
 
                     // release pharmacy queue rows linked to this sale
                     await conn.ExecuteAsync(@"
@@ -4040,10 +4471,52 @@ WHERE stockcode=@stockcode;";
 
         public async Task<string> UpsertWarehouse(warehouse_master warehouse)
         {
+            if (warehouse.orderno < 0)
+                throw new ArgumentException("Order No must be 0 or greater.");
+
             try
             {
                 using IDbConnection db = new NpgsqlConnection(con);
                 db.Open();
+
+                int? excludeCode = (warehouse.warehousecode == null || warehouse.warehousecode == 0)
+                    ? null
+                    : warehouse.warehousecode;
+                string? storeName = string.IsNullOrWhiteSpace(warehouse.warehousename) ? null : warehouse.warehousename.Trim();
+                string? shortName = string.IsNullOrWhiteSpace(warehouse.shortname) ? null : warehouse.shortname.Trim();
+
+                if (storeName != null)
+                {
+                    bool nameExists = await db.ExecuteScalarAsync<bool>(
+                        @"SELECT EXISTS (
+                            SELECT 1 FROM warehouse_master
+                            WHERE tenantcode::text = @tenantcode
+                              AND COALESCE(isdeleted, false) = false
+                              AND (@excludeCode IS NULL OR warehousecode <> @excludeCode)
+                              AND LOWER(TRIM(warehousename)) = LOWER(@storeName)
+                        )",
+                        new { warehouse.tenantcode, excludeCode, storeName });
+
+                    if (nameExists)
+                        throw new InvalidOperationException("Store Name already exists");
+                }
+
+                if (shortName != null)
+                {
+                    bool shortExists = await db.ExecuteScalarAsync<bool>(
+                        @"SELECT EXISTS (
+                            SELECT 1 FROM warehouse_master
+                            WHERE tenantcode::text = @tenantcode
+                              AND COALESCE(isdeleted, false) = false
+                              AND (@excludeCode IS NULL OR warehousecode <> @excludeCode)
+                              AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                              AND LOWER(TRIM(shortname)) = LOWER(@shortName)
+                        )",
+                        new { warehouse.tenantcode, excludeCode, shortName });
+
+                    if (shortExists)
+                        throw new InvalidOperationException("Short Name already exists");
+                }
 
                 if (warehouse.warehousecode == null || warehouse.warehousecode == 0)
                 {
@@ -4094,6 +4567,10 @@ WHERE stockcode=@stockcode;";
                     return rows > 0 ? "Warehouse Updated Successfully" : "Warehouse not found";
                 }
             }
+            catch (InvalidOperationException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 return ex.Message;
@@ -4115,6 +4592,10 @@ WHERE stockcode=@stockcode;";
 
                     return "Warehouse Deleted Successfully";
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -4147,6 +4628,53 @@ WHERE stockcode=@stockcode;";
             {
                 using (IDbConnection db = new NpgsqlConnection(con))
                 {
+                    long? excludeCode = manufacturer.manufacturercode == 0 ? null : manufacturer.manufacturercode;
+
+                    if (!string.IsNullOrWhiteSpace(manufacturer.phoneno))
+                    {
+                        string phone = manufacturer.phoneno.Trim();
+                        string digitsOnly = new string(phone.Where(char.IsDigit).ToArray());
+                        bool validChars = System.Text.RegularExpressions.Regex.IsMatch(phone, @"^\+?[0-9\s\-()]+$");
+                        if (!validChars || digitsOnly.Length < 7 || digitsOnly.Length > 15)
+                            throw new InvalidOperationException("Invalid Phone No. Enter 7 to 15 digits (optional leading +).");
+                    }
+
+                    string? mfgName = string.IsNullOrWhiteSpace(manufacturer.manufacturername) ? null : manufacturer.manufacturername.Trim();
+                    string? shortName = string.IsNullOrWhiteSpace(manufacturer.shortname) ? null : manufacturer.shortname.Trim();
+
+                    if (mfgName != null)
+                    {
+                        bool nameExists = await db.ExecuteScalarAsync<bool>(
+                            @"SELECT EXISTS (
+                                SELECT 1 FROM manufacturer_master
+                                WHERE tenantcode = @tenantcode
+                                  AND COALESCE(deleted, false) = false
+                                  AND (@excludeCode IS NULL OR manufacturercode <> @excludeCode)
+                                  AND LOWER(TRIM(manufacturername)) = LOWER(@mfgName)
+                            )",
+                            new { manufacturer.tenantcode, excludeCode, mfgName });
+
+                        if (nameExists)
+                            throw new InvalidOperationException("Manufacturer Name already exists");
+                    }
+
+                    if (shortName != null)
+                    {
+                        bool shortExists = await db.ExecuteScalarAsync<bool>(
+                            @"SELECT EXISTS (
+                                SELECT 1 FROM manufacturer_master
+                                WHERE tenantcode = @tenantcode
+                                  AND COALESCE(deleted, false) = false
+                                  AND (@excludeCode IS NULL OR manufacturercode <> @excludeCode)
+                                  AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                                  AND LOWER(TRIM(shortname)) = LOWER(@shortName)
+                            )",
+                            new { manufacturer.tenantcode, excludeCode, shortName });
+
+                        if (shortExists)
+                            throw new InvalidOperationException("Short Name already exists");
+                    }
+
                     string query;
 
                     if (manufacturer.manufacturercode == 0)
@@ -4212,6 +4740,10 @@ WHERE stockcode=@stockcode;";
                         return "Manufacturer Updated Successfully";
                     }
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -4305,6 +4837,14 @@ WHERE stockcode=@stockcode;";
         {
             if (request.items == null || !request.items.Any())
                 throw new Exception("At least one return item is required.");
+
+            foreach (var item in request.items)
+            {
+                if (item.returnqty <= 0)
+                    throw new InvalidOperationException("Return quantity must be greater than zero.");
+                if (item.packsize <= 0)
+                    throw new InvalidOperationException("Pack size must be greater than zero.");
+            }
 
             using IDbConnection db = new NpgsqlConnection(con);
             db.Open();
@@ -7303,14 +7843,15 @@ stock_transfer_partial_reject_request request)
 
         // ─── GET ALL — SALES RETURN ────────────────────────────────────────────────────
         public async Task<IEnumerable<sales_return_master>> GetAllSalesReturns(
-            string tenantcode, DateTime? fromdate = null, DateTime? todate = null)
+            string tenantcode, DateTime? fromdate = null, DateTime? todate = null, string? salestype = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
             DateTime? fromDt = fromdate?.Date;
             DateTime? toDtEnd = todate?.Date.AddDays(1);
+            string? normalizedType = NormalizeDueType(salestype);
 
-            string query = @"
+            string query = $@"
                 SELECT
                     r.salesreturncode,
                     r.salesdetailcode,
@@ -7351,13 +7892,15 @@ stock_transfer_partial_reject_request request)
                   AND r.tenantcode = @tenantcode
                   AND (@fromdate::timestamp IS NULL OR r.createddate >= @fromdate::timestamp)
                   AND (@todate::timestamp   IS NULL OR r.createddate <  @todate::timestamp)
+                  AND (@salestype::text     IS NULL OR ({SalesTypeCaseSql}) = @salestype::text)
                 ORDER BY r.salesreturncode DESC;";
 
             return await db.QueryAsync<sales_return_master>(query, new
             {
                 tenantcode,
                 fromdate = fromDt,
-                todate = toDtEnd
+                todate = toDtEnd,
+                salestype = normalizedType
             });
         }
         public async Task<IEnumerable<sales_return_customer_summary>> GetSalesRefundCustomerSummary(
@@ -7769,7 +8312,8 @@ AND deleted = false;";
     DateTime? fromdate,
     DateTime? todate,
     string tenantcode,
-    bool? isdraft = null)
+    bool? isdraft = null,
+    long? warehousecode = null)
         {
             using IDbConnection db = new NpgsqlConnection(con);
 
@@ -7791,9 +8335,22 @@ AND deleted = false;";
             m.chequeno,
             m.accountno,
             m.isdraft,
-            m.createddate::timestamp AS createddate
+            m.createddate::timestamp AS createddate,
+            st.warehousecode,
+            st.warehousename
         FROM public.purchase_master m
         LEFT JOIN public.vendor_master v ON v.vendorcode = m.vendorcode
+        LEFT JOIN LATERAL (
+            SELECT d.warehousecode, w.warehousename
+            FROM public.purchase_detail d
+            LEFT JOIN public.warehouse_master w
+                   ON w.warehousecode = d.warehousecode
+                  AND w.tenantcode = m.tenantcode
+            WHERE d.purchasecode = m.purchasecode
+              AND COALESCE(d.warehousecode, 0) > 0
+            ORDER BY d.purchasedetailcode ASC
+            LIMIT 1
+        ) st ON true
         WHERE m.deleted = false
           AND m.tenantcode = @tenantcode
           AND (@vendorname IS NULL OR v.vendorname ILIKE '%' || @vendorname || '%')
@@ -7803,6 +8360,11 @@ AND deleted = false;";
           AND (@fromdate IS NULL OR m.createddate::date >= @fromdate)
           AND (@todate IS NULL OR m.createddate::date <= @todate)
           AND (@isdraft::boolean IS NULL OR COALESCE(m.isdraft,false) = @isdraft::boolean)
+          AND (@warehousecode IS NULL OR EXISTS (
+              SELECT 1 FROM public.purchase_detail pd
+              WHERE pd.purchasecode = m.purchasecode
+                AND pd.warehousecode = @warehousecode
+          ))
         ORDER BY m.purchasecode DESC;";
 
             return await db.QueryAsync<purchase_filter_result>(query, new
@@ -7814,7 +8376,8 @@ AND deleted = false;";
                 paymentstatus,
                 fromdate,
                 todate,
-                isdraft
+                isdraft,
+                warehousecode
             });
         }
 
@@ -9971,6 +10534,176 @@ AND COALESCE(billed_status, false) = false",
             }
         }
 
+        public async Task<object> AddSalesPayment(sales_add_payment_request req, string tenantcode)
+        {
+            if (req == null || req.salescode <= 0)
+                throw new Exception("Valid salescode is required.");
+            if (req.amount <= 0)
+                throw new Exception("Payment amount must be greater than zero.");
+
+            double pmc1Amt = req.pmc1_amount ?? 0;
+            double pmc2Amt = req.pmc2_amount ?? 0;
+            double pmc3Amt = req.pmc3_amount ?? 0;
+            double splitTotal = pmc1Amt + pmc2Amt + pmc3Amt;
+
+            if (splitTotal > 0.01 && Math.Abs(splitTotal - (double)req.amount) > 0.01)
+                throw new Exception($"Payment split mismatch: {splitTotal:F2} does not equal {req.amount:F2}.");
+
+            var parts = splitTotal > 0.01
+                ? new[] { (code: req.pmc1 ?? 0, amt: pmc1Amt), (code: req.pmc2 ?? 0, amt: pmc2Amt), (code: req.pmc3 ?? 0, amt: pmc3Amt) }
+                    .Where(x => x.amt > 0.01).ToArray()
+                : new[] { (code: req.pmc1 ?? (double)(req.pmcode ?? 0), amt: (double)req.amount) };
+
+            string effectiveMode = parts.Length > 1
+                ? "MIXED"
+                : (!string.IsNullOrWhiteSpace(req.paymentmode) ? req.paymentmode.Trim().ToUpperInvariant() : "CASH");
+
+            if (parts.Length == 1 && req.pmcode.HasValue && req.pmcode.Value > 0 && string.IsNullOrWhiteSpace(req.paymentmode))
+            {
+                try
+                {
+                    using var mainDb = new NpgsqlConnection(_hmsCon);
+                    var pmName = await mainDb.ExecuteScalarAsync<string?>(@"
+                        SELECT UPPER(TRIM(name))
+                          FROM public.paymode_master
+                         WHERE pmcode = @pmcode
+                           AND (tenant_code = @t OR tenant_code IS NULL OR tenant_code IN ('0',''))
+                           AND COALESCE(deleted, false) = false
+                         ORDER BY (tenant_code = @t) DESC NULLS LAST
+                         LIMIT 1",
+                        new { pmcode = req.pmcode.Value, t = tenantcode });
+                    if (!string.IsNullOrWhiteSpace(pmName))
+                        effectiveMode = pmName;
+                }
+                catch { }
+            }
+
+            using IDbConnection db = new NpgsqlConnection(con);
+            db.Open();
+            using var tx = db.BeginTransaction();
+
+            try
+            {
+                var sale = await db.QueryFirstOrDefaultAsync<sales_master>(@"
+                    SELECT salescode, billno, billdate, salestype, patientid, patientname, mobileno, address, customercode,
+                           netamount, COALESCE(collectedamount, 0) AS collectedamount, COALESCE(paidviarecipt, 0) AS paidviarecipt,
+                           paymentstatus, pmc1, pmc2, pmc3,
+                           COALESCE(pmc1_amount, 0) AS pmc1_amount, COALESCE(pmc2_amount, 0) AS pmc2_amount, COALESCE(pmc3_amount, 0) AS pmc3_amount,
+                           bh_code, cntcode, cnttid, branchcode, companycode
+                      FROM public.sales_master
+                     WHERE salescode = @salescode
+                       AND tenantcode = @tenantcode
+                       AND deleted = false
+                     FOR UPDATE;",
+                    new { req.salescode, tenantcode }, tx);
+
+                if (sale == null)
+                    throw new Exception($"Sales bill {req.salescode} not found.");
+
+                static double ParsePmc(string? s) => double.TryParse(s, out var v) ? v : 0;
+                var slotCodes = new double[] { ParsePmc(sale.pmc1), ParsePmc(sale.pmc2), ParsePmc(sale.pmc3) };
+                var slotAmounts = new double[] { (double)sale.pmc1_amount, (double)sale.pmc2_amount, (double)sale.pmc3_amount };
+
+                foreach (var part in parts)
+                {
+                    if (part.code <= 0) continue;
+                    int matchIdx = -1, emptyIdx = -1;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        if (slotCodes[i] > 0 && Math.Abs(slotCodes[i] - part.code) < 0.001) { matchIdx = i; break; }
+                        if (emptyIdx == -1 && slotCodes[i] <= 0 && slotAmounts[i] <= 0.004) emptyIdx = i;
+                    }
+                    if (matchIdx >= 0) slotAmounts[matchIdx] += part.amt;
+                    else if (emptyIdx >= 0) { slotCodes[emptyIdx] = part.code; slotAmounts[emptyIdx] = part.amt; }
+                }
+
+                var dueReq = new due_collection_request
+                {
+                    master = new due_collection_master
+                    {
+                        requestdate = DateTime.Now,
+                        salestype = sale.salestype,
+                        patientid = sale.patientid,
+                        patientname = sale.patientname,
+                        mobileno = sale.mobileno,
+                        address = sale.address,
+                        custid = sale.customercode,
+                        paymentmode = effectiveMode,
+                        chequeno = req.chequeno,
+                        accountno = req.accountno,
+                        referenceno = req.referenceno,
+                        remarks = req.remarks,
+                        usercode = req.usercode,
+                        tenantcode = tenantcode,
+                        branchcode = req.branchcode ?? sale.branchcode,
+                        companycode = req.companycode ?? sale.companycode,
+                        bh_code = req.bh_code ?? sale.bh_code,
+                        cntcode = req.cntcode ?? sale.cntcode,
+                        cnttid = req.cnttid ?? sale.cnttid
+                    },
+                    details = new List<due_collection_detail>
+                    {
+                        new due_collection_detail
+                        {
+                            salescode = req.salescode,
+                            collectedamount = req.amount,
+                            remarks = req.remarks,
+                            tenantcode = tenantcode
+                        }
+                    }
+                };
+
+                long dueCode = await CreateDueCollectionTx(db, tx, dueReq);
+
+                await db.ExecuteAsync(@"
+                    UPDATE public.sales_master
+                       SET pmc1 = @pmc1, pmc2 = @pmc2, pmc3 = @pmc3,
+                           pmc1_amount = @pmc1_amount, pmc2_amount = @pmc2_amount, pmc3_amount = @pmc3_amount,
+                           modifieddate = CURRENT_TIMESTAMP
+                     WHERE salescode = @salescode AND tenantcode = @tenantcode;",
+                    new
+                    {
+                        pmc1 = slotCodes[0] > 0 ? slotCodes[0].ToString() : null,
+                        pmc2 = slotCodes[1] > 0 ? slotCodes[1].ToString() : null,
+                        pmc3 = slotCodes[2] > 0 ? slotCodes[2].ToString() : null,
+                        pmc1_amount = (decimal)slotAmounts[0],
+                        pmc2_amount = (decimal)slotAmounts[1],
+                        pmc3_amount = (decimal)slotAmounts[2],
+                        req.salescode,
+                        tenantcode
+                    }, tx);
+
+                var updatedSale = await db.QueryFirstOrDefaultAsync<dynamic>(@"
+                    SELECT salescode, billno, netamount,
+                           COALESCE(collectedamount, 0) AS collectedamount,
+                           COALESCE(paidviarecipt, 0) AS paidviarecipt,
+                           (COALESCE(collectedamount, 0) + COALESCE(paidviarecipt, 0)) AS totalpaid,
+                           GREATEST(0, COALESCE(netamount, 0) - (COALESCE(collectedamount, 0) + COALESCE(paidviarecipt, 0))) AS balanceamount,
+                           paymentstatus
+                      FROM public.sales_master
+                     WHERE salescode = @salescode AND tenantcode = @tenantcode;",
+                    new { req.salescode, tenantcode }, tx);
+
+                tx.Commit();
+
+                await SyncDueBalanceCollection(dueReq.master, dueReq.details, tenantcode);
+
+                return new
+                {
+                    duecollectioncode = dueCode,
+                    requestno = dueReq.master.requestno,
+                    paymentmode = effectiveMode,
+                    amount = req.amount,
+                    sale = updatedSale
+                };
+            }
+            catch (Exception ex)
+            {
+                tx.Rollback();
+                throw new Exception("Add payment failed: " + ex.Message);
+            }
+        }
+
         // ─── UPDATE ─────────────────────────────────────────────────────────────────
         public async Task<long> UpdateDueCollection(due_collection_request request)
         {
@@ -11334,31 +12067,41 @@ AND COALESCE(billed_status, false) = false",
 
             using IDbConnection db = new NpgsqlConnection(con);
 
+            string? schedName = model.schedulename.Trim();
+            string? schedCode = NullIfBlank(model.schedulecode);
+
             bool exists = await db.ExecuteScalarAsync<bool>(@"
         SELECT EXISTS (
             SELECT 1 FROM public.schedule_master
-            WHERE tenantcode = @tenantcode AND isdeleted = false
-              AND (LOWER(schedulename) = LOWER(@schedulename)
-                   OR (@schedulecode::text IS NOT NULL AND LOWER(schedulecode) = LOWER(@schedulecode::text))));",
-                new { model.tenantcode, schedulename = model.schedulename.Trim(), schedulecode = NullIfBlank(model.schedulecode) });
+            WHERE tenantcode = @tenantcode AND COALESCE(isdeleted, false) = false
+              AND (TRIM(schedulename) = @schedulename
+                   OR (@schedulecode::text IS NOT NULL AND schedulecode IS NOT NULL AND TRIM(schedulecode) <> '' AND TRIM(schedulecode) = @schedulecode::text)));",
+                new { model.tenantcode, schedulename = schedName, schedulecode = schedCode });
 
             if (exists)
-                throw new Exception("Schedule name or code already exists.");
+                throw new InvalidOperationException("Schedule name or code already exists.");
 
-            return await db.ExecuteScalarAsync<long>(@"
+            try
+            {
+                return await db.ExecuteScalarAsync<long>(@"
         INSERT INTO public.schedule_master
         (schedulename, schedulecode, description, isdeleted, usercode, tenantcode, entereddate, ibsdate)
         VALUES
         (@schedulename, @schedulecode, @description, false, @usercode, @tenantcode, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         RETURNING scheduleid;",
-                new
-                {
-                    schedulename = model.schedulename.Trim(),
-                    schedulecode = NullIfBlank(model.schedulecode),
-                    model.description,
-                    model.usercode,
-                    model.tenantcode
-                });
+                    new
+                    {
+                        schedulename = schedName,
+                        schedulecode = schedCode,
+                        model.description,
+                        model.usercode,
+                        model.tenantcode
+                    });
+            }
+            catch (PostgresException pgEx) when (pgEx.SqlState == "23505")
+            {
+                throw new InvalidOperationException("Schedule name or code already exists.");
+            }
         }
 
         public async Task<string> UpdateSchedule(schedule_master model)
@@ -11368,18 +12111,23 @@ AND COALESCE(billed_status, false) = false",
 
             using IDbConnection db = new NpgsqlConnection(con);
 
+            string? schedName = model.schedulename.Trim();
+            string? schedCode = NullIfBlank(model.schedulecode);
+
             bool duplicate = await db.ExecuteScalarAsync<bool>(@"
         SELECT EXISTS (
             SELECT 1 FROM public.schedule_master
-            WHERE tenantcode = @tenantcode AND isdeleted = false
+            WHERE tenantcode = @tenantcode AND COALESCE(isdeleted, false) = false
               AND scheduleid <> @scheduleid
-              AND (LOWER(schedulename) = LOWER(@schedulename)
-                   OR (@schedulecode::text IS NOT NULL AND LOWER(schedulecode) = LOWER(@schedulecode::text))));",
-                new { model.tenantcode, model.scheduleid, schedulename = model.schedulename.Trim(), schedulecode = NullIfBlank(model.schedulecode) });
+              AND (TRIM(schedulename) = @schedulename
+                   OR (@schedulecode::text IS NOT NULL AND schedulecode IS NOT NULL AND TRIM(schedulecode) <> '' AND TRIM(schedulecode) = @schedulecode::text)));",
+                new { model.tenantcode, model.scheduleid, schedulename = schedName, schedulecode = schedCode });
 
             if (duplicate) return "Schedule name or code already exists.";
 
-            int rows = await db.ExecuteAsync(@"
+            try
+            {
+                int rows = await db.ExecuteAsync(@"
         UPDATE public.schedule_master
         SET schedulename = @schedulename,
             schedulecode = @schedulecode,
@@ -11388,18 +12136,23 @@ AND COALESCE(billed_status, false) = false",
             ibsdate      = CURRENT_TIMESTAMP
         WHERE scheduleid = @scheduleid
           AND tenantcode = @tenantcode
-          AND isdeleted = false;",
-                new
-                {
-                    schedulename = model.schedulename.Trim(),
-                    schedulecode = NullIfBlank(model.schedulecode),
-                    model.description,
-                    model.usercode,
-                    model.scheduleid,
-                    model.tenantcode
-                });
+          AND COALESCE(isdeleted, false) = false;",
+                    new
+                    {
+                        schedulename = schedName,
+                        schedulecode = schedCode,
+                        model.description,
+                        model.usercode,
+                        model.scheduleid,
+                        model.tenantcode
+                    });
 
-            return rows > 0 ? "Success" : "Schedule not found.";
+                return rows > 0 ? "Success" : "Schedule not found.";
+            }
+            catch (PostgresException pgEx) when (pgEx.SqlState == "23505")
+            {
+                return "Schedule name or code already exists.";
+            }
         }
 
         public async Task<string> DeleteSchedule(long scheduleid, string tenantcode)
@@ -11530,7 +12283,7 @@ AND COALESCE(billed_status, false) = false",
                     COALESCE(NULLIF(TRIM(wm.warehousename),''), NULLIF(TRIM(sm.warehousefield),''), 'Unassigned Store') AS warehousename,
                     COALESCE(NULLIF(sm.patientid,''), sm.salescode::text) AS visit_key,
                     COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)), 0)::float8 AS gross_amount,
-                    ABS(COALESCE(sm.discountamount,0))::float8 AS discount_amount,
+                    (ABS(COALESCE(sm.discountamount,0)) + COALESCE(sdisc.item_discount, 0))::float8 AS discount_amount,
                     COALESCE(sm.roundoff,0)::float8 AS roundoff,
                     COALESCE(sm.netamount,0)::float8 AS net_amount,
                     ({PaidExpr})::float8 AS paid_amt,
@@ -11546,6 +12299,12 @@ AND COALESCE(billed_status, false) = false",
                   FROM public.sales_master sm
                   {futureDueJoin}
                   {storeJoin}
+                  LEFT JOIN (
+                      SELECT sd.salescode, COALESCE(SUM(ABS(COALESCE(sd.discountamount, 0))), 0) AS item_discount
+                        FROM public.sales_detail sd
+                       WHERE sd.tenantcode = @t
+                       GROUP BY sd.salescode
+                  ) sdisc ON sdisc.salescode = sm.salescode
                  WHERE COALESCE(sm.deleted,false) = false
                    AND sm.tenantcode = @t
                    AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal

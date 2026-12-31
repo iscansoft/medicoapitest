@@ -478,12 +478,40 @@ namespace medico_backend.Controllers
             [FromQuery] long? itemcode,
             [FromQuery] string? search,
             [FromQuery] long? categorycode = null,
-            [FromQuery] bool? categorywise = null)
+            [FromQuery] bool? categorywise = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int pagesize = 100,
+            [FromQuery] string? format = "base64")
         {
             if (string.IsNullOrWhiteSpace(T))
                 return BadRequest(new { success = false, message = "tenant_code header required" });
 
-            var res = await _reportClass.StockReportPDF(T, warehousecode, date, fromdate, todate, itemcode, search, categorycode, categorywise);
+            if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                var paged = await _reportClass.GetStockReportPagedDataAsync(T, warehousecode, date, fromdate, todate, itemcode, search, categorycode, categorywise, page, pagesize);
+                return Ok(new
+                {
+                    Status = "Success",
+                    page = paged.Page,
+                    pagesize = paged.PageSize,
+                    totalCount = paged.TotalCount,
+                    totalPages = paged.TotalPages,
+                    items = paged.Items
+                });
+            }
+
+            bool isStream = string.Equals(format, "stream", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase);
+
+            var res = await _reportClass.StockReportPDF(T, warehousecode, date, fromdate, todate, itemcode, search, categorycode, categorywise, page, pagesize, allPages: isStream);
+            if (isStream && !string.IsNullOrWhiteSpace(res))
+            {
+                var clean = res.Trim('"', ' ', '\r', '\n');
+                var bytes = Convert.FromBase64String(clean);
+                var stream = new MemoryStream(bytes);
+                return File(stream, "application/pdf", $"StockReport_{DateTime.Today:yyyyMMdd}.pdf");
+            }
             return Ok(res);
         }
 
@@ -1115,6 +1143,48 @@ namespace medico_backend.Controllers
             }
         }
 
+        [AllowAnonymous]
+        [HttpGet("getestimatebill")]
+        public async Task<IActionResult> GetEstimateBill(
+            [FromQuery] long estimateid,
+            [FromQuery] bool? isletterhead = false,
+            [FromQuery] string? format = "base64",
+            [FromQuery] string? tenantcode = null,
+            [FromQuery] string? tenant_code = null)
+        {
+            try
+            {
+                string t = !string.IsNullOrEmpty(tenantcode) ? tenantcode : (!string.IsNullOrEmpty(tenant_code) ? tenant_code : T);
+                if (string.IsNullOrWhiteSpace(t))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (estimateid <= 0)
+                    return BadRequest(new { Status = "Failed", Message = "Valid 'estimateid' is required." });
+
+                var pdfBase64 = await _reportClass.EstimateBillPDF(estimateid, t, isletterhead);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Estimate not found." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase) ||
+                    (Request.Headers.Accept.ToString().Contains("text/html") && !Request.Headers.ContainsKey("tenantcode")))
+                {
+                    try
+                    {
+                        var clean = pdfBase64.Trim('"', ' ', '\r', '\n');
+                        var bytes = Convert.FromBase64String(clean);
+                        return File(bytes, "application/pdf", $"Estimate_{estimateid}.pdf");
+                    }
+                    catch { }
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
         [HttpGet("getconsolidateddepartmentreport")]
         public async Task<IActionResult> GetConsolidatedDepartmentReport(
             [FromQuery] DateTime fromdate,
@@ -1216,6 +1286,325 @@ namespace medico_backend.Controllers
                 {
                     var bytes = Convert.FromBase64String(pdfBase64);
                     return File(bytes, "application/pdf", $"ConsolidatedSales_{fromdate:yyyyMMdd}_{todate:yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getitemstockmovementreport")]
+        public async Task<IActionResult> GetItemStockMovementReport(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] string? warehousecode = null,
+            [FromQuery] long? categorycode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetItemStockMovementDataAsync(fromdate, todate, T, warehousecode, categorycode, itemcode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.ItemStockMovementReportPDF(fromdate, todate, T, warehousecode, categorycode, itemcode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Item Stock Movement Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"ItemStockMovement_{(fromdate ?? DateTime.Today):yyyyMMdd}_{(todate ?? DateTime.Today):yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getdoctorconsumptionreport")]
+        public async Task<IActionResult> GetDoctorConsumptionReport(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] long? roomwarehousecode = null,
+            [FromQuery] long? dcode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetDoctorConsumptionDataAsync(fromdate, todate, T, roomwarehousecode, dcode, itemcode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.DoctorConsumptionReportPDF(fromdate, todate, T, roomwarehousecode, dcode, itemcode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Doctor Consumption Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"DoctorConsumption_{(fromdate ?? DateTime.Today):yyyyMMdd}_{(todate ?? DateTime.Today):yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getissuereceivestockreport")]
+        public async Task<IActionResult> GetIssueReceiveStockReport(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] string? type = null,
+            [FromQuery] string? status = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetIssueReceiveStockDataAsync(fromdate, todate, T, warehousecode, type, status, itemcode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.IssueReceiveStockReportPDF(fromdate, todate, T, warehousecode, type, status, itemcode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Issue & Receive Stock Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"IssueReceiveStock_{(fromdate ?? DateTime.Today):yyyyMMdd}_{(todate ?? DateTime.Today):yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getstockadjustmentreport")]
+        public async Task<IActionResult> GetStockAdjustmentReport(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] string? adjustmenttype = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetStockAdjustmentDataAsync(fromdate, todate, T, warehousecode, adjustmenttype, itemcode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.StockAdjustmentReportPDF(fromdate, todate, T, warehousecode, adjustmenttype, itemcode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Stock Adjustment Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"StockAdjustment_{(fromdate ?? DateTime.Today):yyyyMMdd}_{(todate ?? DateTime.Today):yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getpurchasereturnreport")]
+        public async Task<IActionResult> GetPurchaseReturnReport(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] long? vendorcode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetPurchaseReturnDataAsync(fromdate, todate, T, warehousecode, vendorcode, itemcode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.PurchaseReturnReportPDF(fromdate, todate, T, warehousecode, vendorcode, itemcode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Purchase Return Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"PurchaseReturn_{(fromdate ?? DateTime.Today):yyyyMMdd}_{(todate ?? DateTime.Today):yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getsalesreturnreport")]
+        public async Task<IActionResult> GetSalesReturnReport(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? salestype = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetSalesReturnDataAsync(fromdate, todate, T, warehousecode, itemcode, salestype, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.SalesReturnReportPDF(fromdate, todate, T, warehousecode, itemcode, salestype, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Sales Return Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"SalesReturn_{(fromdate ?? DateTime.Today):yyyyMMdd}_{(todate ?? DateTime.Today):yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getstockexpiryreport")]
+        public async Task<IActionResult> GetStockExpiryReport(
+            [FromQuery] string? status = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] long? categorycode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetStockExpiryDataAsync(T, status, warehousecode, itemcode, categorycode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.StockExpiryReportPDF(T, status, warehousecode, itemcode, categorycode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Stock Expiry Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"StockExpiry_{DateTime.Today:yyyyMMdd}.pdf");
+                }
+
+                return Ok(pdfBase64);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { Status = "Failed", Message = ex.Message });
+            }
+        }
+
+        [HttpGet("getstockmovementclassificationreport")]
+        public async Task<IActionResult> GetStockMovementClassificationReport(
+            [FromQuery] string? classification = null,
+            [FromQuery] long? warehousecode = null,
+            [FromQuery] long? categorycode = null,
+            [FromQuery] long? itemcode = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? format = "base64")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(T))
+                    return BadRequest(new { Status = "Failed", Message = "Header 'tenant_code' or 'tenantcode' is required." });
+
+                if (string.Equals(format, "data", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                {
+                    var data = await _reportClass.GetStockMovementClassificationDataAsync(T, classification, warehousecode, categorycode, itemcode, search);
+                    return Ok(new { Status = "Success", Data = data });
+                }
+
+                var pdfBase64 = await _reportClass.StockMovementClassificationReportPDF(T, classification, warehousecode, categorycode, itemcode, search);
+                if (string.IsNullOrWhiteSpace(pdfBase64))
+                    return NotFound(new { Status = "Failed", Message = "Failed to generate Stock Movement Classification Report PDF." });
+
+                if (string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = Convert.FromBase64String(pdfBase64);
+                    return File(bytes, "application/pdf", $"StockMovementClassification_{DateTime.Today:yyyyMMdd}.pdf");
                 }
 
                 return Ok(pdfBase64);

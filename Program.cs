@@ -9,6 +9,8 @@ using medico_backend.Services;
 using Medico_Backend.Class;
 using Medico_Backend.Controllers;
 using Medico_Backend.Handlers;
+using Medico_Backend.Hubs;
+using Medico_Backend.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.IdentityModel.Tokens;
@@ -52,6 +54,9 @@ builder.Services.AddControllers();
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IDashboardNotifier, DashboardNotifier>();
+builder.Services.AddHostedService<DashboardChangeWatcher>();
 builder.Services.AddOpenApi();
 builder.Services.AddScoped<RoleMasterClass>();
 builder.Services.AddScoped<RoleMasterController>();
@@ -106,6 +111,8 @@ builder.Services.AddScoped<GroupMasterClass>();
 builder.Services.AddScoped<GroupMasterController>();
 builder.Services.AddScoped<DepartmentMasterClass>();
 builder.Services.AddScoped<DepartmentMasterController>();
+builder.Services.AddScoped<UserCollectionSummaryClass>();
+builder.Services.AddScoped<medico_backend.InventoryClass.PharmacyUserCollectionClass>();
 builder.Services.AddScoped<SampleMasterClass>();
 builder.Services.AddScoped<SampleMasterController>();
 builder.Services.AddScoped<TestTypeMasterClass>();
@@ -202,8 +209,6 @@ builder.Services.AddScoped<LabSampleCollectionClass>();
 builder.Services.AddScoped<LabSampleCollectionController>();
 builder.Services.AddScoped<ReportClass>();
 builder.Services.AddScoped<ReportController>();
-builder.Services.AddScoped<NurseNotesClass>();
-builder.Services.AddScoped<NurseNotesController>();
 builder.Services.AddScoped<ServiceTypeClass>();
 builder.Services.AddScoped<ServiceTypeController>();
 builder.Services.AddScoped<PatientVoiceNoteClass>();
@@ -231,6 +236,13 @@ builder.Services.AddScoped<OpCaseSheetMasterClass>();
 builder.Services.AddScoped<OpCaseSheetMasterController>();
 builder.Services.AddScoped<CustomVitalsClass>();
 builder.Services.AddScoped<CustomVitalsController>();
+builder.Services.AddScoped<BentoDashboardClass>();
+builder.Services.AddScoped<medico_backend.Class.OpDashboardClass>();
+builder.Services.AddScoped<medico_backend.Class.IpDashboardClass>();
+builder.Services.AddScoped<medico_backend.InventoryClass.InventoryDashboardClass>();
+builder.Services.AddScoped<MedicalCertificateClass>();
+builder.Services.AddScoped<HmsEstimateClass>();
+builder.Services.AddScoped<HmsEstimateController>();
 
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {
@@ -312,17 +324,9 @@ builder.Services.AddHttpClient("ReportServer", client =>
     var url = builder.Configuration.GetConnectionString("reportserver");
     client.BaseAddress = new Uri(url ?? "https://localhost:7053");
 });
-
-// ABDM Sandbox / Production Integration
-builder.Services.Configure<medico_backend.Model.AbdmSettings>(
-    builder.Configuration.GetSection("AbdmSettings"));
-builder.Services.AddMemoryCache();
-builder.Services.AddHttpClient(AbdmTokenService.GatewayClientName);
-builder.Services.AddHttpClient(AbdmTokenService.AbhaClientName);
-builder.Services.AddSingleton<AbdmTokenService>();
-builder.Services.AddScoped<AbdmClass>();
-builder.Services.AddScoped<AbdmController>();
-
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IDashboardNotifier, DashboardNotifier>();
+builder.Services.AddHostedService<DashboardChangeWatcher>();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
@@ -337,5 +341,6 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<DashboardHub>("/hubs/dashboard");
 
 app.Run();

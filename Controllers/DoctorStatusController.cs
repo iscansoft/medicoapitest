@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Medico_Backend.Class;
 using Medico_Backend.Model;
 
@@ -21,13 +21,16 @@ namespace Medico_Backend.Controllers
         }
 
         [HttpGet("get")]
-        public async Task<IActionResult> Get()
+        public async Task<IActionResult> Get(
+            [FromQuery] DateOnly? from_date = null,
+            [FromQuery] DateOnly? to_date = null,
+            [FromQuery] DateOnly? date = null)
         {
             var tenant_code = GetTenantCode();
             if (string.IsNullOrEmpty(tenant_code))
                 return BadRequest("tenant_code header is required");
 
-            var data = await cls.Get(tenant_code);
+            var data = await cls.Get(tenant_code, from_date ?? date, to_date ?? date);
             return Ok(data);
         }
 
@@ -86,6 +89,35 @@ namespace Medico_Backend.Controllers
                 return BadRequest("tenant_code header is required");
 
             var result = await cls.Delete(status_id, tenant_code);
+            return Ok(result);
+        }
+
+        [HttpGet("check-leave")]
+        public async Task<IActionResult> CheckLeave([FromQuery] long dcode, [FromQuery] DateTime? date = null)
+        {
+            var tenant_code = GetTenantCode();
+            if (string.IsNullOrEmpty(tenant_code))
+                return BadRequest("tenant_code header is required");
+            if (dcode <= 0)
+                return BadRequest("Valid dcode is required");
+
+            var targetDate = (date ?? DateTime.Today).Date;
+            var result = await cls.CheckLeaveByDate(dcode, targetDate, tenant_code);
+            return Ok(result);
+        }
+
+        [HttpGet("get-leave")]
+        public async Task<IActionResult> GetLeave(
+            [FromQuery] long? dcode = null,
+            [FromQuery] DateOnly? from_date = null,
+            [FromQuery] DateOnly? to_date = null,
+            [FromQuery] DateOnly? date = null)
+        {
+            var tenant_code = GetTenantCode();
+            if (string.IsNullOrEmpty(tenant_code))
+                return BadRequest("tenant_code header is required");
+
+            var result = await cls.GetLeaveList(tenant_code, dcode, from_date ?? date, to_date ?? date);
             return Ok(result);
         }
     }

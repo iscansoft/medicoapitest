@@ -421,6 +421,13 @@ namespace medico_backend.Model
         public string? search { get; set; }
         public int page { get; set; } = 1;
         public int pagesize { get; set; } = 20;
+        public bool? is_cancelled { get; set; } = false;
+    }
+
+    public class HmsOpIpBillFilterRequest : HmsBillFilterRequest
+    {
+        /// <summary>"OP" for OP bills alone, "IP" for IP bills alone, or null/empty for all OP+IP bills.</summary>
+        public string? bill_type { get; set; }
     }
 
     public class CloseCounterRequest
@@ -518,6 +525,8 @@ namespace medico_backend.Model
         public int? usercode { get; set; }
 
         public string? type { get; set; }   // "IP" | "OP" | "LAB" — NEW
+        public bool is_cancelled { get; set; }
+        public string? cancel_reason { get; set; }
 
     }
 
@@ -848,6 +857,7 @@ namespace medico_backend.Model
         public string op_id { get; set; } = string.Empty;   // op_registration.op_id (GUID text)
         public int? enteredbhcode { get; set; }              // branch of the cash counter
         public int? cntcode { get; set; }                    // cash counter code (must have an open shift)
+        public int? usercode { get; set; }                   // user creating the bill
     }
     public class HmsPayModeSourceRow
     {
@@ -1352,6 +1362,8 @@ namespace medico_backend.Model
         public double advance_refunded { get; set; }        // advance refunded in this period
         public double sales_return { get; set; }
         public double due_amount { get; set; }              // still unpaid on bills of this period
+        public int unbilled_count { get; set; }
+        public double unbilled_amount { get; set; }
         public double outstanding_due_overall { get; set; } // all dates
         public List<HmsOpPaymodeAmount> paymodes { get; set; } = new();  // includes ADVANCE row
         public List<HmsOpPaymodeAmount> advance_deposited_paymodes { get; set; } = new();
@@ -1564,5 +1576,36 @@ namespace medico_backend.Model
         public double card_amount { get; set; }
         public double upi_amount { get; set; }
         public int count { get; set; }
+    }
+
+    public class PatientBillSummaryDto
+    {
+        public string requestguid { get; set; } = string.Empty;
+        public string bill_no { get; set; } = string.Empty;
+        public string? requestsnoprint { get; set; }
+        public DateTime? bill_date { get; set; }
+        public string? op_id { get; set; }
+        public string? ip_id { get; set; }
+        public decimal gross_amount { get; set; }
+        public decimal bill_amount { get; set; }
+        public decimal paid_amount { get; set; }
+        public List<PatientBillItemDto> items { get; set; } = new();
+    }
+
+    public class PatientBillItemDto
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string requestguid { get; set; } = string.Empty;
+        public string requestdetailsid { get; set; } = string.Empty;
+        public long? tcode { get; set; }
+        public string? charge_type { get; set; }
+        public string item_name { get; set; } = string.Empty;
+        public decimal qty { get; set; }
+        public decimal unit_rate { get; set; }
+        public decimal amount { get; set; }
+        public decimal discount { get; set; }
+        public decimal final_amount { get; set; }
+        public decimal gst_per { get; set; }
+        public decimal gst_amount { get; set; }
     }
 }

@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Medico_Backend.Class;
 using Medico_Backend.Model;
 
@@ -63,8 +63,10 @@ namespace Medico_Backend.Controllers
 
             data.tenant_code = tenant;
 
-            return Ok(
-                await cls.Insert(data));
+            var res = await cls.Insert(data);
+            return res == "Inserted Successfully"
+                ? Ok(res)
+                : BadRequest(new { message = res });
         }
 
         // ═══════════════════════════════════════
@@ -81,8 +83,10 @@ namespace Medico_Backend.Controllers
 
             data.tenant_code = tenant;
 
-            return Ok(
-                await cls.Update(data));
+            var res = await cls.Update(data);
+            return res == "Updated Successfully"
+                ? Ok(res)
+                : BadRequest(new { message = res });
         }
 
         // ═══════════════════════════════════════

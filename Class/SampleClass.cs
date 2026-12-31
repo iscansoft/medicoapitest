@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -29,6 +29,59 @@ namespace Medico_Backend.Class
         }
 
         // ─────────────────────────────────────────
+        // VALIDATE
+        // ─────────────────────────────────────────
+        private async Task<string?> ValidateSampleAsync(IDbConnection db, SampleMasterModel? data, string tenant_code, decimal? excludeScode)
+        {
+            if (data == null)
+                return "Invalid request data.";
+
+            if (string.IsNullOrWhiteSpace(data.name))
+                return "Sample name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.orderno < 0)
+                return "Order no cannot be negative.";
+
+            string cleanName = data.name.Trim();
+            string cleanShort = data.shortname.Trim();
+
+            var duplicateName = await db.QueryFirstOrDefaultAsync<decimal?>(@"
+                SELECT scode
+                FROM sample_master
+                WHERE tenant_code = @tenant_code
+                  AND COALESCE(deleted, false) = false
+                  AND (@excludeScode IS NULL OR scode <> @excludeScode)
+                  AND LOWER(TRIM(name)) = LOWER(@cleanName)
+                LIMIT 1;",
+                new { tenant_code, excludeScode, cleanName });
+
+            if (duplicateName.HasValue)
+                return $"Sample name '{cleanName}' already exists.";
+
+            var duplicateShort = await db.QueryFirstOrDefaultAsync<decimal?>(@"
+                SELECT scode
+                FROM sample_master
+                WHERE tenant_code = @tenant_code
+                  AND COALESCE(deleted, false) = false
+                  AND (@excludeScode IS NULL OR scode <> @excludeScode)
+                  AND shortname IS NOT NULL
+                  AND TRIM(shortname) <> ''
+                  AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                LIMIT 1;",
+                new { tenant_code, excludeScode, cleanShort });
+
+            if (duplicateShort.HasValue)
+                return $"Short name '{cleanShort}' already exists.";
+
+            data.name = cleanName;
+            data.shortname = cleanShort;
+            return null;
+        }
+
+        // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
         public async Task<string> Insert(SampleMasterModel data, string tenant_code)
@@ -36,6 +89,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                var validationError = await ValidateSampleAsync(db, data, tenant_code, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.entereddate = DateTime.UtcNow;
@@ -88,6 +145,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                var validationError = await ValidateSampleAsync(db, data, tenant_code, data?.scode);
+                if (validationError != null)
+                    return validationError;
 
                 data.tenant_code = tenant_code;
                 data.ibsdate = DateTime.UtcNow;

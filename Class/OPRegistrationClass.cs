@@ -370,6 +370,14 @@ namespace medico_backend.Class
                 "o.tenant_code = @tenant_code"
             };
 
+            if (!from_date.HasValue && !to_date.HasValue)
+            {
+                var today = DateOnly.FromDateTime(
+                    TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+                from_date = today;
+                to_date = today;
+            }
+
             if (dcode.HasValue)
                 where.Add("o.dcode = @dcode");
 
@@ -383,6 +391,84 @@ namespace medico_backend.Class
                 where.Add("o.visit_status = ANY(@visit_statuses)");
 
             string sql = $@"
+WITH base_ops AS (
+    SELECT
+        o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
+        o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
+        o.visit_date, o.token_no, o.queue_no, o.visit_status, o.notes, o.walkin_time,
+        o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
+        o.is_dressing, o.tenant_code, o.usercode, o.isdeleted, o.created_at, o.updated_at, o.service_id
+    FROM op_registration o
+    WHERE {string.Join(" AND ", where)}
+),
+uc_agg AS (
+    SELECT
+        uc.opvisitid,
+        COUNT(*)::int AS total_uc,
+        COUNT(*) FILTER (WHERE COALESCE(uc.billedstatus, false) = true)::int AS billed_uc,
+        COUNT(*) FILTER (WHERE COALESCE(uc.billedstatus, false) = false)::int AS unbilled_uc
+    FROM unbilledcharges uc
+    INNER JOIN base_ops b
+            ON uc.opvisitid = b.op_id::text
+           AND uc.tenant_code = b.tenant_code
+    GROUP BY uc.opvisitid
+),
+op_bill_links AS (
+    SELECT
+        b.op_id::text AS op_id_text,
+        b.tenant_code,
+        lrm.requestguid,
+        COALESCE(lrm.totalamount, 0)::float8 AS totalamount,
+        LEAST(COALESCE(lrm.totalamount, 0), COALESCE(lrm.paidamount, 0))::float8 AS paidamount
+    FROM base_ops b
+    JOIN lab_request_master lrm
+      ON lrm.opvisitid = b.op_id::text
+     AND lrm.tenant_code = b.tenant_code
+     AND COALESCE(lrm.isdeleted, false) = false
+     AND COALESCE(lrm.deleted, false) = false
+
+    UNION
+
+    SELECT
+        b.op_id::text AS op_id_text,
+        b.tenant_code,
+        lrm.requestguid,
+        COALESCE(lrm.totalamount, 0)::float8 AS totalamount,
+        LEAST(COALESCE(lrm.totalamount, 0), COALESCE(lrm.paidamount, 0))::float8 AS paidamount
+    FROM base_ops b
+    JOIN lab_request_master lrm
+      ON lrm.sheet_id = b.op_id::text
+     AND lrm.tenant_code = b.tenant_code
+     AND COALESCE(lrm.isdeleted, false) = false
+     AND COALESCE(lrm.deleted, false) = false
+
+    UNION
+
+    SELECT
+        b.op_id::text AS op_id_text,
+        b.tenant_code,
+        lrm.requestguid,
+        COALESCE(lrm.totalamount, 0)::float8 AS totalamount,
+        LEAST(COALESCE(lrm.totalamount, 0), COALESCE(lrm.paidamount, 0))::float8 AS paidamount
+    FROM base_ops b
+    JOIN unbilledcharges uc2
+      ON uc2.opvisitid = b.op_id::text
+     AND uc2.tenant_code = b.tenant_code
+    JOIN lab_request_master lrm
+      ON lrm.requestguid = uc2.billid
+     AND lrm.tenant_code = b.tenant_code
+     AND COALESCE(lrm.isdeleted, false) = false
+     AND COALESCE(lrm.deleted, false) = false
+),
+bill_agg AS (
+    SELECT
+        op_id_text,
+        COUNT(*)::int AS bill_count,
+        COALESCE(SUM(totalamount), 0)::float8 AS total_net,
+        COALESCE(SUM(paidamount), 0)::float8 AS total_paid
+    FROM op_bill_links
+    GROUP BY op_id_text
+)
 SELECT
     o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
     o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
@@ -390,16 +476,32 @@ SELECT
     o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
     o.is_dressing, o.tenant_code, o.usercode, o.isdeleted, o.created_at, o.updated_at, o.service_id,
     cs.refer_to_ip,
-    uc.billedstatus AS unbilled_status,
+    CASE
+        WHEN COALESCE(uc.total_uc, 0) = 0 AND COALESCE(ba.bill_count, 0) = 0 THEN NULL
+        WHEN COALESCE(uc.unbilled_uc, 0) = 0 AND (COALESCE(uc.billed_uc, 0) > 0 OR COALESCE(ba.bill_count, 0) > 0) THEN true
+        ELSE false
+    END AS unbilled_status,
+    CASE
+        WHEN COALESCE(uc.total_uc, 0) = 0 AND COALESCE(ba.bill_count, 0) = 0 THEN NULL
+        WHEN COALESCE(uc.unbilled_uc, 0) > 0 AND (COALESCE(uc.billed_uc, 0) > 0 OR COALESCE(ba.bill_count, 0) > 0) THEN 'PARTIALLY BILLED'
+        WHEN COALESCE(uc.unbilled_uc, 0) > 0 THEN 'UNBILLED'
+        ELSE 'BILLED'
+    END AS billed_status,
     (
-        uc.billedstatus = true
-        AND lrm.requestguid IS NOT NULL
-        AND COALESCE(lrm.totalamount, 0) - COALESCE(lrm.paidamount, 0) <= 0.05
+        COALESCE(ba.bill_count, 0) > 0
+        AND COALESCE(uc.unbilled_uc, 0) = 0
+        AND (COALESCE(ba.total_net, 0) - COALESCE(ba.total_paid, 0)) <= 0.05
     ) AS paid_status,
+    CASE
+        WHEN COALESCE(ba.bill_count, 0) = 0 THEN 'UNPAID'
+        WHEN COALESCE(uc.unbilled_uc, 0) = 0 AND (COALESCE(ba.total_net, 0) - COALESCE(ba.total_paid, 0)) <= 0.05 THEN 'PAID'
+        WHEN COALESCE(ba.total_paid, 0) > 0.05 THEN 'PARTIALLY PAID'
+        ELSE 'UNPAID'
+    END AS payment_status,
     dm.name AS doctor_name,
     sd.slot_start_time,
     sd.slot_end_time
-FROM op_registration o
+FROM base_ops o
 LEFT JOIN doctor_master dm
        ON dm.dcode = o.dcode AND dm.tenant_code = o.tenant_code AND dm.deleted = false
 LEFT JOIN doctor_appointment_slot_details sd
@@ -413,21 +515,10 @@ LEFT JOIN LATERAL (
     ORDER BY cs0.created_at DESC
     LIMIT 1
 ) cs ON true
-LEFT JOIN LATERAL (
-    SELECT billedstatus, billid
-    FROM unbilledcharges uc0
-    WHERE uc0.opvisitid = o.op_id::text
-      AND uc0.entrytype = 'CONSULTATION'
-      AND uc0.tenant_code = o.tenant_code
-    ORDER BY uc0.chargedate DESC
-    LIMIT 1
-) uc ON true
-LEFT JOIN lab_request_master lrm
-       ON lrm.requestguid = uc.billid
-      AND lrm.tenant_code = o.tenant_code
-      AND COALESCE(lrm.isdeleted, false) = false
-      AND COALESCE(lrm.deleted, false) = false
-WHERE {string.Join(" AND ", where)}
+LEFT JOIN uc_agg uc
+       ON uc.opvisitid = o.op_id::text
+LEFT JOIN bill_agg ba
+       ON ba.op_id_text = o.op_id::text
 ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
 
             var res = await db.QueryAsync<OpRegistrationListModel>(
@@ -528,10 +619,15 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
             // from op_case_sheet (most recent sheet for this op_id)
             public bool? refer_to_ip { get; set; }
 
-            // from unbilledcharges, CONSULTATION entry for this op_id
-            // true = billed, false = unbilled, null = no consultation charge row found
+            // from unbilledcharges + lab_request_master across ALL entry types (CONSULTATION, SERVICE, INVESTIGATION, etc.)
+            // unbilled_status: true = all billed, false = unbilled/partially billed, null = no charges
+            // billed_status: "BILLED" | "PARTIALLY BILLED" | "UNBILLED" | null
+            // paid_status: true = all charges billed and fully paid, false = unpaid/partially paid
+            // payment_status: "PAID" | "PARTIALLY PAID" | "UNPAID"
             public bool? unbilled_status { get; set; }
+            public string? billed_status { get; set; }
             public bool? paid_status { get; set; }
+            public string? payment_status { get; set; }
 
             // from doctor_master
             public string? doctor_name { get; set; }
@@ -650,6 +746,66 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
         {
             try
             {
+                var multiDoctors = BuildDoctorList(req.doctors, req.dcodes, req.department_code, req.slot_detail_id);
+                if (multiDoctors.Count > 1)
+                {
+                    var results = new List<(int dcode, string opNo, string opId, string token, string autoBilled, string billNo, string billGuid, string balance, string autoBillError)>();
+                    foreach (var doc in multiDoctors)
+                    {
+                        var singleReq = new DirectWalkinRequest
+                        {
+                            custid = req.custid,
+                            dcode = doc.dcode,
+                            duty_dcode = req.duty_dcode,
+                            department_code = doc.department_code ?? req.department_code,
+                            slot_detail_id = doc.slot_detail_id ?? req.slot_detail_id,
+                            visit_type = req.visit_type,
+                            notes = req.notes,
+                            service_id = req.service_id,
+                            usercode = req.usercode,
+                            walkin_time = req.walkin_time,
+                            enteredbhcode = req.enteredbhcode,
+                            cntcode = req.cntcode
+                        };
+
+                        var singleRes = await DirectWalkinRegistration(singleReq, tenant_code);
+                        if (!singleRes.StartsWith("Success", StringComparison.OrdinalIgnoreCase))
+                            return $"Doctor {doc.dcode}: {singleRes}";
+
+                        var parts = singleRes.Split('|');
+                        string GetPart(string pfx) =>
+                            parts.FirstOrDefault(p => p.StartsWith(pfx + ":"))?.Substring(pfx.Length + 1) ?? "";
+                        results.Add((
+                            doc.dcode,
+                            GetPart("OpNo"),
+                            GetPart("OpId"),
+                            GetPart("Token"),
+                            GetPart("AutoBilled"),
+                            GetPart("BillNo"),
+                            GetPart("BillGuid"),
+                            GetPart("Balance"),
+                            GetPart("AutoBillError")
+                        ));
+                    }
+
+                    string summary = $"Success|Count:{results.Count}|OpNos:{string.Join(",", results.Select(r => r.opNo))}|OpIds:{string.Join(",", results.Select(r => r.opId))}|Tokens:{string.Join(",", results.Select(r => r.token))}";
+                    if (results.Any(r => !string.IsNullOrEmpty(r.autoBilled)))
+                    {
+                        bool allBilled = results.All(r => string.Equals(r.autoBilled, "true", StringComparison.OrdinalIgnoreCase));
+                        summary += $"|AutoBilled:{(allBilled ? "true" : "false")}|BillNos:{string.Join(",", results.Select(r => r.billNo))}|BillGuids:{string.Join(",", results.Select(r => r.billGuid))}|Balances:{string.Join(",", results.Select(r => r.balance))}";
+                        var errs = results.Where(r => !string.IsNullOrEmpty(r.autoBillError)).Select(r => $"Doc{r.dcode}:{r.autoBillError}").ToList();
+                        if (errs.Count > 0) summary += $"|AutoBillErrors:{string.Join("; ", errs)}";
+                    }
+                    return summary;
+                }
+
+                if (multiDoctors.Count == 1 && (!req.dcode.HasValue || req.dcode <= 0))
+                {
+                    req.dcode = multiDoctors[0].dcode;
+                    req.department_code ??= multiDoctors[0].department_code;
+                    req.slot_detail_id ??= multiDoctors[0].slot_detail_id;
+                }
+
                 using IDbConnection db = new NpgsqlConnection(_db_conn);
                 db.Open();
 
@@ -773,6 +929,7 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
                         }
                     }
 
+                    string autoBillTag = "";
                     if (!isDressing)
                     {
                         int? noSlotTcode; double noSlotRate; double noSlotAmount;
@@ -803,11 +960,15 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
                                 quantity = 1
                             }, tenant_code);
                         }
+
+                        autoBillTag = await TryAutoBillWalkin(
+                            db, noSlotData.op_id, noSlotData.custid, assignedDcode,
+                            req.enteredbhcode, req.cntcode, req.usercode, tenant_code);
                     }
 
 
                     return $"Success|OpNo:{noSlotData.op_no}|OpId:{noSlotData.op_id}|Token:{noSlotData.token_no}" +
-                           (svc != null ? $"|ServiceId:{req.service_id}" : "");
+                           (svc != null ? $"|ServiceId:{req.service_id}" : "") + autoBillTag;
                 }
 
                 // slotRequired == true → validate slot
@@ -930,6 +1091,7 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
                     }
                 }
 
+                string slotAutoBillTag = "";
                 if (!isDressing)
                 {
                     int? feeTcode2; double feeRate2; double feeAmount2;
@@ -960,6 +1122,10 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
                             quantity = 1
                         }, tenant_code);
                     }
+
+                    slotAutoBillTag = await TryAutoBillWalkin(
+                        db, data.op_id, data.custid, assignedDcode,
+                        req.enteredbhcode, req.cntcode, req.usercode, tenant_code);
                 }
 
                 await db.ExecuteAsync(@"
@@ -980,7 +1146,7 @@ ORDER BY o.visit_date DESC, o.queue_no, o.token_no";
                     new { slot_detail_id = slot.slot_detail_id, tenant_code });
 
                 return $"Success|OpNo:{data.op_no}|OpId:{data.op_id}|Token:{token}" +
-                       (svc != null ? $"|ServiceId:{req.service_id}" : "");
+                       (svc != null ? $"|ServiceId:{req.service_id}" : "") + slotAutoBillTag;
             }
             catch (Exception ex)
             {
@@ -2823,7 +2989,8 @@ AND b.tenant_code = @tenant_code
                 {
                     var (billStatus, billData) = await _billingCls.AutoBillOpVisit(
                         data.op_id.ToString(), data.custid, data.dcode,
-                        req.enteredbhcode, req.cntcode, tenant_code);
+                        req.enteredbhcode, req.cntcode, tenant_code,
+                        usercode: req.usercode);
 
                     autoBillTag = billStatus.StartsWith("SUCCESS", StringComparison.OrdinalIgnoreCase)
                         ? $"|AutoBilled:true|BillNo:{billData?.bill_no}|BillGuid:{billData?.requestguid}|Balance:{billData?.balance_amount}"
@@ -3009,7 +3176,8 @@ AND b.tenant_code = @tenant_code
                     var (billStatus, billData) = await _billingCls.AutoBillOpVisit(
                         op.op_id.ToString(), op.custid, op.dcode,
                         req.enteredbhcode, req.cntcode, tenant_code,
-                        onlyChargeIds: newIds);
+                        onlyChargeIds: newIds,
+                        usercode: req.usercode);
 
                     autoBillTag = billStatus.StartsWith("SUCCESS", StringComparison.OrdinalIgnoreCase)
                         ? $"|AutoBilled:true|BillNo:{billData?.bill_no}|BillGuid:{billData?.requestguid}|Balance:{billData?.balance_amount}"
@@ -3040,7 +3208,8 @@ AND b.tenant_code = @tenant_code
                     await _billingCls.AutoBillOpVisit(
                         op.op_id.ToString(), op.custid, op.dcode,
                         req.enteredbhcode, req.cntcode, tenant_code,
-                        onlyChargeIds: onlyChargeIds);
+                        onlyChargeIds: onlyChargeIds,
+                        usercode: req.usercode);
             }
             catch (Exception ex)
             {
@@ -3120,6 +3289,308 @@ AND b.tenant_code = @tenant_code
                 return ("Success", result);
             }
             catch (Exception ex) { return (ex.Message, null); }
+        }
+
+        private static List<DirectWalkinDoctorItem> BuildDoctorList(
+            List<DirectWalkinDoctorItem>? doctors,
+            List<int>? dcodes,
+            int? defaultDeptCode,
+            Guid? defaultSlotDetailId)
+        {
+            var list = new List<DirectWalkinDoctorItem>();
+            var seen = new HashSet<int>();
+
+            if (doctors != null)
+            {
+                foreach (var d in doctors)
+                {
+                    if (d != null && d.dcode > 0 && seen.Add(d.dcode))
+                    {
+                        list.Add(new DirectWalkinDoctorItem
+                        {
+                            dcode = d.dcode,
+                            department_code = d.department_code ?? defaultDeptCode,
+                            slot_detail_id = d.slot_detail_id ?? defaultSlotDetailId
+                        });
+                    }
+                }
+            }
+
+            if (dcodes != null)
+            {
+                foreach (var dc in dcodes)
+                {
+                    if (dc > 0 && seen.Add(dc))
+                    {
+                        list.Add(new DirectWalkinDoctorItem
+                        {
+                            dcode = dc,
+                            department_code = defaultDeptCode,
+                            slot_detail_id = defaultSlotDetailId
+                        });
+                    }
+                }
+            }
+
+            return list;
+        }
+
+        public async Task<(string status, object? data)> AddDoctorsToOp(
+            AddDoctorsToOpRequest req, string tenant_code)
+        {
+            try
+            {
+                if (req == null)
+                    return ("Request body is required", null);
+
+                var doctors = BuildDoctorList(req.doctors, req.dcodes, req.department_code, null);
+                if (doctors.Count == 0)
+                    return ("At least one doctor (dcode) is required", null);
+
+                decimal custid = req.custid ?? 0;
+                string visitType = string.IsNullOrWhiteSpace(req.visit_type) ? "NEWVISIT" : req.visit_type;
+                string? notes = req.notes;
+                string? walkinTime = req.walkin_time;
+                int? usercode = req.usercode;
+
+                if (req.op_id.HasValue && req.op_id.Value != Guid.Empty)
+                {
+                    using IDbConnection db = new NpgsqlConnection(_db_conn);
+                    var existing = await db.QueryFirstOrDefaultAsync<OpRegistrationModel>(@"
+                        SELECT * FROM op_registration
+                        WHERE op_id = @op_id
+                          AND tenant_code = @tenant_code
+                          AND isdeleted = false
+                        LIMIT 1",
+                        new { op_id = req.op_id.Value, tenant_code });
+
+                    if (existing == null)
+                        return ("OP Registration not found", null);
+
+                    if (custid <= 0) custid = existing.custid;
+                    if (string.IsNullOrWhiteSpace(req.visit_type)) visitType = existing.visit_type;
+                    notes ??= existing.notes;
+                    walkinTime ??= existing.walkin_time;
+                    usercode ??= existing.usercode;
+                }
+
+                if (custid <= 0)
+                    return ("Either custid or a valid op_id is required", null);
+
+                var created = new List<object>();
+                foreach (var doc in doctors)
+                {
+                    var singleReq = new DirectWalkinRequest
+                    {
+                        custid = custid,
+                        dcode = doc.dcode,
+                        department_code = doc.department_code,
+                        slot_detail_id = doc.slot_detail_id,
+                        visit_type = visitType,
+                        notes = notes,
+                        usercode = usercode,
+                        walkin_time = walkinTime,
+                        enteredbhcode = req.enteredbhcode,
+                        cntcode = req.cntcode
+                    };
+
+                    var res = await DirectWalkinRegistration(singleReq, tenant_code);
+                    if (!res.StartsWith("Success", StringComparison.OrdinalIgnoreCase))
+                        return ($"Doctor {doc.dcode}: {res}", null);
+
+                    var parts = res.Split('|');
+                    string GetPart(string pfx) =>
+                        parts.FirstOrDefault(p => p.StartsWith(pfx + ":"))?.Substring(pfx.Length + 1) ?? "";
+
+                    created.Add(new
+                    {
+                        dcode = doc.dcode,
+                        op_id = GetPart("OpId"),
+                        op_no = GetPart("OpNo"),
+                        token_no = GetPart("Token"),
+                        auto_billed = string.Equals(GetPart("AutoBilled"), "true", StringComparison.OrdinalIgnoreCase),
+                        bill_no = GetPart("BillNo"),
+                        bill_guid = GetPart("BillGuid"),
+                        balance = GetPart("Balance")
+                    });
+                }
+
+                return ("Success", new
+                {
+                    Status = "Success",
+                    custid,
+                    count = created.Count,
+                    registrations = created
+                });
+            }
+            catch (Exception ex)
+            {
+                return (ex.Message, null);
+            }
+        }
+
+        private async Task<string> TryAutoBillWalkin(
+            IDbConnection db, Guid opId, decimal custid, int dcode,
+            int? enteredbhcode, int? cntcode, int? usercode, string tenant_code)
+        {
+            try
+            {
+                bool routeToBilling = await db.ExecuteScalarAsync<bool?>(
+                    @"SELECT auto_route_billing_after_register FROM lab_settings
+                      WHERE tenant_code = @tenant_code AND deleted = false
+                      ORDER BY (bh_code IS NULL) LIMIT 1",
+                    new { tenant_code }) ?? false;
+
+                if (!routeToBilling) return "";
+
+                int? bh = enteredbhcode.HasValue && enteredbhcode.Value > 0 ? enteredbhcode : null;
+                int? cnt = cntcode.HasValue && cntcode.Value > 0 ? cntcode : null;
+
+                if (!bh.HasValue || !cnt.HasValue)
+                {
+                    var openShift = await db.QueryFirstOrDefaultAsync<dynamic>(@"
+                        SELECT bhcode, cntcode
+                        FROM counter_timing
+                        WHERE tenant_code = @tenant_code
+                          AND todate IS NULL
+                          AND (planned_to IS NULL OR planned_to > @now)
+                          AND (@bh::int IS NULL OR bhcode = @bh::int)
+                          AND (@cnt::int IS NULL OR cntcode = @cnt::int)
+                        ORDER BY fromdate DESC
+                        LIMIT 1",
+                        new { tenant_code, now = DateTime.UtcNow, bh, cnt });
+
+                    if (openShift != null)
+                    {
+                        bh ??= (int?)openShift.bhcode;
+                        cnt ??= openShift.cntcode == null ? (int?)null : Convert.ToInt32((decimal)openShift.cntcode);
+                    }
+                }
+
+                var (billStatus, billData) = await _billingCls.AutoBillOpVisit(
+                    opId.ToString(), custid, dcode,
+                    bh, cnt, tenant_code,
+                    usercode: usercode);
+
+                return billStatus.StartsWith("SUCCESS", StringComparison.OrdinalIgnoreCase)
+                    ? $"|AutoBilled:true|BillNo:{billData?.bill_no}|BillGuid:{billData?.requestguid}|Balance:{billData?.balance_amount}"
+                    : $"|AutoBilled:false|AutoBillError:{billStatus}";
+            }
+            catch (Exception ex)
+            {
+                return $"|AutoBilled:false|AutoBillError:{ex.Message}";
+            }
+        }
+
+        public async Task<(List<OpRegistrationListModel> data, int totalCount)> GetOpRegistrationsByCustomer(
+            decimal custid,
+            string tenant_code,
+            DateOnly? from_date = null,
+            DateOnly? to_date = null,
+            string? visit_status = null,
+            int page = 1,
+            int pagesize = 20)
+        {
+            await using var db = new NpgsqlConnection(_db_conn);
+            await db.OpenAsync();
+
+            page = Math.Max(page, 1);
+            pagesize = Math.Clamp(pagesize, 1, 200);
+            int offset = (page - 1) * pagesize;
+
+            DateOnly? toDateExclusive = to_date?.AddDays(1);
+            string? status = string.IsNullOrWhiteSpace(visit_status) ? null : visit_status.Trim().ToUpperInvariant();
+
+            string whereSql = @"
+                WHERE o.isdeleted = false
+                  AND o.tenant_code = @tenant_code
+                  AND o.custid = @custid
+                  AND (@from_date::date IS NULL OR o.visit_date >= @from_date::date)
+                  AND (@to_date_exclusive::date IS NULL OR o.visit_date < @to_date_exclusive::date)
+                  AND (@status::text IS NULL OR UPPER(COALESCE(o.visit_status, '')) = @status::text)";
+
+            string sql = $@"
+                SELECT COUNT(*)::int
+                FROM op_registration o
+                {whereSql};
+
+                SELECT
+                    o.op_id, o.op_no, o.booking_id, o.booking_no, o.slot_detail_id,
+                    o.custid, o.dcode, o.department_code, o.visit_type, o.reg_type,
+                    o.visit_date, o.token_no, o.queue_no, o.visit_status, o.notes, o.walkin_time,
+                    o.is_direct_walkin, o.duty_dcode, o.transferred_to_dcode, o.transfer_reason,
+                    o.is_dressing, o.tenant_code, o.usercode, o.isdeleted, o.created_at, o.updated_at, o.service_id,
+                    dm.name AS doctor_name,
+                    sd.slot_start_time,
+                    sd.slot_end_time
+                FROM op_registration o
+                LEFT JOIN doctor_master dm
+                       ON dm.dcode = o.dcode AND dm.tenant_code = o.tenant_code AND dm.deleted = false
+                LEFT JOIN doctor_appointment_slot_details sd
+                       ON sd.slot_detail_id = o.slot_detail_id AND sd.tenant_code = o.tenant_code
+                {whereSql}
+                ORDER BY o.visit_date DESC, o.created_at DESC
+                LIMIT @limit OFFSET @offset;";
+
+            using var multi = await db.QueryMultipleAsync(sql, new
+            {
+                custid,
+                tenant_code,
+                from_date = from_date.HasValue ? from_date.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                to_date_exclusive = toDateExclusive.HasValue ? toDateExclusive.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                status,
+                limit = pagesize,
+                offset
+            });
+
+            int totalCount = await multi.ReadFirstAsync<int>();
+            var list = (await multi.ReadAsync<OpRegistrationListModel>()).ToList();
+
+            if (list.Count == 0) return (list, totalCount);
+
+            using IDbConnection custDb = new NpgsqlConnection(_cust_conn);
+            var cust = await custDb.QueryFirstOrDefaultAsync<dynamic>(@"
+                SELECT
+                    c.custid,
+                    c.name AS patient_name,
+                    c.mobile,
+                    c.isvip,
+                    c.gender,
+                    c.ageyears,
+                    c.agemonths,
+                    c.agedays,
+                    c.dateofbirth,
+                    crm.custcode
+                FROM customer_master c
+                LEFT JOIN LATERAL (
+                    SELECT r.custcode
+                    FROM customer_registration_master r
+                    WHERE r.custid = c.custid
+                      AND TRIM(r.tenant_code) = TRIM(@tenant_code)
+                    ORDER BY r.regid
+                    LIMIT 1
+                ) crm ON true
+                WHERE c.custid = @custid
+                LIMIT 1;",
+                new { custid = (long)custid, tenant_code });
+
+            if (cust != null)
+            {
+                foreach (var item in list)
+                {
+                    item.patient_name = (string?)cust.patient_name;
+                    item.mobile = (string?)cust.mobile;
+                    item.isvip = (bool?)cust.isvip;
+                    item.gender = (string?)cust.gender;
+                    item.ageyears = (int?)cust.ageyears;
+                    item.agemonths = (int?)cust.agemonths;
+                    item.agedays = (int?)cust.agedays;
+                    item.dateofbirth = (DateTime?)cust.dateofbirth;
+                    item.custcode = (string?)cust.custcode;
+                }
+            }
+
+            return (list, totalCount);
         }
     }
 }

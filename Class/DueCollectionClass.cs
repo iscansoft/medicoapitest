@@ -184,22 +184,28 @@ namespace medico_backend.Class
                 double advanceBalance = await GetPatientAdvanceBalance(db, bill.custid, tenantCode, tx);
                 double advanceToUse = Math.Round(req.advance_to_use, 2);
                 double cashCollected = Math.Round(req.cash_collected, 2);
+                double discountAmt = Math.Round(Math.Max(req.discount_amount > 0 ? req.discount_amount : (req.discount ?? req.concession ?? 0), 0), 2);
+
+                if (discountAmt > currentDue + 0.01)
+                    return ($"Concession ({discountAmt:F2}) exceeds current due ({currentDue:F2}).", null);
+
+                double dueAfterDiscount = Math.Round(Math.Max(currentDue - discountAmt, 0), 2);
 
                 if (advanceToUse > advanceBalance + 0.01)
                     return ($"Advance requested ({advanceToUse:F2}) exceeds " +
                             $"available advance ({advanceBalance:F2}).", null);
-                if (advanceToUse > currentDue + 0.01)
+                if (advanceToUse > dueAfterDiscount + 0.01)
                     return ($"Advance requested ({advanceToUse:F2}) exceeds " +
-                            $"current due ({currentDue:F2}).", null);
+                            $"remaining due after concession ({dueAfterDiscount:F2}).", null);
 
-                double dueAfterAdvance = Math.Round(Math.Max(currentDue - advanceToUse, 0), 2);
+                double dueAfterAdvance = Math.Round(Math.Max(dueAfterDiscount - advanceToUse, 0), 2);
 
                 if (cashCollected > dueAfterAdvance + 0.01)
                     return ($"Payment ({cashCollected:F2}) exceeds remaining due " +
-                            $"after advance adjustment ({dueAfterAdvance:F2}).", null);
+                            $"after advance and concession ({dueAfterAdvance:F2}).", null);
 
                 double totalSettled = Math.Round(advanceToUse + cashCollected, 2);
-                double dueAfter = Math.Round(Math.Max(currentDue - totalSettled, 0), 2);
+                double dueAfter = Math.Round(Math.Max(currentDue - totalSettled - discountAmt, 0), 2);
 
                 // Validate open counter shift
                 var shift = await db.QueryFirstOrDefaultAsync<HmsCounterTiming>(
@@ -226,8 +232,8 @@ namespace medico_backend.Class
                 string? advReceiptGuid = null;
                 HmsNumberResult? seqInfo = null;
 
-                // ── A. CASH / CARD / UPI / CHEQUE / BANK receipt ──────────────
-                if (cashCollected > 0.01)
+                // ── A. CASH / CARD / UPI / CHEQUE / BANK / CONCESSION receipt ──────────────
+                if (cashCollected > 0.01 || discountAmt > 0.01)
                 {
                     seqInfo = await GetNextReceiptSequence(
                         db, tx, receiptCfg, req.enteredbhcode ?? 0, req.cntcode ?? 0, tenantCode);
@@ -279,7 +285,7 @@ namespace medico_backend.Class
                         receiptguid = receiptGuid,
                         requestguid = req.requestguid,
                         receiptamount = cashCollected,
-                        discount_amount = 0,
+                        discount_amount = discountAmt,
                         refund_amount = 0,
                         deleted = false,
                         usercode = req.usercode,
@@ -296,17 +302,20 @@ namespace medico_backend.Class
                     };
                     await db.InsertAsync(detail, tx);
 
-                    await InsertBalanceCollectionRow(
-                        db, tx,
-                        bhcode: req.enteredbhcode,
-                        collectionType: req.collection_type.ToUpper(),
-                        receiptGuid: receiptGuid,
-                        requestGuid: req.requestguid,
-                        amount: cashCollected,
-                        shift: shift,
-                        req: req,
-                        bill: bill,
-                        tenantCode: tenantCode);
+                    if (cashCollected > 0.01)
+                    {
+                        await InsertBalanceCollectionRow(
+                            db, tx,
+                            bhcode: req.enteredbhcode,
+                            collectionType: req.collection_type.ToUpper(),
+                            receiptGuid: receiptGuid,
+                            requestGuid: req.requestguid,
+                            amount: cashCollected,
+                            shift: shift,
+                            req: req,
+                            bill: bill,
+                            tenantCode: tenantCode);
+                    }
                 }
 
                 // ── B. ADVANCE ADJUSTMENT (FIFO) ─────────────────────────────
@@ -396,13 +405,20 @@ namespace medico_backend.Class
                 // ── C. Update lab_request_master ──────────────────────────────
                 await db.ExecuteAsync(
                     @"UPDATE lab_request_master
-                 SET paidamount     = COALESCE(paidamount,     0) + @total,
-                     paidviareceipt = COALESCE(paidviareceipt, 0) + @cash
+                 SET discountamount = COALESCE(discountamount, 0) + @discount,
+                     totalamount    = GREATEST(0, COALESCE(totalamount, 0) - @discount),
+                     paidamount     = COALESCE(paidamount,     0) + @total,
+                     paidviareceipt = COALESCE(paidviareceipt, 0) + @cash,
+                     concessionreason = CASE WHEN @discount > 0.004 AND NULLIF(TRIM(COALESCE(@remarks, '')), '') IS NOT NULL
+                                             THEN CONCAT_WS(' | ', NULLIF(TRIM(concessionreason), ''), TRIM(@remarks))
+                                             ELSE concessionreason END
                WHERE requestguid = @rg AND tenant_code = @t",
                     new
                     {
+                        discount = discountAmt,
                         total = totalSettled,
                         cash = cashCollected,
+                        remarks = req.remarks,
                         rg = req.requestguid,
                         t = tenantCode
                     }, tx);
@@ -427,18 +443,20 @@ namespace medico_backend.Class
 
                 return ("SUCCESS", new HmsDueCollectionResponse
                 {
-                    receipt_guid = cashCollected > 0.01 ? receiptGuid : null,
-                    receipt_no = cashCollected > 0.01 ? seqInfo?.snoprint : null,
-                    receipt_barcode = cashCollected > 0.01 ? seqInfo?.barcode : null,
+                    receipt_guid = (cashCollected > 0.01 || discountAmt > 0.01) ? receiptGuid : null,
+                    receipt_no = (cashCollected > 0.01 || discountAmt > 0.01) ? seqInfo?.snoprint : null,
+                    receipt_barcode = (cashCollected > 0.01 || discountAmt > 0.01) ? seqInfo?.barcode : null,
                     advance_receipt_guid = advReceiptGuid,
                     requestguid = req.requestguid,
                     bill_no = bill.requestsnoprint,
                     patient_name = bill.name,
                     mobileno = bill.mobileno,
-                    total_bill_amount = totalBill,
+                    total_bill_amount = Math.Round(Math.Max(totalBill - discountAmt, 0), 2),
                     due_before = currentDue,
                     advance_used = advanceToUse,
                     cash_collected = cashCollected,
+                    discount_amount = discountAmt,
+                    discount = discountAmt,
                     total_settled = totalSettled,
                     due_after = dueAfter,
                     is_fully_settled = dueAfter <= 0.05,
@@ -710,13 +728,21 @@ namespace medico_backend.Class
                                 itemAdvanceToUse = Math.Round(currentDue, 2);
                         }
 
-                        double dueAfterAdvance = Math.Round(Math.Max(currentDue - itemAdvanceToUse, 0), 2);
+                        double itemDiscount = Math.Round(Math.Max(item.discount_amount > 0 ? item.discount_amount : (item.discount ?? item.concession ?? 0), 0), 2);
+                        if (itemDiscount > currentDue)
+                            itemDiscount = Math.Round(currentDue, 2);
+
+                        double dueAfterDiscount = Math.Round(Math.Max(currentDue - itemDiscount, 0), 2);
+                        if (itemAdvanceToUse > dueAfterDiscount)
+                            itemAdvanceToUse = Math.Round(dueAfterDiscount, 2);
+
+                        double dueAfterAdvance = Math.Round(Math.Max(dueAfterDiscount - itemAdvanceToUse, 0), 2);
 
                         if (itemCashCollected > dueAfterAdvance + 0.01)
                             itemCashCollected = Math.Round(dueAfterAdvance, 2);
 
                         double itemTotalSettled = Math.Round(itemAdvanceToUse + itemCashCollected, 2);
-                        double itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled, 0), 2);
+                        double itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled - itemDiscount, 0), 2);
 
                         // receipt_details â€” link this bill to the patient's receipt, carry per-item attribution
                         await db.InsertAsync(new HmsDueReceiptDetail
@@ -725,7 +751,7 @@ namespace medico_backend.Class
                             receiptguid = patientReceiptGuid,
                             requestguid = item.requestguid,
                             receiptamount = itemCashCollected,
-                            discount_amount = 0,
+                            discount_amount = itemDiscount,
                             refund_amount = 0,
                             deleted = false,
                             usercode = req.usercode,
@@ -889,19 +915,26 @@ namespace medico_backend.Class
 
                             itemAdvanceToUse = Math.Round(itemAdvanceToUse - remaining, 2);
                             itemTotalSettled = Math.Round(itemAdvanceToUse + itemCashCollected, 2);
-                            itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled, 0), 2);
+                            itemDueAfter = Math.Round(Math.Max(currentDue - itemTotalSettled - itemDiscount, 0), 2);
                         }
 
                         // Update lab_request_master
                         await db.ExecuteAsync(
                             @"UPDATE lab_request_master
-                         SET paidamount     = COALESCE(paidamount,     0) + @total,
-                             paidviareceipt = COALESCE(paidviareceipt, 0) + @cash
+                         SET discountamount = COALESCE(discountamount, 0) + @discount,
+                             totalamount    = GREATEST(0, COALESCE(totalamount, 0) - @discount),
+                             paidamount     = COALESCE(paidamount,     0) + @total,
+                             paidviareceipt = COALESCE(paidviareceipt, 0) + @cash,
+                             concessionreason = CASE WHEN @discount > 0.004 AND NULLIF(TRIM(COALESCE(@remarks, '')), '') IS NOT NULL
+                                                     THEN CONCAT_WS(' | ', NULLIF(TRIM(concessionreason), ''), TRIM(@remarks))
+                                                     ELSE concessionreason END
                        WHERE requestguid = @rg AND tenant_code = @t",
                             new
                             {
+                                discount = itemDiscount,
                                 total = itemTotalSettled,
                                 cash = itemCashCollected,
+                                remarks = itemRemarks,
                                 rg = item.requestguid,
                                 t = tenantCode
                             }, tx);
@@ -1541,10 +1574,16 @@ namespace medico_backend.Class
             var p = new DynamicParameters();
             p.Add("t", tenantCode);
 
-            // ── Base condition — DUE receipts only, not deleted ───────────────────────
+            DateTime todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(DateTime.UtcNow.AddHours(5.5).Date, DateTimeKind.Unspecified),
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+            p.Add("todayStart", todayStartUtc);
+
+            // ── Base condition — DUE receipts only, not deleted (exclude today) ─────
             string where = @"WHERE r.tenant_code = @t
        AND COALESCE(r.isdeleted, false) = false
-       AND r.receipttype = 'DUE' ";
+       AND r.receipttype = 'DUE'
+       AND r.receiptdate < @todayStart ";
 
             // ── Optional filters ──────────────────────────────────────────────────────
             if (filter.bhcode.HasValue) { where += " AND r.enteredbhcode = @bh "; p.Add("bh", filter.bhcode); }
@@ -1783,10 +1822,16 @@ LEFT JOIN lab_request_master lrm
             var p = new DynamicParameters();
             p.Add("t", tenantCode);
 
+            DateTime todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(DateTime.UtcNow.AddHours(5.5).Date, DateTimeKind.Unspecified),
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+            p.Add("todayStart", todayStartUtc);
+
             string where = @"WHERE lrm.tenant_code = @t
                    AND COALESCE(lrm.isdeleted, false) = false
                    AND COALESCE(lrm.deleted,   false) = false
                    AND lrm.bill_category = 'HMS'
+                   AND lrm.requestdatetime < @todayStart
                    AND (COALESCE(lrm.totalamount, 0)
                       - COALESCE(lrm.paidamount,  0)) > 0.05 ";
 
@@ -1912,7 +1957,14 @@ LEFT JOIN lab_request_master lrm
             var p = new DynamicParameters();
             p.Add("t", tenantCode);
 
-            string where = @"WHERE rm.tenant_code = @t AND COALESCE(rm.isdeleted, false) = false ";
+            DateTime todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(DateTime.UtcNow.AddHours(5.5).Date, DateTimeKind.Unspecified),
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+            p.Add("todayStart", todayStartUtc);
+
+            string where = @"WHERE rm.tenant_code = @t
+                               AND COALESCE(rm.isdeleted, false) = false
+                               AND rm.receiptdate < @todayStart ";
 
             if (filter.bhcode.HasValue) { where += " AND rm.enteredbhcode = @bh "; p.Add("bh", filter.bhcode); }
             if (filter.cntcode.HasValue) { where += " AND rm.cntcode = @cnt "; p.Add("cnt", filter.cntcode); }
@@ -4421,6 +4473,187 @@ LEFT JOIN doctor_master dm
                 current_advance_balance = balance,
                 can_revert = used > 0.01
             });
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        //  OP & IP SPLIT-WISE DUE COLLECTION SUMMARY
+        // ═══════════════════════════════════════════════════════════════════════
+        public async Task<HmsDueOpIpSplitResponse> GetDueCollectionOpIpSplit(
+            HmsDueOpIpSplitFilterRequest filter, string tenantCode)
+        {
+            using var db = GetConnection();
+            var p = new DynamicParameters();
+            p.Add("t", tenantCode);
+
+            string where = @"WHERE r.tenant_code = @t
+                               AND COALESCE(r.isdeleted, false) = false
+                               AND COALESCE(r.deleted, false) = false
+                               AND r.receipttype = 'DUE' ";
+
+            if (filter.bhcode.HasValue && filter.bhcode.Value > 0)
+            {
+                where += " AND r.enteredbhcode = @bh ";
+                p.Add("bh", filter.bhcode.Value);
+            }
+            if (filter.cntcode.HasValue && filter.cntcode.Value > 0)
+            {
+                where += " AND r.cntcode = @cnt ";
+                p.Add("cnt", filter.cntcode.Value);
+            }
+            if (filter.custid.HasValue && filter.custid.Value > 0)
+            {
+                where += " AND r.custid = @custid ";
+                p.Add("custid", (int)filter.custid.Value);
+            }
+            if (filter.fromdate.HasValue)
+            {
+                where += " AND r.receiptdate >= @from ";
+                p.Add("from", filter.fromdate.Value.Date);
+            }
+            if (filter.todate.HasValue)
+            {
+                where += " AND r.receiptdate < @to ";
+                p.Add("to", filter.todate.Value.Date.AddDays(1));
+            }
+            if (!string.IsNullOrWhiteSpace(filter.search))
+            {
+                where += @" AND (lrm.name ILIKE @s
+                              OR lrm.mobileno ILIKE @s
+                              OR lrm.requestsnoprint ILIKE @s
+                              OR r.receiptsnoprint ILIKE @s) ";
+                p.Add("s", $"%{filter.search.Trim()}%");
+            }
+
+            string sql = $@"
+                SELECT r.receiptguid,
+                       r.receiptsnoprint AS receipt_no,
+                       r.receiptdate AS receipt_date,
+                       rd.requestguid,
+                       lrm.requestsnoprint AS bill_no,
+                       lrm.requestdatetime AS bill_date,
+                       r.custid,
+                       lrm.name AS patient_name,
+                       lrm.mobileno,
+                       CASE
+                           WHEN lrm.ip_id IS NOT NULL
+                             OR UPPER(COALESCE(lrm.bill_category, '')) = 'IP'
+                             OR lrm.sheet_id ILIKE '%IP%'
+                             OR lrm.opvisitid ILIKE '%IP%'
+                           THEN 'IP'
+                           ELSE 'OP'
+                       END AS dept,
+                       lrm.opvisitid,
+                       lrm.ip_id,
+                       UPPER(COALESCE(
+                           NULLIF(TRIM(pm.name), ''),
+                           CASE
+                               WHEN UPPER(COALESCE(bcb.collection_type, '')) NOT IN ('', 'DUE', 'ADVANCE', 'ADVANCE ADJUSTED', 'BILL')
+                               THEN UPPER(TRIM(bcb.collection_type))
+                           END,
+                           'CASH'
+                       )) AS paymode,
+                       COALESCE(lrm.totalamount, 0)::float8 AS bill_total,
+                       COALESCE(rd.receiptamount, r.amountpaid, 0)::float8 AS cash_collected,
+                       COALESCE(adv.advance_used, 0)::float8 AS advance_used,
+                       (COALESCE(rd.receiptamount, r.amountpaid, 0) + COALESCE(adv.advance_used, 0))::float8 AS collected_amount
+                  FROM receipt_master r
+                  INNER JOIN receipt_details rd
+                          ON rd.receiptguid = r.receiptguid
+                         AND rd.tenant_code = r.tenant_code
+                         AND COALESCE(rd.deleted, false) = false
+                  LEFT JOIN lab_request_master lrm
+                         ON lrm.requestguid = rd.requestguid
+                        AND lrm.tenant_code = rd.tenant_code
+                        AND COALESCE(lrm.isdeleted, false) = false
+                        AND COALESCE(lrm.deleted, false) = false
+                  LEFT JOIN LATERAL (
+                      SELECT b.pmcode,
+                             COALESCE(NULLIF(TRIM(b.collection_type), ''), b.collectiontype) AS collection_type
+                        FROM balancecollectionby b
+                       WHERE COALESCE(NULLIF(TRIM(b.receipt_guid), ''), b.receiptguid) = r.receiptguid
+                         AND COALESCE(NULLIF(TRIM(b.request_guid), ''), b.requestguid) = rd.requestguid
+                         AND b.tenant_code = r.tenant_code
+                         AND COALESCE(b.deleted, false) = false
+                         AND UPPER(COALESCE(b.collection_type, b.collectiontype, '')) NOT IN ('ADVANCE', 'ADVANCE ADJUSTED')
+                       ORDER BY b.balancecollectionbyid
+                       LIMIT 1
+                  ) bcb ON true
+                  LEFT JOIN LATERAL (
+                      SELECT SUM(COALESCE(ra.receiptamount, 0)) AS advance_used
+                        FROM receipt_advances ra
+                       WHERE ra.receiptguid = r.receiptguid
+                         AND ra.requestguid = rd.requestguid
+                         AND ra.tenant_code = r.tenant_code
+                         AND COALESCE(ra.deleted, false) = false
+                  ) adv ON true
+                  LEFT JOIN paymode_master pm
+                         ON pm.pmcode = COALESCE(NULLIF(bcb.pmcode, 0), NULLIF(r.pmcode, 0))
+                        AND (pm.tenant_code = r.tenant_code OR pm.tenant_code IS NULL OR pm.tenant_code IN ('0', ''))
+                        AND COALESCE(pm.deleted, false) = false
+                  {where}
+                  ORDER BY r.receiptdate DESC, lrm.name ASC";
+
+            var rows = (await db.QueryAsync<HmsDueDeptSplitItem>(sql, p, commandTimeout: 120)).ToList();
+
+            string? deptFilter = string.IsNullOrWhiteSpace(filter.dept)
+                ? null
+                : filter.dept.Trim().ToUpperInvariant();
+            if (deptFilter is "OP" or "IP")
+            {
+                rows = rows.Where(x => x.dept == deptFilter).ToList();
+            }
+
+            static HmsDueDeptSplitSummary BuildDept(string dept, List<HmsDueDeptSplitItem> items) => new()
+            {
+                dept = dept,
+                receipt_count = items.Select(x => x.receiptguid).Distinct().Count(),
+                bill_count = items.Select(x => x.requestguid).Distinct().Count(),
+                total_collected = Math.Round(items.Sum(x => x.collected_amount), 2),
+                cash_collected = Math.Round(items.Sum(x => x.cash_collected), 2),
+                advance_used = Math.Round(items.Sum(x => x.advance_used), 2),
+                paymodes = items
+                    .Where(x => x.cash_collected > 0.004)
+                    .GroupBy(x => string.IsNullOrWhiteSpace(x.paymode) ? "CASH" : x.paymode.Trim().ToUpperInvariant())
+                    .Select(g => new HmsDuePaymodeSplitRow
+                    {
+                        paymode = g.Key,
+                        amount = Math.Round(g.Sum(x => x.cash_collected), 2),
+                        count = g.Count()
+                    })
+                    .OrderByDescending(x => x.amount)
+                    .ToList(),
+                items = items
+            };
+
+            var opItems = rows.Where(x => x.dept == "OP").ToList();
+            var ipItems = rows.Where(x => x.dept == "IP").ToList();
+
+            return new HmsDueOpIpSplitResponse
+            {
+                fromdate = filter.fromdate?.Date,
+                todate = filter.todate?.Date,
+                op = BuildDept("OP", opItems),
+                ip = BuildDept("IP", ipItems),
+                totals = new HmsDueDeptSplitTotals
+                {
+                    receipt_count = rows.Select(x => x.receiptguid).Distinct().Count(),
+                    bill_count = rows.Select(x => x.requestguid).Distinct().Count(),
+                    total_collected = Math.Round(rows.Sum(x => x.collected_amount), 2),
+                    cash_collected = Math.Round(rows.Sum(x => x.cash_collected), 2),
+                    advance_used = Math.Round(rows.Sum(x => x.advance_used), 2),
+                    paymodes = rows
+                        .Where(x => x.cash_collected > 0.004)
+                        .GroupBy(x => string.IsNullOrWhiteSpace(x.paymode) ? "CASH" : x.paymode.Trim().ToUpperInvariant())
+                        .Select(g => new HmsDuePaymodeSplitRow
+                        {
+                            paymode = g.Key,
+                            amount = Math.Round(g.Sum(x => x.cash_collected), 2),
+                            count = g.Count()
+                        })
+                        .OrderByDescending(x => x.amount)
+                        .ToList()
+                }
+            };
         }
     }
 }

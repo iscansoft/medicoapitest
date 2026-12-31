@@ -1463,6 +1463,15 @@ namespace medico_backend.Class
 
                 await db.UpdateAsync(masterBill, tx);
 
+                if (req.usercode.HasValue && req.usercode.Value > 0)
+                    masterBill.usercode = req.usercode.Value;
+                if (req.enteredbhcode.HasValue && req.enteredbhcode.Value > 0)
+                    masterBill.enteredbhcode = req.enteredbhcode.Value;
+                if (req.cntcode.HasValue && req.cntcode.Value > 0)
+                    masterBill.cntcode = req.cntcode.Value;
+                if (req.computercode.HasValue && req.computercode.Value > 0)
+                    masterBill.computercode = req.computercode.Value;
+
                 string? paymentRef = !string.IsNullOrWhiteSpace(req.client_request_id) ? req.client_request_id : req.reference_no;
                 await GenerateReceiptLog(db, tx, masterBill, req.amount, effectiveCollectionType, tenantCode, paymentRef, req.bank_name, incomingAllocations);
 
@@ -1518,9 +1527,10 @@ namespace medico_backend.Class
                           SET isdeleted = true, 
                               deleted = true, 
                               concessionreason = CONCAT(@reason, ' | Cancelled Context'),
-                              cancel_reason = @reason 
+                              cancel_reason = @reason,
+                              usercode = COALESCE(@usercode, usercode)
                           WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
-                        new { requestguid = req.requestguid, reason = req.reason, tenantCode }, tx);
+                        new { requestguid = req.requestguid, reason = req.reason, usercode = req.usercode, tenantCode }, tx);
                 }
                 else
                 {
@@ -1528,9 +1538,10 @@ namespace medico_backend.Class
                         @"UPDATE lab_request_master 
                           SET isdeleted = true, 
                               deleted = true, 
-                              concessionreason = CONCAT(@reason, ' | Cancelled Context') 
+                              concessionreason = CONCAT(@reason, ' | Cancelled Context'),
+                              usercode = COALESCE(@usercode, usercode)
                           WHERE requestguid = @requestguid AND tenant_code = @tenantCode",
-                        new { requestguid = req.requestguid, reason = req.reason, tenantCode }, tx);
+                        new { requestguid = req.requestguid, reason = req.reason, usercode = req.usercode, tenantCode }, tx);
                 }
 
                 await db.ExecuteAsync(
@@ -1567,6 +1578,112 @@ namespace medico_backend.Class
                 _logger.LogError(ex, "Structural operational state execution context rollback occurred handling cancellations.");
                 return $"Structural cancellation action framework context failure mapping: {ex.Message}";
             }
+        }
+
+        public async Task<List<dynamic>> GetCancelledBillsList(
+            string tenantCode,
+            DateTime? fromdate = null,
+            DateTime? todate = null,
+            int? bhcode = null,
+            int? cntcode = null,
+            string? search = null)
+        {
+            await using var db = new NpgsqlConnection(_conn);
+
+            bool hasCancelReasonCol = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_name = 'lab_request_master' AND column_name = 'cancel_reason'
+                )");
+
+            string cancelReasonExpr = hasCancelReasonCol
+                ? "COALESCE(NULLIF(TRIM(lrm.cancel_reason), ''), NULLIF(TRIM(lrm.concessionreason), ''), '')"
+                : "COALESCE(NULLIF(TRIM(lrm.concessionreason), ''), '')";
+
+            DateTime? fromUtc = fromdate.HasValue
+                ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(fromdate.Value.Date, DateTimeKind.Unspecified), Tz)
+                : null;
+            DateTime? toUtc = todate.HasValue
+                ? TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(todate.Value.Date.AddDays(1), DateTimeKind.Unspecified), Tz)
+                : null;
+
+            var where = new List<string>
+            {
+                "lrm.tenant_code = @tenantCode",
+                "(COALESCE(lrm.isdeleted, false) = true OR COALESCE(lrm.deleted, false) = true)",
+                "(lrm.bill_category IS NULL OR lrm.bill_category IN ('HMS', 'IP'))"
+            };
+
+            if (fromUtc.HasValue)
+                where.Add("COALESCE(lrm.requestdatetime, lrm.entereddate) >= @fromUtc");
+            if (toUtc.HasValue)
+                where.Add("COALESCE(lrm.requestdatetime, lrm.entereddate) < @toUtc");
+            if (bhcode.HasValue && bhcode.Value > 0)
+                where.Add("lrm.enteredbhcode = @bhcode");
+            if (cntcode.HasValue && cntcode.Value > 0)
+                where.Add("lrm.cntcode = @cntcode");
+            if (!string.IsNullOrWhiteSpace(search))
+                where.Add("(lrm.requestsnoprint ILIKE @like OR lrm.name ILIKE @like OR lrm.mobileno ILIKE @like)");
+
+            string sql = $@"
+                SELECT lrm.requestguid::text AS requestguid,
+                       lrm.requestsnoprint AS bill_no,
+                       COALESCE(lrm.requestdatetime, lrm.entereddate) AS bill_date,
+                       lrm.custid,
+                       COALESCE(lrm.name, '') AS patient_name,
+                       COALESCE(lrm.mobileno, '') AS mobileno,
+                       COALESCE(lrm.requestamount, 0)::float8 AS gross_amount,
+                       (COALESCE(lrm.discountamount, 0) + COALESCE(lrm.specialdiscount, 0) + COALESCE(lrm.ourdiscount, 0))::float8 AS discount_amount,
+                       COALESCE(lrm.totalamount, 0)::float8 AS net_amount,
+                       COALESCE(lrm.paidamount, 0)::float8 AS paid_amount,
+                       {cancelReasonExpr} AS cancel_reason,
+                       lrm.enteredbhcode,
+                       lrm.cntcode,
+                       lrm.usercode,
+                       COALESCE(lrm.bill_category, 'HMS') AS bill_category
+                  FROM lab_request_master lrm
+                 WHERE {string.Join(" AND ", where)}
+                 ORDER BY COALESCE(lrm.requestdatetime, lrm.entereddate) DESC
+                 LIMIT 500";
+
+            var rows = (await db.QueryAsync<dynamic>(sql, new
+            {
+                tenantCode,
+                fromUtc,
+                toUtc,
+                bhcode,
+                cntcode,
+                like = string.IsNullOrWhiteSpace(search) ? null : $"%{search.Trim()}%"
+            })).ToList();
+
+            if (rows.Count == 0) return rows;
+
+            var userMap = new Dictionary<int, string>();
+            try
+            {
+                var users = await db.QueryAsync<(int user_code, string name)>(@"
+                    SELECT user_code::int AS user_code, TRIM(name) AS name
+                      FROM mastertenant.user_master
+                     WHERE tenant_code = @tenantCode
+                       AND COALESCE(deleted, false) = false
+                       AND NULLIF(TRIM(name), '') IS NOT NULL",
+                    new { tenantCode });
+                foreach (var u in users)
+                {
+                    if (!userMap.ContainsKey(u.user_code))
+                        userMap[u.user_code] = u.name;
+                }
+            }
+            catch { }
+
+            foreach (var r in rows)
+            {
+                var dict = (IDictionary<string, object?>)r;
+                int uc = dict.TryGetValue("usercode", out var uv) && uv != null ? Convert.ToInt32(uv) : 0;
+                dict["user_name"] = uc > 0 && userMap.TryGetValue(uc, out var uname) ? uname : (uc == 0 ? "Unknown" : $"User #{uc}");
+            }
+
+            return rows;
         }
 
         // ════════════════════════════════════════════════════════════════════════
@@ -1667,9 +1784,17 @@ namespace medico_backend.Class
         {
             using var db = GetConnection();
             var master = await db.QueryFirstOrDefaultAsync<dynamic>(
-                @"SELECT rm.*, bm.name as countername 
+                @"SELECT rm.*, bm.name as countername, dm.name as doctor_name 
                   FROM lab_request_master rm 
                   LEFT JOIN billno_master bm ON rm.bncode = bm.bncode AND rm.tenant_code = bm.tenant_code
+                  LEFT JOIN LATERAL (
+                      SELECT d.name
+                      FROM doctor_master d
+                      WHERE d.dcode = rm.dcode
+                        AND d.tenant_code = rm.tenant_code
+                        AND COALESCE(d.deleted, false) = false
+                      LIMIT 1
+                  ) dm ON true
                   WHERE rm.requestguid = @requestGuid AND rm.tenant_code = @tenantCode", new { requestGuid, tenantCode });
 
             if (master == null) return null;
@@ -1705,6 +1830,7 @@ namespace medico_backend.Class
                 mobileno = master.mobileno,
                 ageyears = master.ageyears,
                 dcode = (int?)master.dcode,
+                doctor_name = (string?)master.doctor_name,
                 enteredbhcode = master.enteredbhcode,
                 cntcode = (int?)master.cntcode,
                 cnttid = master.cnttid,
@@ -1743,7 +1869,12 @@ namespace medico_backend.Class
             var parameters = new DynamicParameters();
             parameters.Add("tenantCode", tenantCode);
 
-            string queryConditions = "WHERE m.isdeleted = false AND m.bill_category = 'HMS' AND m.tenant_code = @tenantCode ";
+            string queryConditions = "WHERE m.bill_category = 'HMS' AND m.tenant_code = @tenantCode ";
+
+            if (filter.is_cancelled != true)
+            {
+                queryConditions += " AND COALESCE(m.isdeleted, false) = false AND COALESCE(m.deleted, false) = false ";
+            }
 
             if (filter.bhcode.HasValue)
             {
@@ -1757,13 +1888,17 @@ namespace medico_backend.Class
             }
             if (filter.fromdate.HasValue)
             {
+                DateTime fromUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.fromdate.Value.Date, DateTimeKind.Unspecified), Tz);
                 queryConditions += " AND m.requestdatetime >= @fromdate ";
-                parameters.Add("fromdate", filter.fromdate.Value.Date);
+                parameters.Add("fromdate", fromUtc);
             }
             if (filter.todate.HasValue)
             {
-                queryConditions += " AND m.requestdatetime <= @todate ";
-                parameters.Add("todate", filter.todate.Value.Date.AddDays(1).AddSeconds(-1));
+                DateTime toUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.todate.Value.Date.AddDays(1), DateTimeKind.Unspecified), Tz);
+                queryConditions += " AND m.requestdatetime < @todate ";
+                parameters.Add("todate", toUtc);
             }
             if (filter.custid.HasValue)
             {
@@ -1792,18 +1927,148 @@ namespace medico_backend.Class
             parameters.Add("offset", rowsOffset);
 
             string structuralFetchQuery = $@"
-    SELECT m.requestguid, m.requestsnoprint as bill_no, m.name as patient_name, m.mobileno, 
+    SELECT m.requestguid, m.ip_id, m.requestsnoprint as bill_no, m.name as patient_name, m.mobileno, 
            m.requestdatetime as bill_date, m.requestamount as gross_amount, 
            (COALESCE(m.discountamount,0) + COALESCE(m.specialdiscount,0)) as discount_amount,
            m.totalamount as net_amount, m.paidamount as paid_amount, 
            m.enteredbhcode, m.cntcode,
-           m.opvisitid, m.dateofbirth, m.dcode, m.usercode,
+           m.opvisitid, m.dateofbirth, m.dcode, dm.name as doctor_name, m.usercode,
+           (COALESCE(m.isdeleted, false) = true OR COALESCE(m.deleted, false) = true) AS is_cancelled,
+           m.cancel_reason,
            CASE 
              WHEN m.ip_id IS NOT NULL THEN 'IP' 
              WHEN m.opvisitid IS NOT NULL THEN 'OP' 
              ELSE 'LAB' 
            END as type
     FROM lab_request_master m
+    LEFT JOIN LATERAL (
+        SELECT d.name
+        FROM doctor_master d
+        WHERE d.dcode = m.dcode
+          AND d.tenant_code = m.tenant_code
+          AND COALESCE(d.deleted, false) = false
+        LIMIT 1
+    ) dm ON true
+    {queryConditions}
+    ORDER BY m.requestdatetime DESC 
+    LIMIT @limit OFFSET @offset";
+
+            var dataRows = await db.QueryAsync<HmsBillSummary>(structuralFetchQuery, parameters);
+            var listings = dataRows.Select(x => {
+                double computedDiff = (x.net_amount ?? 0) - (x.paid_amount ?? 0);
+                x.balance_amount = computedDiff < 0.01 ? 0 : computedDiff;
+                x.is_settled = (computedDiff <= 0.05);
+                return x;
+            }).ToList();
+
+            return (listings, aggregatedCount);
+        }
+
+        public async Task<(List<HmsBillSummary> data, int totalCount)> QueryOpIpPaginatedBillsList(
+            HmsOpIpBillFilterRequest filter, string tenantCode)
+        {
+            using var db = GetConnection();
+            var parameters = new DynamicParameters();
+            parameters.Add("tenantCode", tenantCode);
+
+            string queryConditions = "WHERE m.bill_category = 'HMS' AND m.tenant_code = @tenantCode ";
+
+            if (filter.is_cancelled != true)
+            {
+                queryConditions += " AND COALESCE(m.isdeleted, false) = false AND COALESCE(m.deleted, false) = false ";
+            }
+
+            string? normalizedType = string.IsNullOrWhiteSpace(filter.bill_type)
+                ? null
+                : filter.bill_type.Trim().ToUpperInvariant();
+
+            if (normalizedType == "OP")
+            {
+                queryConditions += " AND m.ip_id IS NULL AND m.opvisitid IS NOT NULL AND TRIM(m.opvisitid) <> '' ";
+            }
+            else if (normalizedType == "IP")
+            {
+                queryConditions += " AND m.ip_id IS NOT NULL ";
+            }
+            else
+            {
+                queryConditions += " AND (m.ip_id IS NOT NULL OR (m.opvisitid IS NOT NULL AND TRIM(m.opvisitid) <> '')) ";
+            }
+
+            if (filter.bhcode.HasValue)
+            {
+                queryConditions += " AND m.enteredbhcode = @bhcode ";
+                parameters.Add("bhcode", filter.bhcode);
+            }
+            if (filter.cntcode.HasValue)
+            {
+                queryConditions += " AND m.cntcode = @cntcode ";
+                parameters.Add("cntcode", filter.cntcode);
+            }
+            if (filter.fromdate.HasValue)
+            {
+                DateTime fromUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.fromdate.Value.Date, DateTimeKind.Unspecified), Tz);
+                queryConditions += " AND m.requestdatetime >= @fromdate ";
+                parameters.Add("fromdate", fromUtc);
+            }
+            if (filter.todate.HasValue)
+            {
+                DateTime toUtc = TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(filter.todate.Value.Date.AddDays(1), DateTimeKind.Unspecified), Tz);
+                queryConditions += " AND m.requestdatetime < @todate ";
+                parameters.Add("todate", toUtc);
+            }
+            if (filter.custid.HasValue)
+            {
+                queryConditions += " AND m.custid = @custid ";
+                parameters.Add("custid", filter.custid);
+            }
+            if (filter.pendingonly == true)
+            {
+                queryConditions += " AND (m.totalamount - m.paidamount) > 0.05 ";
+            }
+            if (!string.IsNullOrEmpty(filter.search))
+            {
+                queryConditions += " AND (m.name ILIKE @searchTerm OR m.requestsnoprint ILIKE @searchTerm OR m.mobileno ILIKE @searchTerm) ";
+                parameters.Add("searchTerm", $"%{filter.search}%");
+            }
+            if (filter.ip_id.HasValue)
+            {
+                queryConditions += " AND m.ip_id = @ip_id ";
+                parameters.Add("ip_id", filter.ip_id);
+            }
+
+            string totalSumQuery = $"SELECT COUNT(*) FROM lab_request_master m {queryConditions}";
+            int aggregatedCount = await db.ExecuteScalarAsync<int>(totalSumQuery, parameters);
+
+            int rowsOffset = (filter.page - 1) * filter.pagesize;
+            parameters.Add("limit", filter.pagesize);
+            parameters.Add("offset", rowsOffset);
+
+            string structuralFetchQuery = $@"
+    SELECT m.requestguid, m.ip_id, m.requestsnoprint as bill_no, m.name as patient_name, m.mobileno, 
+           m.requestdatetime as bill_date, m.requestamount as gross_amount, 
+           (COALESCE(m.discountamount,0) + COALESCE(m.specialdiscount,0)) as discount_amount,
+           m.totalamount as net_amount, m.paidamount as paid_amount, 
+           m.enteredbhcode, m.cntcode,
+           m.opvisitid, m.dateofbirth, m.dcode, dm.name as doctor_name, m.usercode,
+           (COALESCE(m.isdeleted, false) = true OR COALESCE(m.deleted, false) = true) AS is_cancelled,
+           m.cancel_reason,
+           CASE 
+             WHEN m.ip_id IS NOT NULL THEN 'IP' 
+             WHEN m.opvisitid IS NOT NULL THEN 'OP' 
+             ELSE 'LAB' 
+           END as type
+    FROM lab_request_master m
+    LEFT JOIN LATERAL (
+        SELECT d.name
+        FROM doctor_master d
+        WHERE d.dcode = m.dcode
+          AND d.tenant_code = m.tenant_code
+          AND COALESCE(d.deleted, false) = false
+        LIMIT 1
+    ) dm ON true
     {queryConditions}
     ORDER BY m.requestdatetime DESC 
     LIMIT @limit OFFSET @offset";
@@ -2668,7 +2933,7 @@ namespace medico_backend.Class
         public async Task<(string status, HmsBillResponse? data)> AutoBillOpVisit(
     string op_id, decimal custid, int dcode,
     int? enteredbhcode, int? cntcode, string tenantCode,
-    List<string>? onlyChargeIds = null)
+    List<string>? onlyChargeIds = null, int? usercode = null)
         {
             try
             {
@@ -2695,10 +2960,16 @@ namespace medico_backend.Class
                 // 2. Patient + doctor display info for the bill header
                 using var custDbHeader = new NpgsqlConnection(_custConn);
                 var patient = await custDbHeader.QueryFirstOrDefaultAsync<dynamic>(
-                    @"SELECT name, mobile, gender, dateofbirth, ageyears, agemonths, agedays
+                    @"SELECT name, initial, mobile, gender, dateofbirth, ageyears, agemonths, agedays
       FROM customer_master
       WHERE custid = @custid AND deleted = false",
                     new { custid });
+
+                string? custName = ((string?)patient?.name)?.Trim();
+                string? custInitial = ((string?)patient?.initial)?.Trim();
+                string fullPatientName = !string.IsNullOrWhiteSpace(custName)
+                    ? (!string.IsNullOrWhiteSpace(custInitial) ? $"{custName} {custInitial}" : custName)
+                    : (!string.IsNullOrWhiteSpace(custInitial) ? custInitial : "Unknown");
 
                 // 3. Map pending unbilled rows -> bill line items
                 int sno = 1;
@@ -2719,7 +2990,7 @@ namespace medico_backend.Class
                 {
                     op_id = op_id,
                     custid = custid,
-                    patient_name = (string?)patient?.name ?? "Unknown",
+                    patient_name = fullPatientName,
                     gender = (string?)patient?.gender,
                     dateofbirth = patient?.dateofbirth?.ToString(),
                     ageyears = patient?.ageyears?.ToString(),
@@ -2729,6 +3000,7 @@ namespace medico_backend.Class
                     dcode = dcode,
                     enteredbhcode = enteredbhcode,
                     cntcode = cntcode,
+                    usercode = usercode,
                     iscashbill = true,
                     iscreditbill = false,
                     collection_type = "CASH",
@@ -2804,7 +3076,8 @@ namespace medico_backend.Class
                     (int)op.dcode,
                     req.enteredbhcode,
                     req.cntcode,
-                    tenantCode);
+                    tenantCode,
+                    usercode: req.usercode);
             }
             catch (Exception ex)
             {
@@ -5627,13 +5900,19 @@ namespace medico_backend.Class
                     SELECT COUNT(*)::int AS bill_count,
                            COUNT(DISTINCT COALESCE(NULLIF(sm.patientid,''), sm.salescode::text))::int AS visit_count,
                            COALESCE(SUM(COALESCE(sm.grossamount, sm.netamount + ABS(COALESCE(sm.discountamount,0)))),0)::float8 AS gross_amount,
-                           COALESCE(SUM(ABS(COALESCE(sm.discountamount,0))),0)::float8 AS discount_amount,
+                           COALESCE(SUM(ABS(COALESCE(sm.discountamount,0)) + COALESCE(sdisc.item_discount,0)),0)::float8 AS discount_amount,
                            COALESCE(SUM(COALESCE(sm.roundoff,0)),0)::float8 AS roundoff,
                            COALESCE(SUM(sm.netamount),0)::float8 AS net_amount,
                            COALESCE(SUM({PaidExpr}),0)::float8   AS collected_amount,
                            COALESCE(SUM({DueExpr}),0)::float8    AS due_amount
                       FROM public.sales_master sm
                       {futureDueJoin}
+                      LEFT JOIN (
+                          SELECT sd.salescode, COALESCE(SUM(ABS(COALESCE(sd.discountamount,0))),0) AS item_discount
+                            FROM public.sales_detail sd
+                           WHERE sd.tenantcode = @t
+                           GROUP BY sd.salescode
+                      ) sdisc ON sdisc.salescode = sm.salescode
                      WHERE COALESCE(sm.deleted,false) = false AND sm.tenantcode = @t
                        AND sm.billdate >= @fromLocal AND sm.billdate < @toLocal
                        AND (@bh IS NULL OR sm.bh_code = @bh) AND (@cnt IS NULL OR sm.cntcode = @cnt)", p);
@@ -5804,6 +6083,29 @@ namespace medico_backend.Class
         // ═══════════════════════════════════════════════════════════════════════
         //  MAIN: GET /reports/fast-collection-summary
         // ═══════════════════════════════════════════════════════════════════════
+        private async Task<Dictionary<string, (int count, double amount)>> GetUnbilledDeptSummary(DynamicParameters p)
+        {
+            using var db = GetConnection();
+            var rows = await db.QueryAsync<(string dept, int cnt, double amt)>(@"
+                SELECT CASE
+                         WHEN ip_id IS NOT NULL THEN 'IP'
+                         WHEN opvisitid IS NOT NULL AND TRIM(opvisitid) <> '' THEN 'OP'
+                         ELSE 'OTHER'
+                       END AS dept,
+                       COUNT(*)::int AS cnt,
+                       COALESCE(SUM(GREATEST(0, COALESCE(amount, 0) - COALESCE(discount, 0) - COALESCE(charityamount, 0))), 0)::float8 AS amt
+                  FROM unbilledcharges
+                 WHERE tenant_code = @t
+                   AND COALESCE(billedstatus, false) = false
+                   AND chargedate >= @fromUtc
+                   AND chargedate <  @toUtc
+                 GROUP BY 1", p);
+
+            return rows
+                .Where(r => r.dept is "OP" or "IP")
+                .ToDictionary(r => r.dept, r => (r.cnt, Rnd(r.amt)));
+        }
+
         public async Task<HmsFastCollectionReport> GetFastCollectionReport(
             DateTime fromdate, DateTime todate, int? bhcode, int? cntcode, int? dcode, string tenantCode)
         {
@@ -5816,10 +6118,12 @@ namespace medico_backend.Class
             var tCancel = GetCancelledBills(P());
             var tPharm = GetPharmacyData(P());
             var tDocAdvice = GetDoctorCashAdvice(P());
-            await Task.WhenAll(tVisits, tLedger, tAdv, tOut, tCancel, tPharm, tDocAdvice);
+            var tUnbilled = GetUnbilledDeptSummary(P());
+            await Task.WhenAll(tVisits, tLedger, tAdv, tOut, tCancel, tPharm, tDocAdvice, tUnbilled);
 
             var visits = tVisits.Result;
             var pharm = tPharm.Result;
+            var unbilledByDept = tUnbilled.Result;
             var ledger = tLedger.Result.Concat(tAdv.Result).Concat(pharm.ledger).ToList();
             var outstanding = tOut.Result.Concat(new[] { pharm.outstanding }).Where(x => x.amount > 0.004).ToList();
             var cancelled = tCancel.Result;
@@ -5829,6 +6133,7 @@ namespace medico_backend.Class
             foreach (var d in new[] { "OP", "IP" })
             {
                 var v = visits.Where(x => x.dept == d).ToList();
+                var hasUnbilled = unbilledByDept.TryGetValue(d, out var ub);
                 depts.Add(new HmsDeptSummaryRow
                 {
                     dept = d,
@@ -5839,7 +6144,9 @@ namespace medico_backend.Class
                     net_amount = Rnd(v.Sum(x => x.net_amount)),
                     collected_amount = Rnd(v.Sum(x => x.collected_amount)),
                     advance_used = Rnd(v.Sum(x => x.advance_used)),
-                    due_amount = Rnd(v.Sum(x => x.due_amount))
+                    due_amount = Rnd(v.Sum(x => x.due_amount)),
+                    unbilled_count = hasUnbilled ? ub.count : 0,
+                    unbilled_amount = hasUnbilled ? ub.amount : 0
                 });
             }
             depts.Add(pharm.summary);
@@ -6027,6 +6334,85 @@ namespace medico_backend.Class
                 _logger.LogWarning(ex, "Failed to retrieve doctor cash advice summary.");
                 return new HmsDoctorCashAdviceSummary();
             }
+        }
+
+        public async Task<(List<PatientBillSummaryDto> data, int totalCount)> GetPatientBillsByCustId(
+            decimal custid, string tenantCode, int page = 1, int pagesize = 20)
+        {
+            using var db = GetConnection();
+
+            page = Math.Max(page, 1);
+            pagesize = Math.Clamp(pagesize, 1, 200);
+            int offset = (page - 1) * pagesize;
+
+            string sql = @"
+                SELECT COUNT(*)::int
+                FROM lab_request_master lrm
+                WHERE lrm.custid = @custid
+                  AND lrm.tenant_code = @tenantCode
+                  AND COALESCE(lrm.isdeleted, false) = false
+                  AND COALESCE(lrm.deleted, false) = false;
+
+                SELECT
+                    lrm.requestguid,
+                    COALESCE(NULLIF(TRIM(lrm.requestsno::text), ''), '') AS bill_no,
+                    lrm.requestsnoprint,
+                    lrm.requestdatetime AS bill_date,
+                    lrm.opvisitid AS op_id,
+                    lrm.ip_id::text AS ip_id,
+                    COALESCE(lrm.requestamount, 0)::numeric AS gross_amount,
+                    COALESCE(lrm.totalamount, 0)::numeric AS bill_amount,
+                    COALESCE(lrm.paidamount, 0)::numeric AS paid_amount
+                FROM lab_request_master lrm
+                WHERE lrm.custid = @custid
+                  AND lrm.tenant_code = @tenantCode
+                  AND COALESCE(lrm.isdeleted, false) = false
+                  AND COALESCE(lrm.deleted, false) = false
+                ORDER BY lrm.requestdatetime DESC
+                LIMIT @limit OFFSET @offset;";
+
+            using var multi = await db.QueryMultipleAsync(sql, new { custid, tenantCode, limit = pagesize, offset });
+            int totalCount = await multi.ReadFirstAsync<int>();
+            var masters = (await multi.ReadAsync<PatientBillSummaryDto>()).ToList();
+
+            if (masters.Count == 0)
+                return (masters, totalCount);
+
+            var guids = masters.Select(m => m.requestguid).Distinct().ToArray();
+
+            var details = (await db.QueryAsync<PatientBillItemDto>(@"
+                SELECT
+                    lrd.requestguid,
+                    lrd.requestdetailsid,
+                    lrd.tcode,
+                    lrd.chargetype AS charge_type,
+                    COALESCE(NULLIF(TRIM(lrd.item_name), ''), tm.name, '') AS item_name,
+                    COALESCE(lrd.qty, 1)::numeric AS qty,
+                    COALESCE(lrd.testrate, 0)::numeric AS unit_rate,
+                    COALESCE(lrd.testamount, 0)::numeric AS amount,
+                    COALESCE(lrd.discount, 0)::numeric AS discount,
+                    COALESCE(lrd.newamount, lrd.testamount, 0)::numeric AS final_amount,
+                    COALESCE(lrd.gstper, 0)::numeric AS gst_per,
+                    COALESCE(lrd.gstamount, 0)::numeric AS gst_amount
+                FROM lab_request_details lrd
+                LEFT JOIN test_master tm ON tm.tcode = lrd.tcode
+                WHERE lrd.requestguid = ANY(@guids)
+                  AND lrd.tenant_code = @tenantCode
+                  AND COALESCE(lrd.isdeleted, false) = false
+                ORDER BY lrd.testsno ASC",
+                new { guids, tenantCode })).ToList();
+
+            var byGuid = details
+                .GroupBy(x => x.requestguid)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            foreach (var m in masters)
+            {
+                if (byGuid.TryGetValue(m.requestguid, out var items))
+                    m.items = items;
+            }
+
+            return (masters, totalCount);
         }
     }
 }

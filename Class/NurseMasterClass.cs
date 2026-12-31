@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -15,6 +15,53 @@ namespace Medico_Backend.Class
             db_conn = configuration.GetConnectionString("conn");
         }
 
+        private static async Task<string?> ValidateNurseAsync(
+            IDbConnection db, NurseMasterModel data, int? excludeNcode)
+        {
+            if (string.IsNullOrWhiteSpace(data.nursename))
+                return "Nurse name is required.";
+
+            if (string.IsNullOrWhiteSpace(data.shortname))
+                return "Short name is required.";
+
+            if (data.ncontact.HasValue && (data.ncontact.Value < 0 || data.ncontact.Value != Math.Truncate(data.ncontact.Value)))
+                return "Mobile number must contain only digits.";
+
+            string cleanName = data.nursename.Trim();
+            string cleanShort = data.shortname.Trim();
+            data.nursename = cleanName;
+            data.shortname = cleanShort;
+
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.nurse_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeNcode IS NULL OR ncode <> @excludeNcode)
+                      AND LOWER(TRIM(nursename)) = LOWER(@cleanName)
+                )",
+                new { data.tenant_code, excludeNcode, cleanName });
+
+            if (nameExists)
+                return $"Nurse name '{cleanName}' already exists.";
+
+            bool shortExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM public.nurse_master
+                    WHERE tenant_code = @tenant_code
+                      AND COALESCE(deleted, false) = false
+                      AND (@excludeNcode IS NULL OR ncode <> @excludeNcode)
+                      AND shortname IS NOT NULL AND TRIM(shortname) <> ''
+                      AND LOWER(TRIM(shortname)) = LOWER(@cleanShort)
+                )",
+                new { data.tenant_code, excludeNcode, cleanShort });
+
+            if (shortExists)
+                return $"Short name '{cleanShort}' already exists.";
+
+            return null;
+        }
+
         // ─────────────────────────────────────────
         // INSERT
         // ─────────────────────────────────────────
@@ -23,6 +70,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateNurseAsync(db, data, null);
+                if (validationError != null)
+                    return validationError;
 
                 data.entereddate = DateTime.UtcNow;
                 data.ibsdate = DateTime.UtcNow;
@@ -47,6 +98,10 @@ namespace Medico_Backend.Class
             try
             {
                 using IDbConnection db = new NpgsqlConnection(db_conn);
+
+                string? validationError = await ValidateNurseAsync(db, data, data.ncode);
+                if (validationError != null)
+                    return validationError;
 
                 data.ibsdate = DateTime.UtcNow;
 

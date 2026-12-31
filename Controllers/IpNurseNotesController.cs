@@ -22,6 +22,7 @@ namespace medico_backend.Controllers
     //   GET api/CaseSheet/by-visit?ip_id=...
     // ─────────────────────────────────────────────────────────────
     [Route("api/[controller]")]
+    [Route("api/NurseNotes")]
     [ApiController]
     public class IpBedsideChartController : ControllerBase
     {
@@ -592,6 +593,139 @@ namespace medico_backend.Controllers
 
             var res = await cls.AuthorizeMedicine(req, req.usercode, tenant);
             return res.StartsWith("Success") ? Ok(new { message = res }) : BadRequest(new { message = res });
+        }
+
+        // ═══════════════════════════════════════════════════════
+        // DRUG ALLERGY & CURRENT MEDICATION
+        // ═══════════════════════════════════════════════════════
+        [HttpPost("drug-allergy/save")]
+        public async Task<IActionResult> SaveDrugAllergy([FromBody] NurseDrugAllergyModel.AddDrugAllergyRequest req)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            if (req.usercode <= 0) return BadRequest("usercode is required");
+
+            var res = await cls.SaveDrugAllergy(req, tenant);
+            return res.StartsWith("Success") ? Ok(new { message = res }) : BadRequest(new { message = res });
+        }
+
+        [HttpPost("drug-allergy/update")]
+        public async Task<IActionResult> UpdateDrugAllergy([FromBody] NurseDrugAllergyModel.UpdateDrugAllergyRequest req)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var res = await cls.UpdateDrugAllergy(req, tenant);
+            if (res == "Success") return Ok(new { message = res });
+            return res == "Record not found" ? NotFound(new { message = res }) : BadRequest(new { message = res });
+        }
+
+        [HttpGet("drug-allergy/all")]
+        public async Task<IActionResult> GetDrugAllergies([FromQuery] Guid ip_id)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            return Ok(await cls.GetDrugAllergies(ip_id, tenant));
+        }
+
+        [HttpGet("drug-allergy/detail/{id:guid}")]
+        public async Task<IActionResult> GetDrugAllergyDetail(Guid id)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var res = await cls.GetDrugAllergyById(id, tenant);
+            return res != null ? Ok(res) : NotFound(new { message = "Record not found" });
+        }
+
+        [HttpGet("drug-allergy/delete")]
+        public async Task<IActionResult> DeleteDrugAllergy([FromQuery] Guid? id, [FromQuery] Guid? drug_allergy_id)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var targetId = id ?? drug_allergy_id ?? Guid.Empty;
+            if (targetId == Guid.Empty) return BadRequest("id is required");
+
+            var res = await cls.DeleteDrugAllergy(targetId, tenant);
+            return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
+        }
+
+        // ═══════════════════════════════════════════════════════
+        // FAMILY HISTORY
+        // ═══════════════════════════════════════════════════════
+        [HttpPost("family-history/save")]
+        public async Task<IActionResult> SaveFamilyHistory([FromBody] NurseFamilyHistoryModel.AddFamilyHistoryRequest req)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+            if (req.usercode <= 0) return BadRequest("usercode is required");
+
+            var res = await cls.SaveFamilyHistory(req, tenant);
+            return res.StartsWith("Success") ? Ok(new { message = res }) : BadRequest(new { message = res });
+        }
+
+        [HttpPost("family-history/update")]
+        public async Task<IActionResult> UpdateFamilyHistory([FromBody] NurseFamilyHistoryModel.UpdateFamilyHistoryRequest req)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var res = await cls.UpdateFamilyHistory(req, tenant);
+            if (res == "Success") return Ok(new { message = res });
+            return res == "Record not found" ? NotFound(new { message = res }) : BadRequest(new { message = res });
+        }
+
+        [HttpGet("family-history/all")]
+        public async Task<IActionResult> GetFamilyHistories([FromQuery] Guid ip_id)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            return Ok(await cls.GetFamilyHistories(ip_id, tenant));
+        }
+
+        [HttpGet("family-history/delete")]
+        public async Task<IActionResult> DeleteFamilyHistory([FromQuery] Guid? id, [FromQuery] Guid? family_history_id)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant)) return BadRequest("tenant_code header is required");
+
+            var targetId = id ?? family_history_id ?? Guid.Empty;
+            if (targetId == Guid.Empty) return BadRequest("id is required");
+
+            var res = await cls.DeleteFamilyHistory(targetId, tenant);
+            return res == "Success" ? Ok(new { message = res }) : NotFound(new { message = res });
+        }
+
+        // GET api/NurseNotes/prescription/last-visit?custid=1001
+        // GET api/IpBedsideChart/prescription/last-visit?custid=1001
+        // Optional: &op_id=<uuid> &ip_id=<uuid> &exclude_op_id=<uuid> &exclude_ip_id=<uuid>
+        [HttpGet("prescription/last-visit")]
+        public async Task<IActionResult> GetLastVisitPrescription(
+            [FromQuery] decimal? custid = null,
+            [FromQuery] string? op_id = null,
+            [FromQuery] string? ip_id = null,
+            [FromQuery] string? exclude_op_id = null,
+            [FromQuery] string? exclude_ip_id = null)
+        {
+            var tenant = GetTenantCode();
+            if (string.IsNullOrWhiteSpace(tenant))
+                return BadRequest("tenant_code header is required");
+
+            if ((!custid.HasValue || custid.Value <= 0)
+                && string.IsNullOrWhiteSpace(op_id)
+                && string.IsNullOrWhiteSpace(ip_id))
+                return BadRequest("custid, op_id, or ip_id is required");
+
+            var data = await cls.GetLastVisitPrescription(
+                custid, tenant, op_id, ip_id, exclude_op_id, exclude_ip_id);
+
+            if (data == null)
+                return NotFound("No previous prescription found for this patient");
+
+            return Ok(data);
         }
     }
 }

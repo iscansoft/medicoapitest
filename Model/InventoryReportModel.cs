@@ -350,4 +350,306 @@ namespace medico_backend.Model
         public Dictionary<string, decimal> total_paymodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public decimal total_balance { get; set; }
     }
+
+    public class ItemStockMovementRowDto
+    {
+        public string warehouse_code { get; set; } = string.Empty;
+        public string warehouse_name { get; set; } = "Main Store";
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public decimal opening_stock { get; set; }
+        public decimal purchase_qty { get; set; }
+        public decimal purchase_return_qty { get; set; }
+        public decimal sales_qty { get; set; }
+        public decimal sales_return_qty { get; set; }
+        public decimal closing_stock { get; set; }
+        public decimal unit_cost { get; set; }
+        public decimal stock_value { get; set; }
+    }
+
+    public class ItemStockMovementStoreGroupDto
+    {
+        public string warehouse_code { get; set; } = string.Empty;
+        public string warehouse_name { get; set; } = "Main Store";
+        public List<ItemStockMovementRowDto> items { get; set; } = new();
+        public decimal total_opening { get; set; }
+        public decimal total_purchase { get; set; }
+        public decimal total_purchase_return { get; set; }
+        public decimal total_sales { get; set; }
+        public decimal total_sales_return { get; set; }
+        public decimal total_closing { get; set; }
+        public decimal total_stock_value { get; set; }
+    }
+
+    public class ItemStockMovementReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public List<ItemStockMovementStoreGroupDto> stores { get; set; } = new();
+        public int total_items { get; set; }
+        public decimal total_opening { get; set; }
+        public decimal total_purchase { get; set; }
+        public decimal total_purchase_return { get; set; }
+        public decimal total_sales { get; set; }
+        public decimal total_sales_return { get; set; }
+        public decimal total_closing { get; set; }
+        public decimal total_stock_value { get; set; }
+    }
+
+    public class DoctorConsumptionRowDto
+    {
+        public long consumptioncode { get; set; }
+        public string consumptionno { get; set; } = string.Empty;
+        public DateTime consumptiondate { get; set; }
+        public long roomwarehousecode { get; set; }
+        public string roomwarehousename { get; set; } = string.Empty;
+        public string doctorname { get; set; } = string.Empty;
+        public string departmentname { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public string batchno { get; set; } = string.Empty;
+        public decimal availableqty { get; set; }
+        public decimal consumedqty { get; set; }
+        public decimal unitcost { get; set; }
+        public decimal stockvalue { get; set; }
+        public string? remarks { get; set; }
+    }
+
+    public class DoctorConsumptionReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public List<DoctorConsumptionRowDto> rows { get; set; } = new();
+        public int total_entries { get; set; }
+        public int total_items { get; set; }
+        public decimal total_qty { get; set; }
+        public decimal total_value { get; set; }
+    }
+
+    public class IssueReceiveStockRowDto
+    {
+        public long transfercode { get; set; }
+        public string transferno { get; set; } = string.Empty;
+        public DateTime transferdate { get; set; }
+        public DateTime? dispatcheddate { get; set; }
+        public DateTime? receiveddate { get; set; }
+        public string transfertype { get; set; } = string.Empty;
+        public long fromwarehousecode { get; set; }
+        public string fromwarehousename { get; set; } = string.Empty;
+        public long towarehousecode { get; set; }
+        public string towarehousename { get; set; } = string.Empty;
+        public string status { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public string batchno { get; set; } = string.Empty;
+        public DateTime? expirydate { get; set; }
+        public decimal transferqty { get; set; }
+        public decimal unitcost { get; set; }
+        public decimal stockvalue { get; set; }
+        public string? reason { get; set; }
+        public string? remarks { get; set; }
+    }
+
+    public class IssueReceiveStockReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public string report_type_label { get; set; } = "ISSUE & RECEIVE STOCK REPORT";
+        public List<IssueReceiveStockRowDto> rows { get; set; } = new();
+        public int total_transfers { get; set; }
+        public int total_items { get; set; }
+        public decimal total_qty { get; set; }
+        public decimal total_value { get; set; }
+    }
+
+    public class StockAdjustmentRowDto
+    {
+        public long adjustmentlogcode { get; set; }
+        public long stockcode { get; set; }
+        public DateTime adjustmentdate { get; set; }
+        public long warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public string batchno { get; set; } = string.Empty;
+        public string adjustmenttype { get; set; } = string.Empty;
+        public string adjustmentreason { get; set; } = string.Empty;
+        public string remarks { get; set; } = string.Empty;
+        public decimal beforeqty { get; set; }
+        public decimal adjustedqty { get; set; }
+        public decimal afterqty { get; set; }
+        public decimal unitcost { get; set; }
+        public decimal stockvalue { get; set; }
+    }
+
+    public class StockAdjustmentReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public List<StockAdjustmentRowDto> rows { get; set; } = new();
+        public int total_count { get; set; }
+        public decimal total_increase_qty { get; set; }
+        public decimal total_decrease_qty { get; set; }
+        public decimal net_adjusted_qty { get; set; }
+        public decimal total_value { get; set; }
+    }
+
+    public class PurchaseReturnRowDto
+    {
+        public long purchasereturncode { get; set; }
+        public long purchasecode { get; set; }
+        public string billno { get; set; } = string.Empty;
+        public string invoiceno { get; set; } = string.Empty;
+        public DateTime returndate { get; set; }
+        public long warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+        public long vendorcode { get; set; }
+        public string vendorname { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public string batchno { get; set; } = string.Empty;
+        public decimal returnqty { get; set; }
+        public decimal packsize { get; set; }
+        public decimal totalqty { get; set; }
+        public decimal rate { get; set; }
+        public decimal amount { get; set; }
+        public decimal taxpercentage { get; set; }
+        public decimal taxamount { get; set; }
+        public decimal netamount { get; set; }
+        public string remarks { get; set; } = string.Empty;
+    }
+
+    public class PurchaseReturnReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public List<PurchaseReturnRowDto> rows { get; set; } = new();
+        public int total_count { get; set; }
+        public decimal total_return_qty { get; set; }
+        public decimal total_units_qty { get; set; }
+        public decimal total_amount { get; set; }
+        public decimal total_tax_amount { get; set; }
+        public decimal total_net_amount { get; set; }
+    }
+
+    public class SalesReturnRowDto
+    {
+        public long salesreturncode { get; set; }
+        public long salescode { get; set; }
+        public string billno { get; set; } = string.Empty;
+        public string salestype { get; set; } = string.Empty;
+        public DateTime returndate { get; set; }
+        public long warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+        public string patientid { get; set; } = string.Empty;
+        public string patientname { get; set; } = string.Empty;
+        public string mobileno { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public string batchno { get; set; } = string.Empty;
+        public decimal returnqty { get; set; }
+        public decimal packsize { get; set; }
+        public decimal totalqty { get; set; }
+        public decimal rate { get; set; }
+        public decimal grossamount { get; set; }
+        public decimal discountamount { get; set; }
+        public decimal amount { get; set; }
+        public decimal refundamount { get; set; }
+        public string paymentmode { get; set; } = string.Empty;
+        public string remarks { get; set; } = string.Empty;
+    }
+
+    public class SalesReturnReportResponse
+    {
+        public DateTime fromdate { get; set; }
+        public DateTime todate { get; set; }
+        public List<SalesReturnRowDto> rows { get; set; } = new();
+        public int total_count { get; set; }
+        public decimal total_return_qty { get; set; }
+        public decimal total_units_qty { get; set; }
+        public decimal total_gross_amount { get; set; }
+        public decimal total_discount_amount { get; set; }
+        public decimal total_net_amount { get; set; }
+        public decimal total_refund_amount { get; set; }
+    }
+
+    public class StockExpiryRowDto
+    {
+        public long stockcode { get; set; }
+        public long warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+        public long itemcode { get; set; }
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public string uomname { get; set; } = string.Empty;
+        public string batchno { get; set; } = string.Empty;
+        public DateTime expirydate { get; set; }
+        public decimal closingstock { get; set; }
+        public decimal unitcost { get; set; }
+        public decimal mrpunit { get; set; }
+        public decimal cost_value { get; set; }
+        public decimal mrp_value { get; set; }
+        public int days_left { get; set; }
+        public string status { get; set; } = string.Empty;
+        public string supplier_name { get; set; } = string.Empty;
+        public string invoice_no { get; set; } = string.Empty;
+    }
+
+    public class StockExpiryReportResponse
+    {
+        public DateTime as_of_date { get; set; }
+        public string status_filter { get; set; } = "ALL";
+        public List<StockExpiryRowDto> rows { get; set; } = new();
+        public int total_count { get; set; }
+        public decimal total_closing_qty { get; set; }
+        public decimal total_cost_value { get; set; }
+        public decimal total_mrp_value { get; set; }
+        public int expired_count { get; set; }
+        public int critical_count { get; set; }
+        public int high_risk_count { get; set; }
+        public int warning_count { get; set; }
+        public int upcoming_count { get; set; }
+        public int good_count { get; set; }
+    }
+
+    public class StockMovementRowDto
+    {
+        public long stockcode { get; set; }
+        public long itemcode { get; set; }
+        public string sku_code { get; set; } = string.Empty;
+        public string itemname { get; set; } = string.Empty;
+        public string categoryname { get; set; } = "General";
+        public long warehousecode { get; set; }
+        public string warehousename { get; set; } = string.Empty;
+        public string batchno { get; set; } = string.Empty;
+        public DateTime? expirydate { get; set; }
+        public decimal openingstock { get; set; }
+        public decimal qty_sold_period { get; set; }
+        public decimal closingstock { get; set; }
+        public decimal unitcost { get; set; }
+        public decimal stock_value { get; set; }
+        public DateTime? last_sale_date { get; set; }
+        public int? days_since_last_sale { get; set; }
+        public string fsn_class { get; set; } = string.Empty;
+    }
+
+    public class StockMovementReportResponse
+    {
+        public DateTime as_of_date { get; set; }
+        public string classification_filter { get; set; } = "ALL";
+        public List<StockMovementRowDto> rows { get; set; } = new();
+        public int total_count { get; set; }
+        public decimal total_closing_qty { get; set; }
+        public decimal total_qty_sold_period { get; set; }
+        public decimal total_stock_value { get; set; }
+        public int fast_moving_count { get; set; }
+        public int slow_moving_count { get; set; }
+        public int non_moving_count { get; set; }
+    }
 }

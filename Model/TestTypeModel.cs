@@ -1,4 +1,4 @@
-﻿using Dapper.Contrib.Extensions;
+using Dapper.Contrib.Extensions;
 
 namespace Medico_Backend.Model
 {
@@ -13,6 +13,9 @@ namespace Medico_Backend.Model
         public string shortname { get; set; } = string.Empty;
 
         public string name { get; set; } = string.Empty;
+
+        [Computed]
+        public int? orderno { get; set; }
 
         public bool deleted { get; set; } = false;
 

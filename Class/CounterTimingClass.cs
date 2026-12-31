@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Npgsql;
 using System.Data;
 using Medico_Backend.Model;
@@ -209,17 +209,39 @@ namespace Medico_Backend.Class
         // ─────────────────────────────────────────
         // GET ALL
         // ─────────────────────────────────────────
-        public async Task<List<CounterTimingModel>> Get(string tenant_code)
+        public async Task<List<CounterTimingModel>> Get(
+            string tenant_code,
+            DateTime? from_date = null,
+            DateTime? to_date = null)
         {
             using IDbConnection db = new NpgsqlConnection(db_conn);
 
-            string sql = @"
+            if (!from_date.HasValue && !to_date.HasValue)
+            {
+                var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Tz).Date;
+                from_date = today;
+                to_date = today;
+            }
+
+            var sql = new System.Text.StringBuilder(@"
                 SELECT *
                 FROM counter_timing
-                WHERE tenant_code = @tenant_code
-                ORDER BY counterdate DESC, fromdate DESC";
+                WHERE tenant_code = @tenant_code");
 
-            var result = await db.QueryAsync<CounterTimingModel>(sql, new { tenant_code });
+            if (from_date.HasValue)
+                sql.Append(" AND counterdate::date >= @fromDate");
+
+            if (to_date.HasValue)
+                sql.Append(" AND counterdate::date <= @toDate");
+
+            sql.Append(" ORDER BY counterdate DESC, fromdate DESC");
+
+            var result = await db.QueryAsync<CounterTimingModel>(sql.ToString(), new
+            {
+                tenant_code,
+                fromDate = from_date?.Date,
+                toDate = to_date?.Date
+            });
 
             return result.ToList();
         }

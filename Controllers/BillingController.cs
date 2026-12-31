@@ -84,6 +84,22 @@ namespace medico_backend.Controller
             });
         }
 
+        [HttpPost("list-op-ip-bills")]
+        [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(object))]
+        public async Task<IActionResult> GetOpIpPaginatedBillsList([FromBody] HmsOpIpBillFilterRequest criteria)
+        {
+            string tenantToken = GetTenantCode();
+            var (recordsList, totalCount) = await _billingService.QueryOpIpPaginatedBillsList(criteria, tenantToken);
+
+            return Ok(new
+            {
+                total = totalCount,
+                page = criteria.page,
+                pageSize = criteria.pagesize,
+                data = recordsList
+            });
+        }
+
         [HttpPost("add-payment")]
         [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(HmsBillResponse))]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -113,6 +129,23 @@ namespace medico_backend.Controller
                 return BadRequest(new { message = status });
 
             return Ok(new { message = "Billing matrix and relative receipting lines successfully voided." });
+        }
+
+        [HttpGet("cancelled-bills")]
+        public async Task<IActionResult> GetCancelledBillsList(
+            [FromQuery] DateTime? fromdate = null,
+            [FromQuery] DateTime? todate = null,
+            [FromQuery] DateTime? from_date = null,
+            [FromQuery] DateTime? to_date = null,
+            [FromQuery] int? bhcode = null,
+            [FromQuery] int? cntcode = null,
+            [FromQuery] string? search = null)
+        {
+            string tenantToken = GetTenantCode();
+            var from = fromdate ?? from_date;
+            var to = todate ?? to_date;
+            var data = await _billingService.GetCancelledBillsList(tenantToken, from, to, bhcode, cntcode, search);
+            return Ok(new { status = "Success", count = data.Count, data });
         }
 
         [HttpPost("counter/open-shift")]
@@ -384,6 +417,27 @@ namespace medico_backend.Controller
             if (status != "SUCCESS")
                 return BadRequest(new { message = status });
             return Ok(data);
+        }
+
+        // GET /api/Billing/patient-bills?custid=123&page=1&pagesize=20
+        [HttpGet("patient-bills")]
+        public async Task<IActionResult> GetPatientBillsByCustId(
+            [FromQuery] decimal custid,
+            [FromQuery] int page = 1,
+            [FromQuery] int pagesize = 20)
+        {
+            if (custid <= 0)
+                return BadRequest(new { message = "Valid custid is required." });
+
+            var tenant = GetTenantFromHeader() ?? GetTenantCode();
+            if (string.IsNullOrEmpty(tenant))
+                return BadRequest(new { message = "tenant_code header is required." });
+
+            page = Math.Max(page, 1);
+            pagesize = Math.Clamp(pagesize, 1, 200);
+
+            var (data, total) = await _billingService.GetPatientBillsByCustId(custid, tenant, page, pagesize);
+            return Ok(new { total, page, pageSize = pagesize, data });
         }
     }
 }

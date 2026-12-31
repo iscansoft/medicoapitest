@@ -1,4 +1,4 @@
-﻿using Medico_Backend.Class;
+using Medico_Backend.Class;
 using Medico_Backend.Model;
 using Microsoft.AspNetCore.Mvc;
 
@@ -61,6 +61,9 @@ namespace Medico_Backend.Controllers
             data.tenant_code = tenant;
 
             var res = await _cls.Update(data);
+            if (res != "Success")
+                return BadRequest(new { message = res });
+
             return Ok(new { message = res });
         }
 

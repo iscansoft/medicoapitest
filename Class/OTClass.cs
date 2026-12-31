@@ -55,10 +55,27 @@ namespace medico_backend.Class
         // ═══════════════════════════════════════════════════════
         public async Task<string> AddOtMaster(AddOtMasterRequest req, string tenant_code)
         {
+            if (string.IsNullOrWhiteSpace(req.ot_name))
+                return "Operation theatre name is required.";
+
+            string cleanName = req.ot_name.Trim();
             using IDbConnection db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM ot_master
+                    WHERE tenant_code = @tenant_code
+                      AND isdeleted = false
+                      AND LOWER(TRIM(ot_name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, cleanName });
+
+            if (exists)
+                return $"Operation theatre '{cleanName}' already exists.";
+
             var data = new OtMasterModel
             {
-                ot_name = req.ot_name,
+                ot_name = cleanName,
                 location = req.location,
                 specialty = req.specialty,
                 timing_from = req.timing_from,
@@ -96,7 +113,25 @@ namespace medico_backend.Class
 
         public async Task<string> UpdateOtMaster(UpdateOtMasterRequest req, string tenant_code)
         {
+            if (string.IsNullOrWhiteSpace(req.ot_name))
+                return "Operation theatre name is required.";
+
+            string cleanName = req.ot_name.Trim();
             using IDbConnection db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM ot_master
+                    WHERE tenant_code = @tenant_code
+                      AND isdeleted = false
+                      AND ot_id <> @ot_id
+                      AND LOWER(TRIM(ot_name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, req.ot_id, cleanName });
+
+            if (exists)
+                return $"Operation theatre '{cleanName}' already exists.";
+
             int rows = await db.ExecuteAsync(@"
                 UPDATE ot_master
                 SET ot_name = @ot_name,location = @location, specialty = @specialty,
@@ -106,7 +141,7 @@ namespace medico_backend.Class
                 new
                 {
                     req.ot_id,
-                    req.ot_name,
+                    ot_name = cleanName,
                     req.location,
                     req.specialty,
                     timing_from = req.timing_from.HasValue ? req.timing_from.Value.ToTimeSpan() : (TimeSpan?)null,
@@ -162,7 +197,7 @@ namespace medico_backend.Class
             {
                 var data = new OtSurgeryRequestModel
                 {
-                    op_id = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id,
+                    op_id = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id.Trim(),
                     ip_id = req.ip_id,
                     custid = req.custid,
                     dcode = req.dcode,
@@ -268,10 +303,17 @@ namespace medico_backend.Class
                     }
                 }
 
-                // Clinical fields + procedure_fee (COALESCE keeps the old fee when null is sent)
+                string? resolvedOpId = !string.IsNullOrWhiteSpace(req.op_id)
+                    ? req.op_id.Trim()
+                    : (string.IsNullOrWhiteSpace(existing.op_id) ? null : existing.op_id.Trim());
+                Guid? resolvedIpId = req.ip_id ?? existing.ip_id;
+
+                // Clinical fields + procedure_fee + optional op_id/ip_id
                 await db.ExecuteAsync(@"
             UPDATE ot_surgery_request
-            SET diagnosis = @diagnosis, procedure_name = @procedure_name, procedure_code = @procedure_code,
+            SET op_id = COALESCE(CAST(@op_id AS uuid), op_id),
+                ip_id = COALESCE(CAST(@ip_id AS uuid), ip_id),
+                diagnosis = @diagnosis, procedure_name = @procedure_name, procedure_code = @procedure_code,
                 priority = @priority, surgery_type = @surgery_type,
                 expected_duration_minutes = @expected_duration_minutes,
                 anesthesia_type = @anesthesia_type, notes = @notes,
@@ -281,6 +323,8 @@ namespace medico_backend.Class
                     new
                     {
                         req.request_id,
+                        op_id = string.IsNullOrWhiteSpace(req.op_id) ? null : req.op_id.Trim(),
+                        ip_id = req.ip_id?.ToString(),
                         req.diagnosis,
                         req.procedure_name,
                         req.procedure_code,
@@ -309,7 +353,7 @@ namespace medico_backend.Class
                     if (req.procedure_fee.Value > 0)
                     {
                         await _unbilledCls.AddOtChargeRow(
-                            db, tx, existing.op_id, existing.ip_id, existing.custid, tenant_code,
+                            db, tx, resolvedOpId, resolvedIpId, existing.custid, tenant_code,
                             entryType: "OT_PROCEDURE",
                             entryId: entryId,
                             itemName: req.procedure_name,
@@ -317,6 +361,22 @@ namespace medico_backend.Class
                             rate: req.procedure_fee,
                             amount: req.procedure_fee);
                     }
+                }
+                else if (!string.IsNullOrWhiteSpace(req.op_id) || req.ip_id.HasValue)
+                {
+                    await db.ExecuteAsync(@"
+                UPDATE unbilledcharges
+                SET opvisitid = COALESCE(@op_id, opvisitid),
+                    ip_id     = COALESCE(@ip_id, ip_id)
+                WHERE entrytype = 'OT_PROCEDURE' AND entryid = @entryid AND tenant_code = @tenant_code
+                  AND (billedstatus = false OR billedstatus IS NULL)",
+                        new
+                        {
+                            entryid = req.request_id.ToString(),
+                            tenant_code,
+                            op_id = resolvedOpId,
+                            ip_id = resolvedIpId
+                        }, tx);
                 }
 
                 tx.Commit();
@@ -2288,10 +2348,27 @@ namespace medico_backend.Class
         // ═══════════════════════════════════════════════════════
         public async Task<string> AddOtFeeSplitMaster(AddOtFeeSplitMasterRequest req, string tenant_code)
         {
+            if (string.IsNullOrWhiteSpace(req.fee_type_label))
+                return "Fee category name is required.";
+
+            string cleanLabel = req.fee_type_label.Trim();
             using IDbConnection db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM ot_fee_split_master
+                    WHERE tenant_code = @tenant_code
+                      AND isdeleted = false
+                      AND LOWER(TRIM(fee_type_label)) = LOWER(@cleanLabel)
+                )",
+                new { tenant_code, cleanLabel });
+
+            if (exists)
+                return $"Fee category '{cleanLabel}' already exists.";
+
             var data = new OtFeeSplitMasterModel
             {
-                fee_type_label = req.fee_type_label,
+                fee_type_label = cleanLabel,
                 is_active = req.is_active,
                 tenant_code = tenant_code
             };
@@ -2308,12 +2385,30 @@ namespace medico_backend.Class
 
         public async Task<string> UpdateOtFeeSplitMaster(UpdateOtFeeSplitMasterRequest req, string tenant_code)
         {
+            if (string.IsNullOrWhiteSpace(req.fee_type_label))
+                return "Fee category name is required.";
+
+            string cleanLabel = req.fee_type_label.Trim();
             using IDbConnection db = GetConnection();
+
+            bool exists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM ot_fee_split_master
+                    WHERE tenant_code = @tenant_code
+                      AND isdeleted = false
+                      AND fee_type_id <> @fee_type_id
+                      AND LOWER(TRIM(fee_type_label)) = LOWER(@cleanLabel)
+                )",
+                new { tenant_code, req.fee_type_id, cleanLabel });
+
+            if (exists)
+                return $"Fee category '{cleanLabel}' already exists.";
+
             int rows = await db.ExecuteAsync(@"
                 UPDATE ot_fee_split_master
                 SET fee_type_label = @fee_type_label, is_active = @is_active
                 WHERE fee_type_id = @fee_type_id AND tenant_code = @tenant_code AND isdeleted = false",
-                new { req.fee_type_id, req.fee_type_label, req.is_active, tenant_code });
+                new { req.fee_type_id, fee_type_label = cleanLabel, req.is_active, tenant_code });
 
             return rows > 0 ? "Success" : "Fee type not found";
         }

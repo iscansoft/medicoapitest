@@ -36,6 +36,7 @@ namespace medico_backend.Model
             public int? bedcode { get; set; }
 
             public string ip_status { get; set; } = "ADMITTED";
+            public string? patient_status { get; set; }
 
             public bool isinsurancepatient { get; set; } = false;
             public string? insurance_company { get; set; }
@@ -104,6 +105,7 @@ namespace medico_backend.Model
             public string? billing_type { get; set; }   // "AC" / "NON_AC" — for display only
 
             public string? notes { get; set; }
+            public string? patient_status { get; set; }
             public int? usercode { get; set; }
         }
 
@@ -148,6 +150,7 @@ namespace medico_backend.Model
             public string? id_proof_id { get; set; }
             public string? identification_mark { get; set; }
             public string? notes { get; set; }
+            public string? patient_status { get; set; }
             public int? usercode { get; set; }
         }
 

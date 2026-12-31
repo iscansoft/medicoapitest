@@ -111,6 +111,7 @@ namespace medico_backend.Class
                     billing_type = req.billing_type,
                     bedcode = req.bedcode,
                     ip_status = "ADMITTED",
+                    patient_status = string.IsNullOrWhiteSpace(req.patient_status) ? null : req.patient_status.Trim(),
                     isreimbursementpatient = req.isreimbursementpatient,
                     isinsurancepatient = req.isinsurancepatient,
                     insurance_company = req.insurance_company,
@@ -137,7 +138,7 @@ namespace medico_backend.Class
                     INSERT INTO ip_registration
                     (ip_id, ip_no, custid, booking_id, op_id, dcode, referring_dcode, department_code,
                      admission_type, admission_reason, admitdate, expected_dischargedate,
-                     branchcode, blockcode, flrcode, wrdcode, rmtcode, billing_rmtcode, billing_type,bedcode, ip_status,isreimbursementpatient,
+                     branchcode, blockcode, flrcode, wrdcode, rmtcode, billing_rmtcode, billing_type,bedcode, ip_status, patient_status, isreimbursementpatient,
                      isinsurancepatient, insurance_company, policyno, authorizationno, tpa_name,
                      insurance_approved_amount, insurance_status,
                      guardian_name, guardian_relation, guardian_contact,
@@ -146,7 +147,7 @@ namespace medico_backend.Class
                     VALUES
                     (@ip_id, @ip_no, @custid, @booking_id, @op_id, @dcode, @referring_dcode, @department_code,
                      @admission_type, @admission_reason, @admitdate, @expected_dischargedate,
-                     @branchcode, @blockcode, @flrcode, @wrdcode, @rmtcode,@billing_rmtcode, @billing_type, @bedcode, @ip_status,@isreimbursementpatient,
+                     @branchcode, @blockcode, @flrcode, @wrdcode, @rmtcode,@billing_rmtcode, @billing_type, @bedcode, @ip_status, @patient_status, @isreimbursementpatient,
                      @isinsurancepatient, @insurance_company, @policyno, @authorizationno, @tpa_name,
                      @insurance_approved_amount, @insurance_status,
                      @guardian_name, @guardian_relation, @guardian_contact,
@@ -280,22 +281,38 @@ namespace medico_backend.Class
         }
         public async Task<List<IpRegistrationListModel>> GetAll(
             string tenant_code, string? ip_status = null, int? dcode = null,
-            DateTime? from_date = null, DateTime? to_date = null)
+            DateTime? from_date = null, DateTime? to_date = null,
+            int? rmtcode = null, int? wrdcode = null,
+            string? admission_type = null)
         {
             using IDbConnection db = new NpgsqlConnection(_db_conn);
 
             string? normalizedStatus = ip_status?.Trim().ToUpperInvariant();
+            string? normalizedAdmissionType = string.IsNullOrWhiteSpace(admission_type) ||
+                admission_type.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : admission_type.Trim().ToUpperInvariant();
             string dateCol = normalizedStatus == "DISCHARGED"
                 ? "COALESCE(i.dischargedate, i.admitdate)"
                 : "i.admitdate";
             DateTime? fromDt = from_date?.Date;
             DateTime? toDtEnd = to_date?.Date.AddDays(1);
 
+            if (normalizedStatus == "DISCHARGED" && !fromDt.HasValue && !toDtEnd.HasValue)
+            {
+                DateTime istToday = DateTime.UtcNow.AddHours(5.5).Date;
+                fromDt = istToday.AddDays(-6);
+                toDtEnd = istToday.AddDays(1);
+            }
+
             string sql = $@"SELECT i.*
                FROM ip_registration i
                WHERE i.isdeleted = false AND i.tenant_code = @tenant_code
                AND (@ip_status IS NULL OR i.ip_status = @ip_status)
+               AND (@admission_type::text IS NULL OR UPPER(COALESCE(i.admission_type, '')) = @admission_type::text)
                AND (@dcode IS NULL OR i.dcode = @dcode)
+               AND (@rmtcode IS NULL OR i.rmtcode = @rmtcode)
+               AND (@wrdcode IS NULL OR i.wrdcode = @wrdcode)
                AND (@from_date::timestamp IS NULL OR {dateCol} >= @from_date::timestamp)
                AND (@to_date::timestamp   IS NULL OR {dateCol} <  @to_date::timestamp)
                ORDER BY i.admitdate DESC";
@@ -305,7 +322,10 @@ namespace medico_backend.Class
                 {
                     tenant_code,
                     ip_status = normalizedStatus,
+                    admission_type = normalizedAdmissionType,
                     dcode,
+                    rmtcode,
+                    wrdcode,
                     from_date = fromDt,
                     to_date = toDtEnd
                 })).ToList();
@@ -490,6 +510,7 @@ namespace medico_backend.Class
                 id_proof_id                = @id_proof_id,
                 identification_mark        = @identification_mark,
                 notes                      = @notes,
+                patient_status             = @patient_status,
                 billing_rmtcode = @billing_rmtcode,
                 billing_type    = @billing_type,
                 usercode        = COALESCE(@usercode, usercode),
@@ -523,6 +544,7 @@ namespace medico_backend.Class
                 req.id_proof_id,
                 req.identification_mark,
                 req.notes,
+                patient_status = string.IsNullOrWhiteSpace(req.patient_status) ? existing.patient_status : req.patient_status.Trim(),
                 // Update() params object — add
                 req.billing_rmtcode,
                 req.billing_type,
@@ -896,6 +918,148 @@ namespace medico_backend.Class
             }
 
             return new DischargedAdmissionListResult { data = rows, totalCount = total };
+        }
+
+        public async Task<object> GetSummary(
+            string tenant_code,
+            string? summary_year = null,
+            string? summary_period = null,
+            int? dcode = null,
+            DateTime? from_date = null,
+            DateTime? to_date = null)
+        {
+            using IDbConnection db = new NpgsqlConnection(_db_conn);
+
+            DateTime? rangeFrom = from_date?.Date;
+            DateTime? rangeToExcl = to_date?.Date.AddDays(1);
+
+            if (!rangeFrom.HasValue && !rangeToExcl.HasValue)
+            {
+                string yr = (summary_year ?? string.Empty).Trim().Replace("–", "-");
+                if (!string.IsNullOrEmpty(yr))
+                {
+                    var parts = yr.Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (parts.Length == 2 && int.TryParse(parts[0], out int startYear))
+                    {
+                        rangeFrom = new DateTime(startYear, 4, 1);
+                        rangeToExcl = new DateTime(startYear + 1, 4, 1);
+                    }
+                    else if (parts.Length == 1 && int.TryParse(parts[0], out int calYear))
+                    {
+                        rangeFrom = new DateTime(calYear, 1, 1);
+                        rangeToExcl = new DateTime(calYear + 1, 1, 1);
+                    }
+                }
+
+                if (!rangeFrom.HasValue)
+                {
+                    DateTime istToday = DateTime.UtcNow.AddHours(5.5).Date;
+                    int fyStart = istToday.Month >= 4 ? istToday.Year : istToday.Year - 1;
+                    rangeFrom = new DateTime(fyStart, 4, 1);
+                    rangeToExcl = new DateTime(fyStart + 1, 4, 1);
+                    if (string.IsNullOrWhiteSpace(summary_year))
+                        summary_year = $"{fyStart}-{(fyStart + 1) % 100:D2}";
+                }
+            }
+
+            string periodNorm = (summary_period ?? "MONTH").Trim().ToUpperInvariant();
+            string truncUnit;
+            string labelExpr;
+
+            if (periodNorm.Contains("DAY"))
+            {
+                periodNorm = "DAY";
+                truncUnit = "day";
+                labelExpr = "TO_CHAR(DATE_TRUNC('day', i.admitdate), 'DD Mon YYYY')";
+            }
+            else if (periodNorm.Contains("WEEK"))
+            {
+                periodNorm = "WEEK";
+                truncUnit = "week";
+                labelExpr = "TO_CHAR(DATE_TRUNC('week', i.admitdate), 'IYYY-\"W\"IW')";
+            }
+            else if (periodNorm.Contains("QUARTER"))
+            {
+                periodNorm = "QUARTER";
+                truncUnit = "quarter";
+                labelExpr = "'Q' || EXTRACT(QUARTER FROM i.admitdate)::int || ' ' || EXTRACT(YEAR FROM i.admitdate)::int";
+            }
+            else if (periodNorm.Contains("YEAR"))
+            {
+                periodNorm = "YEAR";
+                truncUnit = "year";
+                labelExpr = "TO_CHAR(DATE_TRUNC('year', i.admitdate), 'YYYY')";
+            }
+            else
+            {
+                periodNorm = "MONTH";
+                truncUnit = "month";
+                labelExpr = "TO_CHAR(DATE_TRUNC('month', i.admitdate), 'Mon YYYY')";
+            }
+
+            int? doctorFilter = dcode.HasValue && dcode.Value > 0 ? dcode : null;
+
+            var p = new DynamicParameters();
+            p.Add("tenant_code", tenant_code);
+            p.Add("dcode", doctorFilter);
+            p.Add("from_date", rangeFrom);
+            p.Add("to_date", rangeToExcl);
+
+            string where = @"
+                WHERE i.isdeleted = false
+                  AND i.tenant_code = @tenant_code
+                  AND (@dcode::int IS NULL OR i.dcode = @dcode::int)
+                  AND (@from_date::timestamp IS NULL OR i.admitdate >= @from_date::timestamp)
+                  AND (@to_date::timestamp   IS NULL OR i.admitdate <  @to_date::timestamp)";
+
+            var totals = await db.QueryFirstAsync<dynamic>($@"
+                SELECT
+                    COUNT(*)::int AS total_admissions,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'ADMITTED')::int AS admitted_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'DISCHARGED')::int AS discharged_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'CANCELLED')::int AS cancelled_count,
+                    COUNT(*) FILTER (WHERE COALESCE(i.isinsurancepatient, false) = true)::int AS insurance_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'PLANNED')::int AS planned_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'EMERGENCY')::int AS emergency_count
+                FROM ip_registration i
+                {where};", p);
+
+            var periodSummary = (await db.QueryAsync<dynamic>($@"
+                SELECT
+                    DATE_TRUNC('{truncUnit}', i.admitdate) AS period_start,
+                    {labelExpr} AS period_label,
+                    COUNT(*)::int AS total_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'ADMITTED')::int AS admitted_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'DISCHARGED')::int AS discharged_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.ip_status, '')) = 'CANCELLED')::int AS cancelled_count,
+                    COUNT(*) FILTER (WHERE COALESCE(i.isinsurancepatient, false) = true)::int AS insurance_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'PLANNED')::int AS planned_count,
+                    COUNT(*) FILTER (WHERE UPPER(COALESCE(i.admission_type, '')) = 'EMERGENCY')::int AS emergency_count
+                FROM ip_registration i
+                {where}
+                GROUP BY DATE_TRUNC('{truncUnit}', i.admitdate), {labelExpr}
+                ORDER BY DATE_TRUNC('{truncUnit}', i.admitdate) ASC;", p)).ToList();
+
+            var admissionTypeBreakdown = (await db.QueryAsync<dynamic>($@"
+                SELECT
+                    COALESCE(NULLIF(UPPER(TRIM(i.admission_type)), ''), 'UNKNOWN') AS admission_type,
+                    COUNT(*)::int AS count
+                FROM ip_registration i
+                {where}
+                GROUP BY COALESCE(NULLIF(UPPER(TRIM(i.admission_type)), ''), 'UNKNOWN')
+                ORDER BY count DESC;", p)).ToList();
+
+            return new
+            {
+                summary_year,
+                summary_period = periodNorm,
+                from_date = rangeFrom?.ToString("yyyy-MM-dd"),
+                to_date = rangeToExcl?.AddDays(-1).ToString("yyyy-MM-dd"),
+                dcode = doctorFilter,
+                totals,
+                admission_type_breakdown = admissionTypeBreakdown,
+                period_summary = periodSummary
+            };
         }
     }
 }

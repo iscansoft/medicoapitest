@@ -574,6 +574,14 @@ VALUES
         public async Task<List<AppointmentBookingListModel>> GetAll(
             string tenant_code, DateOnly? from_date = null, DateOnly? to_date = null)
         {
+            if (!from_date.HasValue && !to_date.HasValue)
+            {
+                var today = DateOnly.FromDateTime(
+                    TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+                from_date = today;
+                to_date = today;
+            }
+
             using IDbConnection db = new NpgsqlConnection(_db_conn);
 
             string sql = @"SELECT

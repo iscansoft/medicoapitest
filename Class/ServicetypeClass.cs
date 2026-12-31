@@ -1,4 +1,4 @@
-﻿using Dapper;
+using Dapper;
 using Dapper.Contrib.Extensions;
 using Npgsql;
 using System.Data;
@@ -52,6 +52,44 @@ namespace medico_backend.Class
             }
         }
 
+        private static async Task<string?> CheckDuplicateAsync(
+            IDbConnection db, ServiceTypeModel model, string tenant_code, int? excludeServiceId)
+        {
+            string cleanName = model.service_name.Trim();
+            bool nameExists = await db.ExecuteScalarAsync<bool>(
+                @"SELECT EXISTS (
+                    SELECT 1 FROM service_type_master
+                    WHERE tenant_code = @tenant_code
+                      AND deleted = false
+                      AND (@excludeServiceId IS NULL OR service_id <> @excludeServiceId)
+                      AND LOWER(TRIM(service_name)) = LOWER(@cleanName)
+                )",
+                new { tenant_code, excludeServiceId, cleanName });
+
+            if (nameExists)
+                return $"This service '{cleanName}' already exists";
+
+            if (!string.IsNullOrWhiteSpace(model.token_prefix))
+            {
+                string cleanPrefix = model.token_prefix.Trim();
+                bool prefixExists = await db.ExecuteScalarAsync<bool>(
+                    @"SELECT EXISTS (
+                        SELECT 1 FROM service_type_master
+                        WHERE tenant_code = @tenant_code
+                          AND deleted = false
+                          AND (@excludeServiceId IS NULL OR service_id <> @excludeServiceId)
+                          AND token_prefix IS NOT NULL AND TRIM(token_prefix) <> ''
+                          AND LOWER(TRIM(token_prefix)) = LOWER(@cleanPrefix)
+                    )",
+                    new { tenant_code, excludeServiceId, cleanPrefix });
+
+                if (prefixExists)
+                    return $"This prefix '{cleanPrefix}' already exists";
+            }
+
+            return null;
+        }
+
         // ─── Insert (Dapper.Contrib InsertAsync — returns generated service_id) ──
         public async Task<(bool success, int? service_id, string? error)> Insert(ServiceTypeModel model, string tenant_code)
         {
@@ -64,6 +102,13 @@ namespace medico_backend.Class
                     return (false, null, "scope must be DOCTOR or TENANT");
 
                 using IDbConnection db = Connection();
+
+                model.service_name = model.service_name.Trim();
+                model.token_prefix = string.IsNullOrWhiteSpace(model.token_prefix) ? null : model.token_prefix.Trim();
+
+                string? dupError = await CheckDuplicateAsync(db, model, tenant_code, null);
+                if (dupError != null)
+                    return (false, null, dupError);
 
                 model.tenant_code = tenant_code;
                 model.deleted = false;
@@ -92,6 +137,9 @@ namespace medico_backend.Class
                 if (model.service_id <= 0)
                     return (false, "service_id is required");
 
+                if (string.IsNullOrWhiteSpace(model.service_name))
+                    return (false, "service_name is required");
+
                 if (model.scope != "DOCTOR" && model.scope != "TENANT")
                     return (false, "scope must be DOCTOR or TENANT");
 
@@ -100,6 +148,13 @@ namespace medico_backend.Class
                 var existing = await GetById(model.service_id, tenant_code);
                 if (existing == null)
                     return (false, $"Service id {model.service_id} not found for this tenant");
+
+                model.service_name = model.service_name.Trim();
+                model.token_prefix = string.IsNullOrWhiteSpace(model.token_prefix) ? null : model.token_prefix.Trim();
+
+                string? dupError = await CheckDuplicateAsync(db, model, tenant_code, model.service_id);
+                if (dupError != null)
+                    return (false, dupError);
 
                 model.tenant_code = tenant_code;
                 model.deleted = false;
