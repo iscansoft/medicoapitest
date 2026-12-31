@@ -20,25 +20,12 @@ AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 var builder = WebApplication.CreateBuilder(args);
 
 var env = builder.Configuration["Environment"] ?? "live";
-var envConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:conn"];
-var envInventoryConn = builder.Configuration[$"Environments:{env}:ConnectionStrings:inventory_conn"];
-var envReportServer = builder.Configuration[$"Environments:{env}:ConnectionStrings:reportserver"];
-var inventory=builder.Configuration[$"Environments:{env}:ConnectionStrings:inventory_conn"];
-if (!string.IsNullOrWhiteSpace(envConn))
+foreach (var item in builder.Configuration.GetSection($"Environments:{env}:ConnectionStrings").GetChildren())
 {
-    builder.Configuration["ConnectionStrings:conn"] = envConn;
-}
-if (!string.IsNullOrWhiteSpace(envInventoryConn))
-{
-    builder.Configuration["ConnectionStrings:inventory_conn"] = envInventoryConn;
-}
-if (!string.IsNullOrWhiteSpace(envReportServer))
-{
-    builder.Configuration["ConnectionStrings:reportserver"] = envReportServer;
-}
-if(!string.IsNullOrWhiteSpace(inventory))
-{
-    builder.Configuration["ConnectionStrings:inventory_conn"] = inventory;
+    if (!string.IsNullOrWhiteSpace(item.Value))
+    {
+        builder.Configuration[$"ConnectionStrings:{item.Key}"] = item.Value;
+    }
 }
 SqlMapper.AddTypeHandler(typeof(TimeOnly), new TimeOnlyTypeHandler());
 SqlMapper.AddTypeHandler(typeof(TimeOnly?), new NullableTimeOnlyTypeHandler());
@@ -325,6 +312,17 @@ builder.Services.AddHttpClient("ReportServer", client =>
     var url = builder.Configuration.GetConnectionString("reportserver");
     client.BaseAddress = new Uri(url ?? "https://localhost:7053");
 });
+
+// ABDM Sandbox / Production Integration
+builder.Services.Configure<medico_backend.Model.AbdmSettings>(
+    builder.Configuration.GetSection("AbdmSettings"));
+builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient(AbdmTokenService.GatewayClientName);
+builder.Services.AddHttpClient(AbdmTokenService.AbhaClientName);
+builder.Services.AddSingleton<AbdmTokenService>();
+builder.Services.AddScoped<AbdmClass>();
+builder.Services.AddScoped<AbdmController>();
+
 builder.Services.AddOpenApi();
 
 var app = builder.Build();

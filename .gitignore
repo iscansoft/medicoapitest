@@ -53,3 +53,9 @@ node_modules/
 bin/
 obj/
 .vs/
+
+
+# Application settings - do not commit sensitive configuration
+appsettings.json
+appsettings.Development.json
+appsettings.Developement.json
